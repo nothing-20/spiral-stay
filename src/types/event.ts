@@ -1,0 +1,42 @@
+export type HostelEventType =
+  | "StudentAdmitted"
+  | "StudentArchived"
+  | "StudentTransferred"
+  | "RoomCreated"
+  | "BedOccupied"
+  | "BedReleased"
+  | "RentGenerated"
+  | "RentCollected"
+  | "ExpenseRecorded"
+  | "InventoryPurchased"
+  | "InventoryLowStock"
+  | "ComplaintCreated"
+  | "ComplaintResolved"
+  // Maintenance events
+  | "MaintenanceRequested"
+  | "MaintenanceCompleted"
+  // Visitor events
+  | "VisitorCheckedIn"
+  | "VisitorCheckedOut"
+  // Document events
+  | "DocumentUploaded"
+  | "DocumentVerified"
+  // SOP events
+  | "SOPStarted"
+  | "CustomizationCreated"
+  | "CustomizationUpdated"
+  | "CustomizationDeleted"
+
+export interface HostelEvent {
+  id: string;
+  eventType: HostelEventType;
+  timestamp: string;
+  user: string;
+  module: string; // e.g. "student", "finance", "property", "inventory", "sop"
+  entityId: string; // e.g. tenant ID, room ID, bed ID, txn ID, sopInstance ID
+  payloadSummary: string; // descriptive summaries
+  payload: Record<string, any>; // raw data dict
+  status: "Success" | "Failed";
+}
+
+export type EventCallback = (event: HostelEvent) => void | Promise<void>;

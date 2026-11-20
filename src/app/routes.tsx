@@ -1,0 +1,178 @@
+import { createBrowserRouter, Navigate } from "react-router-dom";
+import { Loader2 } from "lucide-react";
+import { AuthLayout } from "../layouts/AuthLayout";
+import { DashboardLayout } from "../layouts/DashboardLayout";
+import { Login } from "../pages/Login";
+import { Register } from "../pages/Register";
+import { OwnerDashboard } from "../pages/OwnerDashboard";
+import { OperationsDashboard } from "../pages/OperationsDashboard";
+import { ModuleTemplateDemo } from "../components/module/ModuleTemplateDemo";
+import { PropertyManagement } from "../pages/PropertyManagement";
+import { SystemSettings } from "../pages/SystemSettings";
+import { WorkflowConsole } from "../pages/WorkflowConsole";
+import { StudentDirectory } from "../pages/StudentDirectory";
+import { EventConsole } from "../pages/EventConsole";
+import { FinanceConsole } from "../pages/FinanceConsole";
+import { KitchenConsole } from "../pages/KitchenConsole";
+import { AutomationConsole } from "../pages/AutomationConsole";
+import { AdmissionWizard } from "../pages/AdmissionWizard";
+import { DocumentConsole } from "../pages/DocumentConsole";
+import { DigitalTwin } from "../pages/DigitalTwin";
+import { NotFoundPage, UnauthorizedPage } from "../pages/ErrorPage";
+import { ProtectedRoute } from "../components/ProtectedRoute";
+import { useAuth } from "../hooks/useAuth";
+import { getDashboardRoute } from "../utils/navigation";
+
+// Root Redirect component to route users to correct paths automatically
+const RootRedirect = () => {
+  const { user, loading, profileLoading, isAuthenticated } = useAuth();
+
+  if (loading || profileLoading) {
+    return (
+      <div className="h-screen w-screen flex flex-col items-center justify-center bg-background space-y-4">
+        <Loader2 className="h-8 w-8 animate-spin text-primary" />
+        <span className="font-display font-medium text-sm text-muted-foreground animate-pulse">
+          Resolving Role & Access Scopes...
+        </span>
+      </div>
+    );
+  }
+
+  if (isAuthenticated && user) {
+    return <Navigate to={getDashboardRoute(user.role)} replace />;
+  }
+
+  return <Navigate to="/login" replace />;
+};
+
+export const router = createBrowserRouter([
+  // Public Route Paths
+  {
+    path: "/",
+    element: <RootRedirect />,
+  },
+  {
+    element: <AuthLayout />,
+    children: [
+      {
+        path: "login",
+        element: <Login />,
+      },
+      {
+        path: "register",
+        element: <Register />,
+      },
+    ],
+  },
+  
+  // Protected Route Paths
+  {
+    path: "dashboard",
+    element: <ProtectedRoute />, // Verifies authenticated state
+    children: [
+      {
+        element: <DashboardLayout />,
+        children: [
+          // Owner Restricted Segment
+          {
+            element: <ProtectedRoute allowedRoles={["owner"]} />,
+            children: [
+              {
+                path: "owner",
+                element: <OwnerDashboard />,
+              },
+              {
+                path: "owner/events",
+                element: <EventConsole />,
+              },
+            ],
+          },
+          
+          // Operations Restricted Segment (Allows both owner and ops)
+          {
+            element: <ProtectedRoute allowedRoles={["operations", "owner"]} />,
+            children: [
+              {
+                path: "operations",
+                element: <OperationsDashboard />,
+              },
+              {
+                path: "operations/shifts",
+                element: <ModuleTemplateDemo />,
+              },
+              {
+                path: "operations/workflows",
+                element: <WorkflowConsole />,
+              },
+              {
+                path: "operations/admission-wizard",
+                element: <AdmissionWizard />,
+              },
+              {
+                path: "owner/residents",
+                element: <StudentDirectory />,
+              },
+              {
+                path: "owner/finance",
+                element: <FinanceConsole />,
+              },
+              {
+                path: "owner/rooms",
+                element: <PropertyManagement />,
+              },
+              {
+                path: "owner/automations",
+                element: <AutomationConsole />,
+              },
+              {
+                path: "owner/documents",
+                element: <DocumentConsole />,
+              },
+              {
+                path: "owner/twin",
+                element: <DigitalTwin />,
+              },
+              {
+                path: "operations/register",
+                element: <OperationsDashboard />, // Future expansion placeholder
+              },
+              {
+                path: "operations/kitchen",
+                element: <KitchenConsole />,
+              },
+              {
+                path: "operations/tasks",
+                element: <OperationsDashboard />, // Future expansion placeholder
+              },
+            ],
+          },
+          
+          // Shared Auth Routes
+          {
+            path: "settings",
+            element: <SystemSettings />,
+          },
+          {
+            path: "support",
+            element: (
+              <div className="p-6 border border-border bg-card rounded-xl shadow-soft">
+                <h3 className="font-display font-bold text-lg mb-2">Property Helpdesk</h3>
+                <p className="text-sm text-muted-foreground">Submit operational bugs or device diagnostics.</p>
+              </div>
+            ),
+          },
+        ],
+      },
+    ],
+  },
+  
+  // Error fallback paths
+  {
+    path: "unauthorized",
+    element: <UnauthorizedPage />,
+  },
+  {
+    path: "*",
+    element: <NotFoundPage />,
+  },
+]);

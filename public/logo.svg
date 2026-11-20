@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" fill="none">
+  <!-- Subtle dark premium background -->
+  <rect width="512" height="512" rx="128" fill="#09090B"/>
+  
+  <!-- Outer glowing rings/grid indicators -->
+  <circle cx="256" cy="256" r="180" stroke="#27272A" stroke-width="6" stroke-dasharray="16 12" />
+  
+  <!-- Geometric Building Node shapes representing HostelOS Core -->
+  <path d="M176 340V220C176 208.954 184.954 200 196 200H316C327.046 200 336 208.954 336 220V340" stroke="#F4F4F5" stroke-width="24" stroke-linecap="round" stroke-linejoin="round"/>
+  
+  <path d="M220 340V276C220 271.582 223.582 268 228 268H284C288.418 268 292 271.582 292 276V340" stroke="#E4E4E7" stroke-width="16" stroke-linecap="round" stroke-linejoin="round"/>
+  
+  <!-- OS Tech Grid Nodes (Dots connecting building structure) -->
+  <circle cx="176" cy="220" r="14" fill="#F4F4F5"/>
+  <circle cx="336" cy="220" r="14" fill="#F4F4F5"/>
+  <circle cx="256" cy="140" r="18" fill="#F4F4F5"/>
+  
+  <!-- Tech lines connecting nodes -->
+  <line x1="256" y1="140" x2="176" y2="220" stroke="#F4F4F5" stroke-width="8" stroke-dasharray="2 6"/>
+  <line x1="256" y1="140" x2="336" y2="220" stroke="#F4F4F5" stroke-width="8" stroke-dasharray="2 6"/>
+  
+  <circle cx="196" cy="200" r="6" fill="#F4F4F5"/>
+  <circle cx="316" cy="200" r="6" fill="#F4F4F5"/>
+</svg>

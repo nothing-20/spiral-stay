@@ -1,0 +1,59 @@
+export type TransactionType =
+  | "Monthly Rent"
+  | "Security Deposit"
+  | "Deposit Refund"
+  | "Utility Charge"
+  | "Food Charge"
+  | "Penalty"
+  | "Discount"
+  | "Miscellaneous Charge"
+  | "Expense Allocation"
+  | "Manual Adjustment";
+
+export type PaymentStatus = "Pending" | "Cleared" | "Failed";
+
+export interface Transaction {
+  id: string; // e.g. "TXN-83921"
+  ledgerId: string;
+  studentId: string;
+  studentName: string;
+  amount: number;
+  type: "Debit" | "Credit"; // Debit increases balance/dues, Credit reduces balance/dues
+  category: TransactionType;
+  status: PaymentStatus;
+  timestamp: string;
+  createdBy: string;
+  workflowRef?: string;
+  eventRef?: string;
+  notes?: string;
+}
+
+export interface StudentLedger {
+  id: string; // e.g. "LDG-9021"
+  studentId: string;
+  studentName: string;
+  openingBalance: number;
+  currentBalance: number; // running dues outstanding (Debit total - Credit total)
+  status: "Active" | "Closed";
+  createdAt: string;
+  closedAt?: string;
+}
+
+export interface Receipt {
+  receiptNumber: string; // e.g. "REC-93821"
+  studentName: string;
+  studentId: string;
+  roomBed: string;
+  amount: number;
+  paymentMethod: string; // "Cash", "UPI", "Bank Transfer"
+  timestamp: string;
+  operator: string;
+}
+
+export interface FinanceDashboardMetrics {
+  todayCollections: number;
+  pendingRent: number;
+  monthlyRevenue: number;
+  securityDepositsHeld: number;
+  outstandingBalance: number;
+}

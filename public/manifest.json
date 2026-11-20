@@ -1,0 +1,18 @@
+{
+  "name": "HostelOS",
+  "short_name": "HostelOS",
+  "description": "Hostel & PG Management Operating System",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#09090b",
+  "theme_color": "#09090b",
+  "orientation": "portrait",
+  "icons": [
+    {
+      "src": "logo.svg",
+      "sizes": "512x512",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

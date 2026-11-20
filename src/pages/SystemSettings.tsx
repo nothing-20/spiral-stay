@@ -1,0 +1,1225 @@
+import React, { useState, useEffect, useMemo } from "react";
+import { configService } from "../services/configService";
+import { useToast } from "../hooks/useToast";
+import { useDialog } from "../hooks/useDialog";
+import { HasPermission } from "../components/HasPermission";
+import { Card, CardHeader, CardTitle, CardDescription, CardContent } from "../components/ui/Card";
+import { Button } from "../components/ui/Button";
+import { Input } from "../components/ui/Input";
+import { Label } from "../components/ui/Label";
+import { TextArea } from "../components/ui/TextArea";
+import { Switch } from "../components/ui/Switch";
+import { Dialog, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from "../components/ui/Dialog";
+import { Table, TableHeader, TableBody, TableHead, TableRow, TableCell } from "../components/ui/Table";
+import { 
+  Building2, 
+  Settings, 
+  MapPin, 
+  Mail, 
+  Phone, 
+  DollarSign, 
+  CalendarClock, 
+  Utensils, 
+  Users, 
+  FolderLock, 
+  Plus, 
+  Trash2, 
+  Edit3, 
+  Save, 
+  Search, 
+  FileText, 
+  Globe, 
+  BellRing,
+  RotateCcw,
+  CheckCircle,
+  Home
+} from "lucide-react";
+import { HostelSettings, RentPlan, MealTiming, StaffRoleConfig, DocTemplate, NotificationRule } from "../types/config";
+
+type SettingsTab = "profile" | "property" | "billing" | "kitchen" | "staff" | "categories" | "templates" | "system";
+
+export const SystemSettings: React.FC = () => {
+  const toast = useToast();
+  const dialog = useDialog();
+
+  const [settings, setSettings] = useState<HostelSettings | null>(null);
+  const [activeTab, setActiveTab] = useState<SettingsTab>("profile");
+  const [settingsSearch, setSettingsSearch] = useState("");
+
+  // CRUD Dialog controllers
+  const [dialogTarget, setDialogTarget] = useState<
+    | null
+    | { type: "roomType-add" }
+    | { type: "bedType-add" }
+    | { type: "studentStage-add" }
+    | { type: "rentPlan-add" | "rentPlan-edit"; data?: RentPlan }
+    | { type: "mealTiming-add" | "mealTiming-edit"; data?: MealTiming }
+    | { type: "staffRole-add" | "staffRole-edit"; data?: StaffRoleConfig }
+    | { type: "expense-add" }
+    | { type: "inventory-add" }
+  >(null);
+
+  // Forms state buffers for lists CRUD
+  const [roomTypeInput, setRoomTypeInput] = useState("");
+  const [bedTypeInput, setBedTypeInput] = useState("");
+  const [studentStageInput, setStudentStageInput] = useState("");
+  const [expenseInput, setExpenseInput] = useState("");
+  const [inventoryInput, setInventoryInput] = useState("");
+  const [rentPlanForm, setRentPlanForm] = useState<RentPlan>({ id: "", name: "", cycle: "monthly", deposit: 5000, lateFeeDaily: 50, gracePeriodDays: 3, dueDay: 5 });
+  const [mealTimingForm, setMealTimingForm] = useState<MealTiming>({ id: "", mealName: "", startTime: "08:00", endTime: "09:30", applicableDays: "All Days" });
+  const [staffRoleForm, setStaffRoleForm] = useState<StaffRoleConfig>({ id: "", roleName: "", permissions: [] });
+
+  useEffect(() => {
+    setSettings(configService.getSettings());
+  }, []);
+
+  const saveAllSettings = (newSettings: HostelSettings) => {
+    setSettings(newSettings);
+    configService.saveSettings(newSettings);
+  };
+
+  const handleSaveProfile = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!settings) return;
+    saveAllSettings(settings);
+    toast.success("Hostel profile parameters saved to system core.");
+  };
+
+  // Search filter options mapping
+  const settingsSearchItems = [
+    { tab: "profile" as SettingsTab, tags: "hostel name address timezone contact currency email gst pan business hours" },
+    { tab: "property" as SettingsTab, tags: "room types bed types deluxe sharing single bunks dormitory luxury window corner" },
+    { tab: "billing" as SettingsTab, tags: "rent plans monthly quarterly semester late fee grace period due date deposit rules" },
+    { tab: "kitchen" as SettingsTab, tags: "meals timings breakfast lunch dinner food categories vegetarian non-veg diet plans" },
+    { tab: "staff" as SettingsTab, tags: "staff roles scopes manager warden cleaner security accountant cook permissions matrix" },
+    { tab: "categories" as SettingsTab, tags: "expense categories inventory categories electricity water grocer internet gas furniture stationery" },
+    { tab: "templates" as SettingsTab, tags: "document templates invoice template receipt admission rent agreement html markdown" },
+    { tab: "system" as SettingsTab, tags: "preferences theme date format time language backup options whatsapp reminder alerts" },
+  ];
+
+  // Dynamic search handler matching tags to tabs
+  const filteredTabs = useMemo(() => {
+    if (!settingsSearch) return settingsSearchItems.map(item => item.tab);
+    const query = settingsSearch.toLowerCase();
+    return settingsSearchItems
+      .filter((item) => item.tags.includes(query) || item.tab.includes(query))
+      .map((item) => item.tab);
+  }, [settingsSearch]);
+
+  // Adjust active tab if current tab is filtered out
+  useEffect(() => {
+    if (filteredTabs.length > 0 && !filteredTabs.includes(activeTab)) {
+      setActiveTab(filteredTabs[0]);
+    }
+  }, [filteredTabs, activeTab]);
+
+  if (!settings) {
+    return <div className="p-8 text-center text-xs text-muted-foreground">Loading configurations database...</div>;
+  }
+
+  // --- CRUD HELPERS FOR SETTINGS SCALES ---
+
+  // Room Types
+  const addRoomType = () => {
+    if (!roomTypeInput) return;
+    const updated = { ...settings, roomTypes: [...settings.roomTypes, roomTypeInput] };
+    saveAllSettings(updated);
+    setRoomTypeInput("");
+    setDialogTarget(null);
+    toast.success(`Room Category '${roomTypeInput}' registered.`);
+  };
+
+  const deleteRoomType = async (type: string) => {
+    const confirmed = await dialog.confirm({
+      title: "Remove Room Category",
+      message: `Confirm deletion of '${type}'? Rooms referencing this category will require updating.`,
+      confirmLabel: "Delete Category",
+      variant: "destructive",
+    });
+    if (confirmed) {
+      const updated = { ...settings, roomTypes: settings.roomTypes.filter((t) => t !== type) };
+      saveAllSettings(updated);
+      toast.success(`Room Category '${type}' removed.`);
+    }
+  };
+
+  // Bed Types
+  const addBedType = () => {
+    if (!bedTypeInput) return;
+    const updated = { ...settings, bedTypes: [...settings.bedTypes, bedTypeInput] };
+    saveAllSettings(updated);
+    setBedTypeInput("");
+    setDialogTarget(null);
+    toast.success(`Bed Type '${bedTypeInput}' registered.`);
+  };
+
+  const deleteBedType = async (type: string) => {
+    const confirmed = await dialog.confirm({
+      title: "Remove Bed Type",
+      message: `Confirm deletion of '${type}'?`,
+      confirmLabel: "Delete Bed Type",
+      variant: "destructive",
+    });
+    if (confirmed) {
+      const updated = { ...settings, bedTypes: settings.bedTypes.filter((t) => t !== type) };
+      saveAllSettings(updated);
+      toast.success(`Bed Type '${type}' removed.`);
+    }
+  };
+
+  const addStudentStage = () => {
+    if (!studentStageInput) return;
+    const updated = { ...settings, studentStages: [...settings.studentStages, studentStageInput] };
+    saveAllSettings(updated);
+    setStudentStageInput("");
+    setDialogTarget(null);
+    toast.success(`Student Lifecycle Stage '${studentStageInput}' registered.`);
+  };
+
+  const deleteStudentStage = async (stage: string) => {
+    const confirmed = await dialog.confirm({
+      title: "Remove Student Stage",
+      message: `Confirm deletion of '${stage}'? Resident profiles referencing this stage will remain in memory.`,
+      confirmLabel: "Delete Stage",
+      variant: "destructive",
+    });
+    if (confirmed) {
+      const updated = { ...settings, studentStages: settings.studentStages.filter((t) => t !== stage) };
+      saveAllSettings(updated);
+      toast.success(`Student Lifecycle Stage '${stage}' removed.`);
+    }
+  };
+
+  // Rent Plans
+  const triggerAddRentPlan = () => {
+    setRentPlanForm({ id: "", name: "", cycle: "monthly", deposit: 10000, lateFeeDaily: 100, gracePeriodDays: 3, dueDay: 5 });
+    setDialogTarget({ type: "rentPlan-add" });
+  };
+
+  const addRentPlan = () => {
+    if (!rentPlanForm.name) return;
+    const newPlan: RentPlan = {
+      ...rentPlanForm,
+      id: `RP-${Math.floor(Math.random() * 900) + 100}`,
+    };
+    const updated = { ...settings, rentPlans: [...settings.rentPlans, newPlan] };
+    saveAllSettings(updated);
+    setDialogTarget(null);
+    toast.success(`Rent Plan '${rentPlanForm.name}' configured.`);
+  };
+
+  const triggerEditRentPlan = (plan: RentPlan) => {
+    setRentPlanForm({ ...plan });
+    setDialogTarget({ type: "rentPlan-edit", data: plan });
+  };
+
+  const saveEditRentPlan = () => {
+    const updated = {
+      ...settings,
+      rentPlans: settings.rentPlans.map((p) => (p.id === rentPlanForm.id ? rentPlanForm : p)),
+    };
+    saveAllSettings(updated);
+    setDialogTarget(null);
+    toast.success(`Rent Plan details saved.`);
+  };
+
+  const deleteRentPlan = async (id: string, name: string) => {
+    const confirmed = await dialog.confirm({
+      title: "Remove Rent Plan",
+      message: `Decommission billing ledger '${name}'? Future invoices will fallback to standard monthly calculations.`,
+      confirmLabel: "Delete Plan",
+      variant: "destructive",
+    });
+    if (confirmed) {
+      const updated = { ...settings, rentPlans: settings.rentPlans.filter((p) => p.id !== id) };
+      saveAllSettings(updated);
+      toast.success(`Rent Plan '${name}' retired.`);
+    }
+  };
+
+  // Meal Timings
+  const triggerAddMealTiming = () => {
+    setMealTimingForm({ id: "", mealName: "", startTime: "08:00", endTime: "09:30", applicableDays: "All Days" });
+    setDialogTarget({ type: "mealTiming-add" });
+  };
+
+  const addMealTiming = () => {
+    if (!mealTimingForm.mealName) return;
+    const newTiming: MealTiming = {
+      ...mealTimingForm,
+      id: `MT-${Math.floor(Math.random() * 900) + 100}`,
+    };
+    const updated = { ...settings, mealTimings: [...settings.mealTimings, newTiming] };
+    saveAllSettings(updated);
+    setDialogTarget(null);
+    toast.success(`Meal roster timing '${mealTimingForm.mealName}' added.`);
+  };
+
+  const triggerEditMealTiming = (mt: MealTiming) => {
+    setMealTimingForm({ ...mt });
+    setDialogTarget({ type: "mealTiming-edit", data: mt });
+  };
+
+  const saveEditMealTiming = () => {
+    const updated = {
+      ...settings,
+      mealTimings: settings.mealTimings.map((p) => (p.id === mealTimingForm.id ? mealTimingForm : p)),
+    };
+    saveAllSettings(updated);
+    setDialogTarget(null);
+    toast.success("Meal timing saved.");
+  };
+
+  const deleteMealTiming = async (id: string, name: string) => {
+    const confirmed = await dialog.confirm({
+      title: "Remove Meal Timing",
+      message: `Confirm deletion of ${name} timings?`,
+      confirmLabel: "Delete Timing",
+      variant: "destructive",
+    });
+    if (confirmed) {
+      const updated = { ...settings, mealTimings: settings.mealTimings.filter((p) => p.id !== id) };
+      saveAllSettings(updated);
+      toast.success(`Meal timing '${name}' cleared.`);
+    }
+  };
+
+  // Staff Roles & Permission checkboxes helper
+  const availablePermissions: { scope: string; label: string }[] = [
+    { scope: "read:operations", label: "View Shift Registers & Check-Ins" },
+    { scope: "write:operations", label: "CRUD Building/Rooms/Beds & Staff Shifts" },
+    { scope: "read:kitchen", label: "View Kitchen Meal Registers" },
+    { scope: "write:kitchen", label: "CRUD Kitchen Headcounts & Plans" },
+    { scope: "read:finance", label: "View Ledger, Invoices & Expenses" },
+    { scope: "write:finance", label: "CRUD Rent Collections & Financials" },
+    { scope: "manage:system", label: "Manage Core Settings & Templates" },
+  ];
+
+  const triggerAddStaffRole = () => {
+    setStaffRoleForm({ id: "", roleName: "", permissions: [] });
+    setDialogTarget({ type: "staffRole-add" });
+  };
+
+  const addStaffRole = () => {
+    if (!staffRoleForm.roleName) return;
+    const newRole: StaffRoleConfig = {
+      ...staffRoleForm,
+      id: `ROL-${Math.floor(Math.random() * 900) + 100}`,
+    };
+    const updated = { ...settings, staffRoles: [...settings.staffRoles, newRole] };
+    saveAllSettings(updated);
+    setDialogTarget(null);
+    toast.success(`Staff role '${staffRoleForm.roleName}' configured.`);
+  };
+
+  const triggerEditStaffRole = (role: StaffRoleConfig) => {
+    setStaffRoleForm({ ...role });
+    setDialogTarget({ type: "staffRole-edit", data: role });
+  };
+
+  const saveEditStaffRole = () => {
+    const updated = {
+      ...settings,
+      staffRoles: settings.staffRoles.map((r) => (r.id === staffRoleForm.id ? staffRoleForm : r)),
+    };
+    saveAllSettings(updated);
+    setDialogTarget(null);
+    toast.success(`Staff role permissions updated.`);
+  };
+
+  const togglePermissionInForm = (perm: string) => {
+    setStaffRoleForm((prev) => {
+      const isChecked = prev.permissions.includes(perm);
+      return {
+        ...prev,
+        permissions: isChecked
+          ? prev.permissions.filter((p) => p !== perm)
+          : [...prev.permissions, perm],
+      };
+    });
+  };
+
+  const deleteStaffRole = async (id: string, name: string) => {
+    const confirmed = await dialog.confirm({
+      title: "Retire Staff Role",
+      message: `Confirm deletion of role '${name}'? Staff members mapped to this role will require manual re-assignment.`,
+      confirmLabel: "Delete Role",
+      variant: "destructive",
+    });
+    if (confirmed) {
+      const updated = { ...settings, staffRoles: settings.staffRoles.filter((r) => r.id !== id) };
+      saveAllSettings(updated);
+      toast.success(`Staff role '${name}' retired.`);
+    }
+  };
+
+  // Expense Categories
+  const addExpenseCategory = () => {
+    if (!expenseInput) return;
+    const updated = { ...settings, expenseCategories: [...settings.expenseCategories, expenseInput] };
+    saveAllSettings(updated);
+    setExpenseInput("");
+    setDialogTarget(null);
+    toast.success(`Expense Category '${expenseInput}' registered.`);
+  };
+
+  const deleteExpenseCategory = async (type: string) => {
+    const confirmed = await dialog.confirm({
+      title: "Remove Expense Category",
+      message: `Confirm deletion of '${type}'? ledger items mapping will need to be reallocated.`,
+      confirmLabel: "Delete Category",
+      variant: "destructive",
+    });
+    if (confirmed) {
+      const updated = { ...settings, expenseCategories: settings.expenseCategories.filter((t) => t !== type) };
+      saveAllSettings(updated);
+      toast.success(`Expense Category '${type}' removed.`);
+    }
+  };
+
+  // Inventory Categories
+  const addInventoryCategory = () => {
+    if (!inventoryInput) return;
+    const updated = { ...settings, inventoryCategories: [...settings.inventoryCategories, inventoryInput] };
+    saveAllSettings(updated);
+    setInventoryInput("");
+    setDialogTarget(null);
+    toast.success(`Inventory Category '${inventoryInput}' registered.`);
+  };
+
+  const deleteInventoryCategory = async (type: string) => {
+    const confirmed = await dialog.confirm({
+      title: "Remove Inventory Category",
+      message: `Confirm deletion of '${type}'?`,
+      confirmLabel: "Delete Category",
+      variant: "destructive",
+    });
+    if (confirmed) {
+      const updated = { ...settings, inventoryCategories: settings.inventoryCategories.filter((t) => t !== type) };
+      saveAllSettings(updated);
+      toast.success(`Inventory Category '${type}' removed.`);
+    }
+  };
+
+  return (
+    <div className="space-y-8 select-none">
+      
+      {/* Title greeting */}
+      <div className="flex flex-col md:flex-row md:items-center md:justify-between space-y-4 md:space-y-0">
+        <div>
+          <h1 className="font-display font-bold text-3xl tracking-tight leading-none text-neutral-900 dark:text-white">
+            System Configuration Engine
+          </h1>
+          <p className="text-sm text-muted-foreground mt-2">
+            Central source of truth for business variables, templates, and operational preferences.
+          </p>
+        </div>
+        
+        {/* Search bar inside Settings */}
+        <div className="relative w-full md:w-64">
+          <Search className="absolute left-2.5 top-2.5 h-4 w-4 text-muted-foreground/60" />
+          <Input
+            placeholder="Search setting options..."
+            value={settingsSearch}
+            onChange={(e) => setSettingsSearch(e.target.value)}
+            className="pl-9 text-xs"
+          />
+        </div>
+      </div>
+
+      {/* Main Settings Split Frame Layout */}
+      <div className="flex flex-col lg:flex-row gap-8 items-start">
+        
+        {/* Left Side Grouped Navigation (Sidebar tabs) */}
+        <aside className="w-full lg:w-64 shrink-0 flex flex-row lg:flex-col overflow-x-auto lg:overflow-x-visible gap-1 pb-4 lg:pb-0 border-b lg:border-b-0 lg:border-r border-border/80 lg:pr-4">
+          {[
+            { id: "profile", label: "Hostel Profile", icon: Building2 },
+            { id: "property", label: "Property & Beds", icon: Home },
+            { id: "billing", label: "Billing & Rent", icon: DollarSign },
+            { id: "kitchen", label: "Meal Roster", icon: Utensils },
+            { id: "staff", label: "Staff Scopes", icon: Users },
+            { id: "categories", label: "Categories", icon: Settings },
+            { id: "templates", label: "Document Templates", icon: FileText },
+            { id: "system", label: "Alerts & Prefs", icon: Globe },
+          ].map((tab) => {
+            const Icon = tab.icon;
+            const isVisible = filteredTabs.includes(tab.id as SettingsTab);
+            if (!isVisible) return null;
+
+            return (
+              <button
+                key={tab.id}
+                onClick={() => setActiveTab(tab.id as SettingsTab)}
+                className={`flex items-center space-x-2.5 rounded-lg px-3 py-2 text-xs font-semibold shrink-0 transition-colors cursor-pointer select-none text-left w-full ${
+                  activeTab === tab.id
+                    ? "bg-secondary text-primary border-l-2 border-primary rounded-l-none"
+                    : "text-muted-foreground hover:bg-neutral-100 dark:hover:bg-neutral-800 hover:text-foreground"
+                }`}
+              >
+                <Icon className="h-4 w-4 shrink-0" />
+                <span>{tab.label}</span>
+              </button>
+            );
+          })}
+        </aside>
+
+        {/* Right Side Settings View Area Container */}
+        <main className="flex-1 w-full min-h-[400px]">
+          
+          {/* TAB 1: HOSTEL PROFILE */}
+          {activeTab === "profile" && (
+            <Card className="border-border/60">
+              <CardHeader>
+                <CardTitle>Hostel Profile</CardTitle>
+                <CardDescription>Setup operational details and tax registration numbers for Invoice printouts.</CardDescription>
+              </CardHeader>
+              <CardContent>
+                <form onSubmit={handleSaveProfile} className="space-y-4 text-xs font-semibold">
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                    <div className="space-y-1.5">
+                      <Label htmlFor="prof-name">Hostel Brand Name</Label>
+                      <Input id="prof-name" value={settings.profile.name} onChange={(e) => setSettings(prev => ({ ...prev!, profile: { ...prev!.profile, name: e.target.value } }))} />
+                    </div>
+                    <div className="space-y-1.5">
+                      <Label htmlFor="prof-owner">Owner Name</Label>
+                      <Input id="prof-owner" value={settings.profile.owner} onChange={(e) => setSettings(prev => ({ ...prev!, profile: { ...prev!.profile, owner: e.target.value } }))} />
+                    </div>
+                  </div>
+
+                  <div className="space-y-1.5">
+                    <Label htmlFor="prof-address">Property Address</Label>
+                    <Input id="prof-address" value={settings.profile.address} onChange={(e) => setSettings(prev => ({ ...prev!, profile: { ...prev!.profile, address: e.target.value } }))} />
+                  </div>
+
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                    <div className="space-y-1.5">
+                      <Label htmlFor="prof-email">Operations Email</Label>
+                      <div className="relative">
+                        <Mail className="absolute left-3 top-2.5 h-4 w-4 text-muted-foreground/55" />
+                        <Input id="prof-email" type="email" className="pl-9" value={settings.profile.email} onChange={(e) => setSettings(prev => ({ ...prev!, profile: { ...prev!.profile, email: e.target.value } }))} />
+                      </div>
+                    </div>
+                    <div className="space-y-1.5">
+                      <Label htmlFor="prof-contact">Contact No</Label>
+                      <div className="relative">
+                        <Phone className="absolute left-3 top-2.5 h-4 w-4 text-muted-foreground/55" />
+                        <Input id="prof-contact" className="pl-9" value={settings.profile.contact} onChange={(e) => setSettings(prev => ({ ...prev!, profile: { ...prev!.profile, contact: e.target.value } }))} />
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                    <div className="space-y-1.5">
+                      <Label htmlFor="prof-gst">GST Number (Optional)</Label>
+                      <Input id="prof-gst" value={settings.profile.gst} onChange={(e) => setSettings(prev => ({ ...prev!, profile: { ...prev!.profile, gst: e.target.value } }))} />
+                    </div>
+                    <div className="space-y-1.5">
+                      <Label htmlFor="prof-pan">PAN Number</Label>
+                      <Input id="prof-pan" value={settings.profile.pan} onChange={(e) => setSettings(prev => ({ ...prev!, profile: { ...prev!.profile, pan: e.target.value } }))} />
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                    <div className="space-y-1.5">
+                      <Label htmlFor="prof-timezone">Timezone</Label>
+                      <Input id="prof-timezone" value={settings.profile.timezone} onChange={(e) => setSettings(prev => ({ ...prev!, profile: { ...prev!.profile, timezone: e.target.value } }))} />
+                    </div>
+                    <div className="space-y-1.5">
+                      <Label htmlFor="prof-currency">Default Currency</Label>
+                      <Input id="prof-currency" value={settings.profile.currency} onChange={(e) => setSettings(prev => ({ ...prev!, profile: { ...prev!.profile, currency: e.target.value } }))} />
+                    </div>
+                    <div className="space-y-1.5">
+                      <Label htmlFor="prof-hours">Business hours</Label>
+                      <Input id="prof-hours" value={settings.profile.businessHours} onChange={(e) => setSettings(prev => ({ ...prev!, profile: { ...prev!.profile, businessHours: e.target.value } }))} />
+                    </div>
+                  </div>
+
+                  <HasPermission permission="manage:system">
+                    <div className="pt-4 border-t border-border/40 flex justify-end">
+                      <Button type="submit" size="sm" className="space-x-1.5 shadow-sm">
+                        <Save className="h-3.5 w-3.5" />
+                        <span>Save Profile</span>
+                      </Button>
+                    </div>
+                  </HasPermission>
+                </form>
+              </CardContent>
+            </Card>
+          )}
+
+          {/* TAB 2: PROPERTY & BEDS */}
+          {activeTab === "property" && (
+            <div className="space-y-6">
+              {/* Room categories panel */}
+              <Card className="border-border/60">
+                <CardHeader className="flex flex-row items-center justify-between pb-3">
+                  <div>
+                    <CardTitle>Room Categories / Types</CardTitle>
+                    <CardDescription>Setup sharing scopes selectable in Room allocations.</CardDescription>
+                  </div>
+                  <HasPermission permission="manage:system">
+                    <Button size="sm" className="space-x-1.5 h-8" onClick={() => setDialogTarget({ type: "roomType-add" })}>
+                      <Plus className="h-3.5 w-3.5" /> <span>Add Type</span>
+                    </Button>
+                  </HasPermission>
+                </CardHeader>
+                <CardContent className="space-y-2">
+                  <div className="flex flex-wrap gap-2">
+                    {settings.roomTypes.map((type) => (
+                      <span key={type} className="inline-flex items-center space-x-1 px-3 py-1.5 rounded-lg border border-border bg-neutral-50/50 dark:bg-neutral-900/10 text-xs font-semibold">
+                        <span>{type}</span>
+                        <HasPermission permission="manage:system">
+                          <button onClick={() => deleteRoomType(type)} className="text-muted-foreground hover:text-destructive shrink-0 cursor-pointer ml-1.5">
+                            <Trash2 className="h-3 w-3" />
+                          </button>
+                        </HasPermission>
+                      </span>
+                    ))}
+                  </div>
+                </CardContent>
+              </Card>
+
+              {/* Bed categories panel */}
+              <Card className="border-border/60">
+                <CardHeader className="flex flex-row items-center justify-between pb-3">
+                  <div>
+                    <CardTitle>Bed Categories / Orientations</CardTitle>
+                    <CardDescription>Configure physical bunk positions or location tags.</CardDescription>
+                  </div>
+                  <HasPermission permission="manage:system">
+                    <Button size="sm" className="space-x-1.5 h-8" onClick={() => setDialogTarget({ type: "bedType-add" })}>
+                      <Plus className="h-3.5 w-3.5" /> <span>Add Position</span>
+                    </Button>
+                  </HasPermission>
+                </CardHeader>
+                <CardContent className="space-y-2">
+                  <div className="flex flex-wrap gap-2">
+                    {settings.bedTypes.map((type) => (
+                      <span key={type} className="inline-flex items-center space-x-1 px-3 py-1.5 rounded-lg border border-border bg-neutral-50/50 dark:bg-neutral-900/10 text-xs font-semibold">
+                        <span>{type}</span>
+                        <HasPermission permission="manage:system">
+                          <button onClick={() => deleteBedType(type)} className="text-muted-foreground hover:text-destructive shrink-0 cursor-pointer ml-1.5">
+                            <Trash2 className="h-3 w-3" />
+                          </button>
+                        </HasPermission>
+                      </span>
+                    ))}
+                  </div>
+                </CardContent>
+              </Card>
+
+              {/* Student Lifecycle Stages Panel */}
+              <Card className="border-border/60">
+                <CardHeader className="flex flex-row items-center justify-between pb-3">
+                  <div>
+                    <CardTitle>Resident Lifecycle Stages</CardTitle>
+                    <CardDescription>Setup stages that Residents transition through.</CardDescription>
+                  </div>
+                  <HasPermission permission="manage:system">
+                    <Button size="sm" className="space-x-1.5 h-8" onClick={() => setDialogTarget({ type: "studentStage-add" })}>
+                      <Plus className="h-3.5 w-3.5" /> <span>Add Stage</span>
+                    </Button>
+                  </HasPermission>
+                </CardHeader>
+                <CardContent className="space-y-2">
+                  <div className="flex flex-wrap gap-2">
+                    {settings.studentStages.map((type) => (
+                      <span key={type} className="inline-flex items-center space-x-1 px-3 py-1.5 rounded-lg border border-border bg-neutral-50/50 dark:bg-neutral-900/10 text-xs font-semibold">
+                        <span>{type}</span>
+                        <HasPermission permission="manage:system">
+                          <button onClick={() => deleteStudentStage(type)} className="text-muted-foreground hover:text-destructive shrink-0 cursor-pointer ml-1.5">
+                            <Trash2 className="h-3 w-3" />
+                          </button>
+                        </HasPermission>
+                      </span>
+                    ))}
+                  </div>
+                </CardContent>
+              </Card>
+            </div>
+          )}
+
+          {/* TAB 3: BILLING & RENT */}
+          {activeTab === "billing" && (
+            <Card className="border-border/60">
+              <CardHeader className="flex flex-row items-center justify-between pb-3">
+                <div>
+                  <CardTitle>Billing Cycles & Rent Plans</CardTitle>
+                  <CardDescription>Configure deposits, grace periods, due dates, and default penalties.</CardDescription>
+                </div>
+                <HasPermission permission="manage:system">
+                  <Button size="sm" className="space-x-1.5 h-8" onClick={triggerAddRentPlan}>
+                    <Plus className="h-3.5 w-3.5" /> <span>New Plan</span>
+                  </Button>
+                </HasPermission>
+              </CardHeader>
+              <CardContent className="p-0">
+                <Table>
+                  <TableHeader>
+                    <TableRow>
+                      <TableHead>Plan Title</TableHead>
+                      <TableHead>Cycle</TableHead>
+                      <TableHead>Security Deposit</TableHead>
+                      <TableHead>Due Date</TableHead>
+                      <TableHead>Late Fee/Day</TableHead>
+                      <TableHead className="text-right">Actions</TableHead>
+                    </TableRow>
+                  </TableHeader>
+                  <TableBody>
+                    {settings.rentPlans.map((plan) => (
+                      <TableRow key={plan.id}>
+                        <TableCell className="font-semibold text-neutral-900 dark:text-white">{plan.name}</TableCell>
+                        <TableCell className="capitalize text-muted-foreground">{plan.cycle}</TableCell>
+                        <TableCell className="font-mono">₹{plan.deposit}</TableCell>
+                        <TableCell>Day {plan.dueDay} ({plan.gracePeriodDays}d grace)</TableCell>
+                        <TableCell className="font-mono text-amber-600">₹{plan.lateFeeDaily}</TableCell>
+                        <TableCell className="text-right">
+                          <HasPermission permission="manage:system">
+                            <div className="flex items-center justify-end space-x-1">
+                              <Button variant="ghost" size="icon" className="h-7 w-7" onClick={() => triggerEditRentPlan(plan)}>
+                                <Edit3 className="h-3.5 w-3.5 text-muted-foreground" />
+                              </Button>
+                              <Button variant="ghost" size="icon" className="h-7 w-7 text-muted-foreground hover:text-destructive" onClick={() => deleteRentPlan(plan.id, plan.name)}>
+                                <Trash2 className="h-3.5 w-3.5" />
+                              </Button>
+                            </div>
+                          </HasPermission>
+                        </TableCell>
+                      </TableRow>
+                    ))}
+                  </TableBody>
+                </Table>
+              </CardContent>
+            </Card>
+          )}
+
+          {/* TAB 4: MEAL ROSTER */}
+          {activeTab === "kitchen" && (
+            <Card className="border-border/60">
+              <CardHeader className="flex flex-row items-center justify-between pb-3">
+                <div>
+                  <CardTitle>Kitchen Timings & Meals Roster</CardTitle>
+                  <CardDescription>Setup active timings for Breakfast, Lunch, and Dinner registers.</CardDescription>
+                </div>
+                <HasPermission permission="manage:system">
+                  <Button size="sm" className="space-x-1.5 h-8" onClick={triggerAddMealTiming}>
+                    <Plus className="h-3.5 w-3.5" /> <span>Add Meal</span>
+                  </Button>
+                </HasPermission>
+              </CardHeader>
+              <CardContent className="p-0">
+                <Table>
+                  <TableHeader>
+                    <TableRow>
+                      <TableHead>Meal Title</TableHead>
+                      <TableHead>Start Time</TableHead>
+                      <TableHead>End Time</TableHead>
+                      <TableHead>Days Active</TableHead>
+                      <TableHead className="text-right">Actions</TableHead>
+                    </TableRow>
+                  </TableHeader>
+                  <TableBody>
+                    {settings.mealTimings.map((mt) => (
+                      <TableRow key={mt.id}>
+                        <TableCell className="font-semibold text-neutral-900 dark:text-white">{mt.mealName}</TableCell>
+                        <TableCell className="font-mono text-muted-foreground">{mt.startTime}</TableCell>
+                        <TableCell className="font-mono text-muted-foreground">{mt.endTime}</TableCell>
+                        <TableCell>{mt.applicableDays}</TableCell>
+                        <TableCell className="text-right">
+                          <HasPermission permission="manage:system">
+                            <div className="flex items-center justify-end space-x-1">
+                              <Button variant="ghost" size="icon" className="h-7 w-7" onClick={() => triggerEditMealTiming(mt)}>
+                                <Edit3 className="h-3.5 w-3.5 text-muted-foreground" />
+                              </Button>
+                              <Button variant="ghost" size="icon" className="h-7 w-7 text-muted-foreground hover:text-destructive" onClick={() => deleteMealTiming(mt.id, mt.mealName)}>
+                                <Trash2 className="h-3.5 w-3.5" />
+                              </Button>
+                            </div>
+                          </HasPermission>
+                        </TableCell>
+                      </TableRow>
+                    ))}
+                  </TableBody>
+                </Table>
+              </CardContent>
+            </Card>
+          )}
+
+          {/* TAB 5: STAFF SCOPES */}
+          {activeTab === "staff" && (
+            <Card className="border-border/60">
+              <CardHeader className="flex flex-row items-center justify-between pb-3">
+                <div>
+                  <CardTitle>Staff Roles & Permission Matrix</CardTitle>
+                  <CardDescription>Provision custom roles mapping them to workspace permissions.</CardDescription>
+                </div>
+                <HasPermission permission="manage:system">
+                  <Button size="sm" className="space-x-1.5 h-8" onClick={triggerAddStaffRole}>
+                    <Plus className="h-3.5 w-3.5" /> <span>Add Role</span>
+                  </Button>
+                </HasPermission>
+              </CardHeader>
+              <CardContent className="p-0">
+                <Table>
+                  <TableHeader>
+                    <TableRow>
+                      <TableHead>Role Title</TableHead>
+                      <TableHead>Granted Permission Scopes</TableHead>
+                      <TableHead className="text-right">Actions</TableHead>
+                    </TableRow>
+                  </TableHeader>
+                  <TableBody>
+                    {settings.staffRoles.map((role) => (
+                      <TableRow key={role.id}>
+                        <TableCell className="font-semibold text-neutral-900 dark:text-white shrink-0">{role.roleName}</TableCell>
+                        <TableCell>
+                          <div className="flex flex-wrap gap-1 max-w-sm sm:max-w-md md:max-w-lg">
+                            {role.permissions.map((p) => (
+                              <span key={p} className="inline-flex items-center px-1.5 py-0.5 rounded bg-neutral-100 dark:bg-neutral-800 text-[10px] font-mono font-medium text-muted-foreground uppercase border border-border/40">
+                                {p}
+                              </span>
+                            ))}
+                          </div>
+                        </TableCell>
+                        <TableCell className="text-right">
+                          <HasPermission permission="manage:system">
+                            <div className="flex items-center justify-end space-x-1">
+                              <Button variant="ghost" size="icon" className="h-7 w-7" onClick={() => triggerEditStaffRole(role)}>
+                                <Edit3 className="h-3.5 w-3.5 text-muted-foreground" />
+                              </Button>
+                              <Button variant="ghost" size="icon" className="h-7 w-7 text-muted-foreground hover:text-destructive" onClick={() => deleteStaffRole(role.id, role.roleName)}>
+                                <Trash2 className="h-3.5 w-3.5" />
+                              </Button>
+                            </div>
+                          </HasPermission>
+                        </TableCell>
+                      </TableRow>
+                    ))}
+                  </TableBody>
+                </Table>
+              </CardContent>
+            </Card>
+          )}
+
+          {/* TAB 6: CATEGORIES */}
+          {activeTab === "categories" && (
+            <div className="space-y-6">
+              {/* Expense category configuration */}
+              <Card className="border-border/60">
+                <CardHeader className="flex flex-row items-center justify-between pb-3">
+                  <div>
+                    <CardTitle>Ledger Expense Categories</CardTitle>
+                    <CardDescription>Define custom expense categories selectable in ledger calculations.</CardDescription>
+                  </div>
+                  <HasPermission permission="manage:system">
+                    <Button size="sm" className="space-x-1.5 h-8" onClick={() => setDialogTarget({ type: "expense-add" })}>
+                      <Plus className="h-3.5 w-3.5" /> <span>Add Category</span>
+                    </Button>
+                  </HasPermission>
+                </CardHeader>
+                <CardContent>
+                  <div className="flex flex-wrap gap-2">
+                    {settings.expenseCategories.map((type) => (
+                      <span key={type} className="inline-flex items-center space-x-1 px-3 py-1.5 rounded-lg border border-border bg-neutral-50/50 dark:bg-neutral-900/10 text-xs font-semibold">
+                        <span>{type}</span>
+                        <HasPermission permission="manage:system">
+                          <button onClick={() => deleteExpenseCategory(type)} className="text-muted-foreground hover:text-destructive shrink-0 cursor-pointer ml-1.5">
+                            <Trash2 className="h-3 w-3" />
+                          </button>
+                        </HasPermission>
+                      </span>
+                    ))}
+                  </div>
+                </CardContent>
+              </Card>
+
+              {/* Inventory category configuration */}
+              <Card className="border-border/60">
+                <CardHeader className="flex flex-row items-center justify-between pb-3">
+                  <div>
+                    <CardTitle>Asset Inventory Categories</CardTitle>
+                    <CardDescription>Setup category codes matching kitchen, safety, or office equipment assets.</CardDescription>
+                  </div>
+                  <HasPermission permission="manage:system">
+                    <Button size="sm" className="space-x-1.5 h-8" onClick={() => setDialogTarget({ type: "inventory-add" })}>
+                      <Plus className="h-3.5 w-3.5" /> <span>Add Category</span>
+                    </Button>
+                  </HasPermission>
+                </CardHeader>
+                <CardContent>
+                  <div className="flex flex-wrap gap-2">
+                    {settings.inventoryCategories.map((type) => (
+                      <span key={type} className="inline-flex items-center space-x-1 px-3 py-1.5 rounded-lg border border-border bg-neutral-50/50 dark:bg-neutral-900/10 text-xs font-semibold">
+                        <span>{type}</span>
+                        <HasPermission permission="manage:system">
+                          <button onClick={() => deleteInventoryCategory(type)} className="text-muted-foreground hover:text-destructive shrink-0 cursor-pointer ml-1.5">
+                            <Trash2 className="h-3 w-3" />
+                          </button>
+                        </HasPermission>
+                      </span>
+                    ))}
+                  </div>
+                </CardContent>
+              </Card>
+            </div>
+          )}
+
+          {/* TAB 7: DOCUMENT TEMPLATES */}
+          {activeTab === "templates" && (
+            <div className="space-y-6">
+              {settings.templates.map((tpl, index) => (
+                <Card key={tpl.id} className="border-border/60">
+                  <CardHeader>
+                    <CardTitle>{tpl.name}</CardTitle>
+                    <CardDescription>Edit raw layout template using system markdown placeholders.</CardDescription>
+                  </CardHeader>
+                  <CardContent className="space-y-4">
+                    <TextArea
+                      className="font-mono text-xs min-h-[140px] leading-relaxed"
+                      value={tpl.content}
+                      onChange={(e) => {
+                        const nextTemplates = [...settings.templates];
+                        nextTemplates[index].content = e.target.value;
+                        saveAllSettings({ ...settings, templates: nextTemplates });
+                      }}
+                    />
+                    <div className="flex justify-between items-center text-[10px] text-muted-foreground select-none pt-2 border-t">
+                      <span>Available hooks: <span className="font-mono text-primary font-bold">{"{{resident_name}}"}, {"{{room_number}}"}, {"{{deposit}}"}</span></span>
+                      <HasPermission permission="manage:system">
+                        <Button size="sm" className="h-7 text-[10px]" onClick={() => toast.success(`${tpl.name} cached memory updated.`)}>
+                          Save Template
+                        </Button>
+                      </HasPermission>
+                    </div>
+                  </CardContent>
+                </Card>
+              ))}
+            </div>
+          )}
+
+          {/* TAB 8: ALERTS & PREFERENCES */}
+          {activeTab === "system" && (
+            <div className="space-y-6">
+              {/* Preferences Card */}
+              <Card className="border-border/60">
+                <CardHeader>
+                  <CardTitle>System Preferences</CardTitle>
+                  <CardDescription>Setup default formats for date, language, and automated backups.</CardDescription>
+                </CardHeader>
+                <CardContent>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-xs font-semibold">
+                    <div className="space-y-1.5">
+                      <Label htmlFor="pref-date">Date Format</Label>
+                      <select value={settings.preferences.dateFormat} onChange={(e) => saveAllSettings({ ...settings, preferences: { ...settings.preferences, dateFormat: e.target.value } })} className="flex h-9 w-full rounded-md border border-input bg-transparent px-3 py-1 text-sm shadow-sm transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring">
+                        <option value="DD/MM/YYYY">DD/MM/YYYY (e.g. 16/07/2026)</option>
+                        <option value="YYYY-MM-DD">YYYY-MM-DD (e.g. 2026-07-16)</option>
+                        <option value="MM-DD-YYYY">MM-DD-YYYY</option>
+                      </select>
+                    </div>
+                    <div className="space-y-1.5">
+                      <Label htmlFor="pref-time">Time Format</Label>
+                      <select value={settings.preferences.timeFormat} onChange={(e) => saveAllSettings({ ...settings, preferences: { ...settings.preferences, timeFormat: e.target.value as "12h" | "24h" } })} className="flex h-9 w-full rounded-md border border-input bg-transparent px-3 py-1 text-sm shadow-sm transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring">
+                        <option value="12h">12-Hour format (e.g. 10:00 PM)</option>
+                        <option value="24h">24-Hour format (e.g. 22:00)</option>
+                      </select>
+                    </div>
+                    <div className="space-y-1.5">
+                      <Label htmlFor="pref-lang">Primary Language</Label>
+                      <select value={settings.preferences.language} onChange={(e) => saveAllSettings({ ...settings, preferences: { ...settings.preferences, language: e.target.value } })} className="flex h-9 w-full rounded-md border border-input bg-transparent px-3 py-1 text-sm shadow-sm transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring">
+                        <option value="en">English (United States)</option>
+                        <option value="es">Español (future-ready)</option>
+                        <option value="hi">हिन्दी (India)</option>
+                      </select>
+                    </div>
+                    <div className="space-y-1.5">
+                      <Label htmlFor="pref-backup">Database Backup frequency</Label>
+                      <select value={settings.preferences.backupFrequency} onChange={(e) => saveAllSettings({ ...settings, preferences: { ...settings.preferences, backupFrequency: e.target.value as any } })} className="flex h-9 w-full rounded-md border border-input bg-transparent px-3 py-1 text-sm shadow-sm transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring">
+                        <option value="daily">Daily Automated Sync</option>
+                        <option value="weekly">Weekly Automated Sync</option>
+                        <option value="monthly">Monthly Automated Sync</option>
+                        <option value="none">Disabled</option>
+                      </select>
+                    </div>
+                  </div>
+                </CardContent>
+              </Card>
+
+              {/* Notification Rules */}
+              <Card className="border-border/60">
+                <CardHeader>
+                  <CardTitle>Notification reminder limits</CardTitle>
+                  <CardDescription>Toggle trigger hooks for WhatsApp alerts and reminder rules.</CardDescription>
+                </CardHeader>
+                <CardContent className="space-y-4">
+                  {settings.notificationRules.map((rule, idx) => (
+                    <div key={rule.id} className="flex items-center justify-between p-3.5 border rounded-xl bg-neutral-50/50 dark:bg-neutral-900/10 text-xs">
+                      <div>
+                        <span className="font-semibold block">{rule.triggerEvent}</span>
+                        {rule.daysBefore && (
+                          <span className="text-[10px] text-muted-foreground mt-0.5 block">Triggered {rule.daysBefore} days prior to target dates.</span>
+                        )}
+                      </div>
+                      
+                      <div className="flex items-center space-x-4">
+                        <label className="flex items-center space-x-1.5 cursor-pointer">
+                          <Switch
+                            checked={rule.channels.email}
+                            onCheckedChange={(checked) => {
+                              const nextRules = [...settings.notificationRules];
+                              nextRules[idx].channels.email = checked;
+                              saveAllSettings({ ...settings, notificationRules: nextRules });
+                              toast.info(`${rule.triggerEvent} Email triggers updated.`);
+                            }}
+                          />
+                          <span className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground">Email</span>
+                        </label>
+
+                        <label className="flex items-center space-x-1.5 cursor-pointer">
+                          <Switch
+                            checked={rule.channels.whatsapp}
+                            onCheckedChange={(checked) => {
+                              const nextRules = [...settings.notificationRules];
+                              nextRules[idx].channels.whatsapp = checked;
+                              saveAllSettings({ ...settings, notificationRules: nextRules });
+                              toast.info(`${rule.triggerEvent} WhatsApp triggers updated.`);
+                            }}
+                          />
+                          <span className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground">WhatsApp</span>
+                        </label>
+                      </div>
+                    </div>
+                  ))}
+                </CardContent>
+              </Card>
+            </div>
+          )}
+
+        </main>
+      </div>
+
+      {/* CRUD DIALOGS SECTION */}
+
+      {/* Room Type Add Dialog */}
+      <Dialog isOpen={dialogTarget?.type === "roomType-add"} onClose={() => setDialogTarget(null)}>
+        <DialogHeader>
+          <DialogTitle>Add Room Category</DialogTitle>
+          <DialogDescription>Define a new room capacity descriptor.</DialogDescription>
+        </DialogHeader>
+        <div className="space-y-4 pt-2">
+          <div className="space-y-1.5">
+            <Label htmlFor="add-rt-name">Category Title</Label>
+            <Input id="add-rt-name" placeholder="Executive Suite" value={roomTypeInput} onChange={(e) => setRoomTypeInput(e.target.value)} />
+          </div>
+        </div>
+        <DialogFooter>
+          <Button variant="outline" size="sm" onClick={() => setDialogTarget(null)}>Cancel</Button>
+          <Button size="sm" onClick={addRoomType}>Save Category</Button>
+        </DialogFooter>
+      </Dialog>
+
+      {/* Bed Type Add Dialog */}
+      <Dialog isOpen={dialogTarget?.type === "bedType-add"} onClose={() => setDialogTarget(null)}>
+        <DialogHeader>
+          <DialogTitle>Add Bed Orientation</DialogTitle>
+          <DialogDescription>Define a new physical bed identifier.</DialogDescription>
+        </DialogHeader>
+        <div className="space-y-4 pt-2">
+          <div className="space-y-1.5">
+            <Label htmlFor="add-bt-name">Bed Tag</Label>
+            <Input id="add-bt-name" placeholder="Window Side Corner" value={bedTypeInput} onChange={(e) => setBedTypeInput(e.target.value)} />
+          </div>
+        </div>
+        <DialogFooter>
+          <Button variant="outline" size="sm" onClick={() => setDialogTarget(null)}>Cancel</Button>
+          <Button size="sm" onClick={addBedType}>Save Position</Button>
+        </DialogFooter>
+      </Dialog>
+
+      {/* Rent Plan Add/Edit Dialog */}
+      <Dialog isOpen={dialogTarget?.type === "rentPlan-add" || dialogTarget?.type === "rentPlan-edit"} onClose={() => setDialogTarget(null)}>
+        <DialogHeader>
+          <DialogTitle>{dialogTarget?.type === "rentPlan-add" ? "Create Rent Plan" : "Edit Rent Plan"}</DialogTitle>
+          <DialogDescription>Configure parameters for automated collections.</DialogDescription>
+        </DialogHeader>
+        <div className="space-y-4 pt-2">
+          <div className="space-y-1.5">
+            <Label htmlFor="rp-name">Plan Title</Label>
+            <Input id="rp-name" placeholder="Semester Roster Plan" value={rentPlanForm.name} onChange={(e) => setRentPlanForm(prev => ({ ...prev, name: e.target.value }))} />
+          </div>
+          
+          <div className="grid grid-cols-2 gap-4">
+            <div className="space-y-1.5">
+              <Label htmlFor="rp-cycle">Cycle Schedule</Label>
+              <select value={rentPlanForm.cycle} onChange={(e) => setRentPlanForm(prev => ({ ...prev, cycle: e.target.value as any }))} className="flex h-9 w-full rounded-md border border-input bg-transparent px-3 py-1 text-sm shadow-sm transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring">
+                <option value="monthly">Monthly</option>
+                <option value="quarterly">Quarterly</option>
+                <option value="semester">Semester</option>
+                <option value="custom">Custom</option>
+              </select>
+            </div>
+            <div className="space-y-1.5">
+              <Label htmlFor="rp-dueDay">Monthly Due Date</Label>
+              <Input id="rp-dueDay" type="number" placeholder="5" value={rentPlanForm.dueDay} onChange={(e) => setRentPlanForm(prev => ({ ...prev, dueDay: Number(e.target.value) }))} />
+            </div>
+          </div>
+
+          <div className="grid grid-cols-2 gap-4">
+            <div className="space-y-1.5">
+              <Label htmlFor="rp-deposit">Default Deposit (₹)</Label>
+              <Input id="rp-deposit" type="number" placeholder="10000" value={rentPlanForm.deposit} onChange={(e) => setRentPlanForm(prev => ({ ...prev, deposit: Number(e.target.value) }))} />
+            </div>
+            <div className="space-y-1.5">
+              <Label htmlFor="rp-grace">Grace Period (Days)</Label>
+              <Input id="rp-grace" type="number" placeholder="3" value={rentPlanForm.gracePeriodDays} onChange={(e) => setRentPlanForm(prev => ({ ...prev, gracePeriodDays: Number(e.target.value) }))} />
+            </div>
+          </div>
+
+          <div className="space-y-1.5">
+            <Label htmlFor="rp-late">Daily Late Fee penalty (₹)</Label>
+            <Input id="rp-late" type="number" placeholder="100" value={rentPlanForm.lateFeeDaily} onChange={(e) => setRentPlanForm(prev => ({ ...prev, lateFeeDaily: Number(e.target.value) }))} />
+          </div>
+        </div>
+        <DialogFooter>
+          <Button variant="outline" size="sm" onClick={() => setDialogTarget(null)}>Cancel</Button>
+          <Button size="sm" onClick={dialogTarget?.type === "rentPlan-add" ? addRentPlan : saveEditRentPlan}>
+            {dialogTarget?.type === "rentPlan-add" ? "Configure Plan" : "Save Changes"}
+          </Button>
+        </DialogFooter>
+      </Dialog>
+
+      {/* Meal Timing Add/Edit Dialog */}
+      <Dialog isOpen={dialogTarget?.type === "mealTiming-add" || dialogTarget?.type === "mealTiming-edit"} onClose={() => setDialogTarget(null)}>
+        <DialogHeader>
+          <DialogTitle>{dialogTarget?.type === "mealTiming-add" ? "Add Meal Plan" : "Edit Meal Plan"}</DialogTitle>
+          <DialogDescription>Setup schedules for the kitchen module.</DialogDescription>
+        </DialogHeader>
+        <div className="space-y-4 pt-2">
+          <div className="space-y-1.5">
+            <Label htmlFor="mt-name">Meal Title</Label>
+            <Input id="mt-name" placeholder="Evening Tea" value={mealTimingForm.mealName} onChange={(e) => setMealTimingForm(prev => ({ ...prev, mealName: e.target.value }))} />
+          </div>
+          
+          <div className="grid grid-cols-2 gap-4">
+            <div className="space-y-1.5">
+              <Label htmlFor="mt-start">Start Time</Label>
+              <Input id="mt-start" type="time" value={mealTimingForm.startTime} onChange={(e) => setMealTimingForm(prev => ({ ...prev, startTime: e.target.value }))} />
+            </div>
+            <div className="space-y-1.5">
+              <Label htmlFor="mt-end">End Time</Label>
+              <Input id="mt-end" type="time" value={mealTimingForm.endTime} onChange={(e) => setMealTimingForm(prev => ({ ...prev, endTime: e.target.value }))} />
+            </div>
+          </div>
+
+          <div className="space-y-1.5">
+            <Label htmlFor="mt-days">Applicable Days</Label>
+            <Input id="mt-days" placeholder="All Days / Weekends Only" value={mealTimingForm.applicableDays} onChange={(e) => setMealTimingForm(prev => ({ ...prev, applicableDays: e.target.value }))} />
+          </div>
+        </div>
+        <DialogFooter>
+          <Button variant="outline" size="sm" onClick={() => setDialogTarget(null)}>Cancel</Button>
+          <Button size="sm" onClick={dialogTarget?.type === "mealTiming-add" ? addMealTiming : saveEditMealTiming}>
+            {dialogTarget?.type === "mealTiming-add" ? "Save Meal" : "Save Changes"}
+          </Button>
+        </DialogFooter>
+      </Dialog>
+
+      {/* Staff Role Add/Edit Dialog */}
+      <Dialog isOpen={dialogTarget?.type === "staffRole-add" || dialogTarget?.type === "staffRole-edit"} onClose={() => setDialogTarget(null)}>
+        <DialogHeader>
+          <DialogTitle>{dialogTarget?.type === "staffRole-add" ? "Create Staff Role" : "Edit Staff Role"}</DialogTitle>
+          <DialogDescription>Define staff descriptions and grant scopes.</DialogDescription>
+        </DialogHeader>
+        <div className="space-y-4 pt-2">
+          <div className="space-y-1.5">
+            <Label htmlFor="role-name">Role Name</Label>
+            <Input id="role-name" placeholder="Assistant Cook" value={staffRoleForm.roleName} onChange={(e) => setStaffRoleForm(prev => ({ ...prev, roleName: e.target.value }))} />
+          </div>
+
+          <div className="space-y-2">
+            <Label>Permission Scopes Matrix</Label>
+            <div className="space-y-1.5 border border-border/60 rounded-xl p-3 bg-neutral-50/20 dark:bg-neutral-900/10 max-h-48 overflow-y-auto">
+              {availablePermissions.map((perm) => {
+                const isChecked = staffRoleForm.permissions.includes(perm.scope);
+                return (
+                  <label key={perm.scope} className="flex items-start space-x-2.5 py-1.5 first:pt-0 last:pb-0 cursor-pointer select-none text-[11px] font-semibold text-neutral-800 dark:text-neutral-200">
+                    <input
+                      type="checkbox"
+                      checked={isChecked}
+                      onChange={() => togglePermissionInForm(perm.scope)}
+                      className="rounded border-border text-primary focus:ring-primary h-4 w-4 shrink-0 mt-0.5"
+                    />
+                    <div className="flex flex-col">
+                      <span>{perm.label}</span>
+                      <span className="text-[9px] text-muted-foreground font-mono uppercase mt-0.5">{perm.scope}</span>
+                    </div>
+                  </label>
+                );
+              })}
+            </div>
+          </div>
+        </div>
+        <DialogFooter>
+          <Button variant="outline" size="sm" onClick={() => setDialogTarget(null)}>Cancel</Button>
+          <Button size="sm" onClick={dialogTarget?.type === "staffRole-add" ? addStaffRole : saveEditStaffRole}>
+            {dialogTarget?.type === "staffRole-add" ? "Configure Role" : "Save Changes"}
+          </Button>
+        </DialogFooter>
+      </Dialog>
+
+      {/* Expense Category Add Dialog */}
+      <Dialog isOpen={dialogTarget?.type === "expense-add"} onClose={() => setDialogTarget(null)}>
+        <DialogHeader>
+          <DialogTitle>Add Expense Category</DialogTitle>
+          <DialogDescription>Define a ledger catalog category.</DialogDescription>
+        </DialogHeader>
+        <div className="space-y-4 pt-2">
+          <div className="space-y-1.5">
+            <Label htmlFor="add-ex-name">Category Title</Label>
+            <Input id="add-ex-name" placeholder="Commercial Gas cylinders" value={expenseInput} onChange={(e) => setExpenseInput(e.target.value)} />
+          </div>
+        </div>
+        <DialogFooter>
+          <Button variant="outline" size="sm" onClick={() => setDialogTarget(null)}>Cancel</Button>
+          <Button size="sm" onClick={addExpenseCategory}>Save Category</Button>
+        </DialogFooter>
+      </Dialog>
+
+      {/* Inventory Category Add Dialog */}
+      <Dialog isOpen={dialogTarget?.type === "inventory-add"} onClose={() => setDialogTarget(null)}>
+        <DialogHeader>
+          <DialogTitle>Add Inventory Category</DialogTitle>
+          <DialogDescription>Setup a category for asset audits.</DialogDescription>
+        </DialogHeader>
+        <div className="space-y-4 pt-2">
+          <div className="space-y-1.5">
+            <Label htmlFor="add-in-name">Category Title</Label>
+            <Input id="add-in-name" placeholder="Cleaning Liquors" value={inventoryInput} onChange={(e) => setInventoryInput(e.target.value)} />
+          </div>
+        </div>
+        <DialogFooter>
+          <Button variant="outline" size="sm" onClick={() => setDialogTarget(null)}>Cancel</Button>
+          <Button size="sm" onClick={addInventoryCategory}>Save Category</Button>
+        </DialogFooter>
+      </Dialog>
+
+      {/* Student Stage Add Dialog */}
+      <Dialog isOpen={dialogTarget?.type === "studentStage-add"} onClose={() => setDialogTarget(null)}>
+        <DialogHeader>
+          <DialogTitle>Add Student Lifecycle Stage</DialogTitle>
+          <DialogDescription>Define a new operational stage for resident directories.</DialogDescription>
+        </DialogHeader>
+        <div className="space-y-4 pt-2">
+          <div className="space-y-1.5">
+            <Label htmlFor="add-stg-name">Stage Title</Label>
+            <Input id="add-stg-name" placeholder="Notice Period" value={studentStageInput} onChange={(e) => setStudentStageInput(e.target.value)} />
+          </div>
+        </div>
+        <DialogFooter>
+          <Button variant="outline" size="sm" onClick={() => setDialogTarget(null)}>Cancel</Button>
+          <Button size="sm" onClick={addStudentStage}>Save Stage</Button>
+        </DialogFooter>
+      </Dialog>
+
+    </div>
+  );
+};

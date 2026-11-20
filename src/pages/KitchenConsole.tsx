@@ -1,0 +1,796 @@
+import React, { useState, useEffect, useMemo } from "react";
+import { inventoryService } from "../services/inventoryService";
+import { useToast } from "../hooks/useToast";
+import { useDialog } from "../hooks/useDialog";
+import { Card, CardHeader, CardTitle, CardDescription, CardContent } from "../components/ui/Card";
+import { Button } from "../components/ui/Button";
+import { Input } from "../components/ui/Input";
+import { Label } from "../components/ui/Label";
+import { BottomSheet } from "../components/ui/BottomSheet";
+import { Table, TableHeader, TableBody, TableHead, TableRow, TableCell } from "../components/ui/Table";
+import { EmptyState } from "../components/ui/EmptyState";
+import { 
+  Utensils, 
+  Plus, 
+  Search, 
+  AlertTriangle, 
+  Trash2, 
+  Phone, 
+  CheckCircle2, 
+  TrendingDown,
+  Clock,
+  ChevronRight,
+  PlusCircle,
+  X,
+  Package,
+  Layers
+} from "lucide-react";
+import { InventoryItem, Supplier, ConsumptionRecord, WasteRecord } from "../types/inventory";
+
+export const KitchenConsole: React.FC = () => {
+  const toast = useToast();
+  const dialog = useDialog();
+
+  const [items, setItems] = useState<InventoryItem[]>([]);
+  const [suppliers, setSuppliers] = useState<Supplier[]>([]);
+  const [consumptionLogs, setConsumptionLogs] = useState<ConsumptionRecord[]>([]);
+  const [wasteLogs, setWasteLogs] = useState<WasteRecord[]>([]);
+
+  // Workspace layout states
+  const [activeTab, setActiveTab] = useState<"inventory" | "consumption" | "suppliers" | "waste">("inventory");
+  const [searchQuery, setSearchQuery] = useState("");
+  const [activeCategoryFilter, setActiveCategoryFilter] = useState("all");
+
+  // Bottom Sheet states
+  const [isConsumeOpen, setIsConsumeOpen] = useState(false);
+  const [isWasteOpen, setIsWasteOpen] = useState(false);
+  const [isAddItemOpen, setIsAddItemOpen] = useState(false);
+
+  // Form states
+  const [consumeItemId, setConsumeItemId] = useState("");
+  const [consumeQty, setConsumeQty] = useState<number>(1);
+  const [consumeMealType, setConsumeMealType] = useState("Dinner");
+  const [consumeNotes, setConsumeNotes] = useState("");
+
+  const [wasteItemId, setWasteItemId] = useState("");
+  const [wasteQty, setWasteQty] = useState<number>(1);
+  const [wasteReason, setWasteReason] = useState<"Expired" | "Damaged" | "Spoiled" | "Other">("Spoiled");
+  const [wasteNotes, setWasteNotes] = useState("");
+
+  const [newItemForm, setNewItemForm] = useState({
+    name: "",
+    category: "Grocery" as any,
+    unit: "kg",
+    currentStock: 10,
+    reorderLevel: 5,
+    averageCost: 50,
+    supplier: "Local Mart"
+  });
+
+  const loadData = () => {
+    setItems(inventoryService.getItems());
+    setSuppliers(inventoryService.getSuppliers());
+    setConsumptionLogs(inventoryService.getConsumptionHistory());
+    setWasteLogs(inventoryService.getWasteHistory());
+  };
+
+  useEffect(() => {
+    loadData();
+    const handleEventUpdate = () => {
+      loadData();
+    };
+    window.addEventListener("hostelos_event_published", handleEventUpdate);
+    return () => {
+      window.removeEventListener("hostelos_event_published", handleEventUpdate);
+    };
+  }, []);
+
+  // Compute stats
+  const dashboardStats = useMemo(() => {
+    const today = new Date().toISOString().split("T")[0];
+
+    const totalInventoryValue = items.reduce((acc, i) => acc + (i.currentStock * i.averageCost), 0);
+    const todayConsumptionCost = consumptionLogs
+      .filter((c) => c.timestamp.startsWith(today))
+      .reduce((acc, c) => acc + c.cost, 0);
+    const lowStockCount = items.filter((i) => i.currentStock <= i.reorderLevel).length;
+
+    return {
+      totalInventoryValue,
+      todayConsumptionCost,
+      lowStockCount,
+    };
+  }, [items, consumptionLogs]);
+
+  // Filtered items
+  const filteredItems = useMemo(() => {
+    return items.filter((item) => {
+      if (activeCategoryFilter !== "all" && item.category !== activeCategoryFilter) return false;
+
+      if (searchQuery) {
+        const query = searchQuery.toLowerCase();
+        const matchesName = item.name.toLowerCase().includes(query);
+        const matchesCat = item.category.toLowerCase().includes(query);
+        if (!matchesName && !matchesCat) return false;
+      }
+      return true;
+    });
+  }, [items, searchQuery, activeCategoryFilter]);
+
+  // Actions
+  const handleConsumeSubmit = () => {
+    if (!consumeItemId || consumeQty <= 0) {
+      toast.warning("Please select an item and enter valid quantity.");
+      return;
+    }
+
+    try {
+      inventoryService.logConsumption({
+        itemId: consumeItemId,
+        quantity: consumeQty,
+        cost: 0, // auto computed by service
+        loggedBy: "Kitchen Staff",
+        notes: `${consumeMealType}: ${consumeNotes || "Daily meal batch"}`,
+      });
+
+      toast.success("Meal ingredients consumption logged successfully!");
+      setIsConsumeOpen(false);
+      setConsumeItemId("");
+      setConsumeQty(1);
+      setConsumeNotes("");
+      loadData();
+    } catch (err: any) {
+      toast.error(err.message || "Failed to log consumption.");
+    }
+  };
+
+  const handleWasteSubmit = () => {
+    if (!wasteItemId || wasteQty <= 0) {
+      toast.warning("Please select an item and quantity.");
+      return;
+    }
+
+    try {
+      inventoryService.logWaste({
+        itemId: wasteItemId,
+        quantity: wasteQty,
+        costImpact: 0,
+        reason: wasteReason,
+        loggedBy: "Kitchen Staff",
+        notes: wasteNotes,
+      });
+
+      toast.success("Food waste logged.");
+      setIsWasteOpen(false);
+      setWasteItemId("");
+      setWasteQty(1);
+      setWasteNotes("");
+      loadData();
+    } catch (err: any) {
+      toast.error(err.message || "Failed to log waste.");
+    }
+  };
+
+  const handleAddItemSubmit = () => {
+    if (!newItemForm.name) {
+      toast.warning("Please enter item name.");
+      return;
+    }
+
+    try {
+      inventoryService.addItem({
+        name: newItemForm.name,
+        category: newItemForm.category,
+        unit: newItemForm.unit,
+        currentStock: Number(newItemForm.currentStock),
+        reorderLevel: Number(newItemForm.reorderLevel),
+        averageCost: Number(newItemForm.averageCost),
+        purchaseCost: Number(newItemForm.averageCost),
+        supplier: newItemForm.supplier,
+        status: Number(newItemForm.currentStock) <= Number(newItemForm.reorderLevel) ? "Low Stock" : "In Stock",
+      });
+
+      toast.success(`Grocery item ${newItemForm.name} created.`);
+      setIsAddItemOpen(false);
+      setNewItemForm({
+        name: "",
+        category: "Grocery",
+        unit: "kg",
+        currentStock: 10,
+        reorderLevel: 5,
+        averageCost: 50,
+        supplier: "Local Mart"
+      });
+      loadData();
+    } catch (err: any) {
+      toast.error(err.message || "Failed to add item.");
+    }
+  };
+
+  const quickConsumeItem = (item: InventoryItem) => {
+    setConsumeItemId(item.id);
+    setConsumeQty(1);
+    setIsConsumeOpen(true);
+  };
+
+  return (
+    <div className="space-y-4">
+      
+      {/* 1. TOP HEADER & KITCHEN PULSE */}
+      <div className="flex items-center justify-between">
+        <div>
+          <h1 className="text-xl sm:text-2xl font-display font-bold text-foreground">Kitchen & Meals</h1>
+          <p className="text-xs text-muted-foreground">Daily grocery consumption, meal logs & supplies</p>
+        </div>
+
+        <Button
+          size="sm"
+          onClick={() => {
+            setConsumeItemId("");
+            setConsumeQty(1);
+            setIsConsumeOpen(true);
+          }}
+          className="rounded-full text-xs font-bold space-x-1.5 shadow-md h-10 px-4"
+        >
+          <Utensils className="h-4 w-4" />
+          <span>Log Meal Use</span>
+        </Button>
+      </div>
+
+      {/* 2. COMPACT 3-STAT KITCHEN CARD */}
+      <div className="grid grid-cols-3 gap-2.5 p-3.5 rounded-2xl bg-card border border-border/70 shadow-sm text-center">
+        <div className="space-y-0.5">
+          <span className="text-[10px] text-muted-foreground font-semibold uppercase block">Today Meal Cost</span>
+          <span className="text-base sm:text-lg font-bold font-display text-foreground">
+            ₹{dashboardStats.todayConsumptionCost.toLocaleString()}
+          </span>
+        </div>
+
+        <div className="space-y-0.5 border-x border-border/60">
+          <span className="text-[10px] text-muted-foreground font-semibold uppercase block">Low Stock</span>
+          <span className={`text-base sm:text-lg font-bold font-display ${
+            dashboardStats.lowStockCount > 0 ? "text-rose-600" : "text-emerald-600"
+          }`}>
+            {dashboardStats.lowStockCount} items
+          </span>
+        </div>
+
+        <div className="space-y-0.5">
+          <span className="text-[10px] text-muted-foreground font-semibold uppercase block">Total Stock Value</span>
+          <span className="text-base sm:text-lg font-bold font-display text-foreground">
+            ₹{dashboardStats.totalInventoryValue.toLocaleString()}
+          </span>
+        </div>
+      </div>
+
+      {/* 3. QUICK ACTION BUTTONS */}
+      <div className="flex items-center space-x-2 overflow-x-auto pb-1 scrollbar-none select-none">
+        <Button
+          size="sm"
+          variant="outline"
+          onClick={() => setIsAddItemOpen(true)}
+          className="rounded-full text-xs font-semibold space-x-1.5 border-border/80 shrink-0 h-9 px-3.5"
+        >
+          <Plus className="h-3.5 w-3.5 text-primary" />
+          <span>Add Grocery Item</span>
+        </Button>
+
+        <Button
+          size="sm"
+          variant="outline"
+          onClick={() => setIsWasteOpen(true)}
+          className="rounded-full text-xs font-semibold space-x-1.5 border-border/80 text-rose-600 shrink-0 h-9 px-3.5"
+        >
+          <Trash2 className="h-3.5 w-3.5" />
+          <span>Log Food Waste</span>
+        </Button>
+      </div>
+
+      {/* 4. SEGMENTED SWITCHER */}
+      <div className="flex items-center space-x-1 bg-neutral-200/60 dark:bg-neutral-800/60 p-1 rounded-xl">
+        <button
+          onClick={() => setActiveTab("inventory")}
+          className={`flex-1 py-2 text-xs font-bold rounded-lg transition-all ${
+            activeTab === "inventory" ? "bg-card text-foreground shadow-sm" : "text-muted-foreground hover:text-foreground"
+          }`}
+        >
+          Stock Items ({items.length})
+        </button>
+
+        <button
+          onClick={() => setActiveTab("consumption")}
+          className={`flex-1 py-2 text-xs font-bold rounded-lg transition-all ${
+            activeTab === "consumption" ? "bg-card text-foreground shadow-sm" : "text-muted-foreground hover:text-foreground"
+          }`}
+        >
+          Usage History
+        </button>
+
+        <button
+          onClick={() => setActiveTab("suppliers")}
+          className={`flex-1 py-2 text-xs font-bold rounded-lg transition-all ${
+            activeTab === "suppliers" ? "bg-card text-foreground shadow-sm" : "text-muted-foreground hover:text-foreground"
+          }`}
+        >
+          Suppliers
+        </button>
+
+        <button
+          onClick={() => setActiveTab("waste")}
+          className={`flex-1 py-2 text-xs font-bold rounded-lg transition-all ${
+            activeTab === "waste" ? "bg-card text-foreground shadow-sm" : "text-muted-foreground hover:text-foreground"
+          }`}
+        >
+          Waste Logs
+        </button>
+      </div>
+
+      {/* TAB 1: INVENTORY ITEMS */}
+      {activeTab === "inventory" && (
+        <div className="space-y-3">
+          
+          {/* Search & Category Filter Chips */}
+          <div className="space-y-2">
+            <div className="relative">
+              <Search className="absolute left-3.5 top-3 h-4 w-4 text-muted-foreground" />
+              <Input
+                placeholder="Search grocery item, milk, rice, oil..."
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                className="pl-10 pr-9 h-10 text-xs rounded-xl bg-card"
+              />
+              {searchQuery && (
+                <button onClick={() => setSearchQuery("")} className="absolute right-3 top-3 text-muted-foreground">
+                  <X className="h-4 w-4" />
+                </button>
+              )}
+            </div>
+
+            <div className="flex items-center space-x-1.5 overflow-x-auto pb-1 scrollbar-none select-none">
+              {["all", "Grocery", "Dairy", "Vegetables", "Cleaning", "Beverages"].map((cat) => (
+                <button
+                  key={cat}
+                  onClick={() => setActiveCategoryFilter(cat)}
+                  className={`px-3 py-1 rounded-full text-xs font-semibold whitespace-nowrap transition-all ${
+                    activeCategoryFilter === cat
+                      ? "bg-primary text-primary-foreground shadow-sm"
+                      : "bg-card text-muted-foreground border border-border/80"
+                  }`}
+                >
+                  {cat === "all" ? "All Categories" : cat}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {/* A. MOBILE-FIRST CARDS (<md) */}
+          <div className="md:hidden space-y-2.5">
+            {filteredItems.length === 0 ? (
+              <EmptyState title="No Grocery Items Found" description="Try clearing search or add new item." />
+            ) : (
+              filteredItems.map((item) => {
+                const isLow = item.currentStock <= item.reorderLevel;
+                const stockPercentage = Math.min(100, Math.round((item.currentStock / (item.reorderLevel * 2 || 10)) * 100));
+
+                return (
+                  <div
+                    key={item.id}
+                    className="p-3.5 rounded-2xl bg-card border border-border/70 shadow-sm space-y-2.5"
+                  >
+                    <div className="flex items-start justify-between">
+                      <div>
+                        <div className="flex items-center space-x-2">
+                          <h3 className="font-bold text-sm text-foreground">{item.name}</h3>
+                          <span className="text-[10px] px-1.5 py-0.5 rounded bg-neutral-100 dark:bg-neutral-800 text-muted-foreground font-semibold">
+                            {item.category}
+                          </span>
+                        </div>
+                        <span className="text-[11px] text-muted-foreground mt-0.5 block">
+                          ₹{item.averageCost}/{item.unit} · {item.supplier}
+                        </span>
+                      </div>
+
+                      <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                        isLow
+                          ? "bg-rose-500/10 text-rose-600 border border-rose-500/20"
+                          : "bg-emerald-500/10 text-emerald-600 border border-emerald-500/20"
+                      }`}>
+                        {isLow ? "Low Stock" : "In Stock"}
+                      </span>
+                    </div>
+
+                    {/* Stock Meter */}
+                    <div className="space-y-1">
+                      <div className="flex justify-between text-xs font-semibold">
+                        <span className="text-foreground">{item.currentStock} {item.unit} in stock</span>
+                        <span className="text-[10px] text-muted-foreground">Min: {item.reorderLevel} {item.unit}</span>
+                      </div>
+                      <div className="w-full h-1.5 rounded-full bg-neutral-200 dark:bg-neutral-800 overflow-hidden">
+                        <div
+                          className={`h-full rounded-full ${isLow ? "bg-rose-500" : "bg-emerald-500"}`}
+                          style={{ width: `${Math.max(10, stockPercentage)}%` }}
+                        />
+                      </div>
+                    </div>
+
+                    {/* Footer Quick Action */}
+                    <div className="flex items-center justify-between pt-1 border-t border-border/40 text-xs">
+                      <span className="font-mono text-muted-foreground text-[11px]">
+                        Value: ₹{(item.currentStock * item.averageCost).toLocaleString()}
+                      </span>
+
+                      <Button
+                        size="sm"
+                        onClick={() => quickConsumeItem(item)}
+                        className="h-7 text-[11px] font-bold px-3 space-x-1"
+                      >
+                        <Plus className="h-3 w-3" />
+                        <span>Log Use</span>
+                      </Button>
+                    </div>
+                  </div>
+                );
+              })
+            )}
+          </div>
+
+          {/* B. DESKTOP TABLE VIEW (≥md) */}
+          <div className="hidden md:block">
+            <Card className="border-border/60 p-0 overflow-hidden shadow-sm">
+              <Table>
+                <TableHeader>
+                  <TableRow>
+                    <TableHead>Item Name</TableHead>
+                    <TableHead>Category</TableHead>
+                    <TableHead>Current Stock</TableHead>
+                    <TableHead>Reorder Level</TableHead>
+                    <TableHead>Unit Cost</TableHead>
+                    <TableHead>Status</TableHead>
+                    <TableHead className="text-right">Action</TableHead>
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
+                  {filteredItems.map((item) => (
+                    <TableRow key={item.id}>
+                      <TableCell className="font-semibold text-foreground">{item.name}</TableCell>
+                      <TableCell className="text-xs text-muted-foreground">{item.category}</TableCell>
+                      <TableCell className="font-mono font-bold">{item.currentStock} {item.unit}</TableCell>
+                      <TableCell className="font-mono text-xs text-muted-foreground">{item.reorderLevel} {item.unit}</TableCell>
+                      <TableCell className="font-mono text-xs">₹{item.averageCost}</TableCell>
+                      <TableCell>
+                        <span className={`px-2 py-0.5 rounded text-[10px] font-bold ${
+                          item.currentStock <= item.reorderLevel ? "bg-rose-500/10 text-rose-600" : "bg-emerald-500/10 text-emerald-600"
+                        }`}>
+                          {item.status}
+                        </span>
+                      </TableCell>
+                      <TableCell className="text-right">
+                        <Button size="sm" onClick={() => quickConsumeItem(item)} className="h-8 text-xs font-semibold">
+                          Log Use
+                        </Button>
+                      </TableCell>
+                    </TableRow>
+                  ))}
+                </TableBody>
+              </Table>
+            </Card>
+          </div>
+
+        </div>
+      )}
+
+      {/* TAB 2: USAGE HISTORY */}
+      {activeTab === "consumption" && (
+        <div className="space-y-2.5">
+          {consumptionLogs.length === 0 ? (
+            <EmptyState title="No Consumption Logs" description="Log daily kitchen meal use to track expenditure." />
+          ) : (
+            consumptionLogs.map((log) => (
+              <div key={log.id} className="p-3.5 rounded-xl bg-card border border-border/70 flex items-center justify-between text-xs">
+                <div className="space-y-0.5">
+                  <span className="font-bold text-foreground block">{log.itemName} ({log.quantity} units)</span>
+                  <span className="text-[11px] text-muted-foreground">{log.notes}</span>
+                </div>
+                <div className="text-right">
+                  <span className="font-bold font-mono text-emerald-600 block">₹{log.cost.toLocaleString()}</span>
+                  <span className="text-[10px] text-muted-foreground">{new Date(log.timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</span>
+                </div>
+              </div>
+            ))
+          )}
+        </div>
+      )}
+
+      {/* TAB 3: SUPPLIERS */}
+      {activeTab === "suppliers" && (
+        <div className="space-y-2.5">
+          {suppliers.length === 0 ? (
+            <EmptyState title="No Suppliers" description="Add grocery suppliers and vendors." />
+          ) : (
+            suppliers.map((sup) => (
+              <div key={sup.id} className="p-3.5 rounded-xl bg-card border border-border/70 flex items-center justify-between text-xs">
+                <div>
+                  <h4 className="font-bold text-foreground">{sup.name}</h4>
+                  <span className="text-[11px] text-muted-foreground">{sup.contactName} · {sup.phone}</span>
+                </div>
+                <a
+                  href={`tel:${sup.phone}`}
+                  className="h-8 w-8 rounded-lg bg-secondary hover:bg-secondary/80 flex items-center justify-center text-foreground"
+                >
+                  <Phone className="h-3.5 w-3.5" />
+                </a>
+              </div>
+            ))
+          )}
+        </div>
+      )}
+
+      {/* TAB 4: WASTE LOGS */}
+      {activeTab === "waste" && (
+        <div className="space-y-2.5">
+          {wasteLogs.length === 0 ? (
+            <EmptyState title="No Waste Records" description="Good job! No food spoilage or waste recorded." />
+          ) : (
+            wasteLogs.map((w) => (
+              <div key={w.id} className="p-3.5 rounded-xl bg-card border border-border/70 flex items-center justify-between text-xs">
+                <div>
+                  <span className="font-bold text-foreground block">{w.itemName} ({w.quantity} units)</span>
+                  <span className="text-[11px] text-rose-600 font-medium">Reason: {w.reason}</span>
+                </div>
+                <div className="text-right">
+                  <span className="font-bold font-mono text-rose-600 block">Loss: ₹{w.costImpact}</span>
+                  <span className="text-[10px] text-muted-foreground">{new Date(w.timestamp).toLocaleDateString()}</span>
+                </div>
+              </div>
+            ))
+          )}
+        </div>
+      )}
+
+      {/* FAST DAILY MEAL CONSUMPTION BOTTOM SHEET */}
+      <BottomSheet
+        isOpen={isConsumeOpen}
+        onClose={() => setIsConsumeOpen(false)}
+        title="Log Meal Consumption"
+        description="Deduct used ingredients from inventory"
+        footer={
+          <div className="w-full flex space-x-2">
+            <Button
+              variant="outline"
+              onClick={() => setIsConsumeOpen(false)}
+              className="flex-1 text-xs font-semibold h-11"
+            >
+              Cancel
+            </Button>
+            <Button
+              onClick={handleConsumeSubmit}
+              className="flex-1 text-xs font-bold h-11 shadow-md"
+            >
+              Log Usage
+            </Button>
+          </div>
+        }
+      >
+        <div className="space-y-4">
+          <div>
+            <Label className="text-xs font-semibold mb-1 block">Select Grocery Item</Label>
+            <select
+              value={consumeItemId}
+              onChange={(e) => setConsumeItemId(e.target.value)}
+              className="w-full h-11 px-3 rounded-xl border border-border bg-background text-xs font-medium"
+            >
+              <option value="">-- Choose Item --</option>
+              {items.map(i => (
+                <option key={i.id} value={i.id}>
+                  {i.name} ({i.currentStock} {i.unit} in stock)
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div>
+            <Label className="text-xs font-semibold mb-1 block">Quantity Used</Label>
+            <Input
+              type="number"
+              value={consumeQty || ""}
+              onChange={(e) => setConsumeQty(Number(e.target.value))}
+              placeholder="e.g. 5"
+              className="h-11 text-base font-bold font-mono"
+            />
+          </div>
+
+          <div>
+            <Label className="text-xs font-semibold mb-1.5 block">Meal Session</Label>
+            <div className="grid grid-cols-3 gap-2">
+              {["Breakfast", "Lunch", "Dinner"].map(meal => (
+                <button
+                  key={meal}
+                  type="button"
+                  onClick={() => setConsumeMealType(meal)}
+                  className={`py-2 rounded-xl text-xs font-bold border transition-all ${
+                    consumeMealType === meal
+                      ? "bg-primary text-primary-foreground border-primary shadow-sm"
+                      : "bg-secondary/60 text-muted-foreground border-border/60"
+                  }`}
+                >
+                  {meal}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div>
+            <Label className="text-xs font-semibold mb-1 block">Notes (Optional)</Label>
+            <Input
+              value={consumeNotes}
+              onChange={(e) => setConsumeNotes(e.target.value)}
+              placeholder="e.g. 60 residents meal prep"
+              className="h-10 text-xs"
+            />
+          </div>
+        </div>
+      </BottomSheet>
+
+      {/* ADD GROCERY ITEM BOTTOM SHEET */}
+      <BottomSheet
+        isOpen={isAddItemOpen}
+        onClose={() => setIsAddItemOpen(false)}
+        title="Add Grocery Item"
+        description="Register grocery stock in hostel inventory"
+        footer={
+          <div className="w-full flex space-x-2">
+            <Button
+              variant="outline"
+              onClick={() => setIsAddItemOpen(false)}
+              className="flex-1 text-xs font-semibold h-11"
+            >
+              Cancel
+            </Button>
+            <Button
+              onClick={handleAddItemSubmit}
+              className="flex-1 text-xs font-bold h-11 shadow-md"
+            >
+              Save Item
+            </Button>
+          </div>
+        }
+      >
+        <div className="space-y-3">
+          <div>
+            <Label className="text-xs font-semibold mb-1 block">Item Name</Label>
+            <Input
+              value={newItemForm.name}
+              onChange={(e) => setNewItemForm({ ...newItemForm, name: e.target.value })}
+              placeholder="e.g. Sona Masoori Rice"
+              className="h-10 text-xs"
+            />
+          </div>
+
+          <div className="grid grid-cols-2 gap-3">
+            <div>
+              <Label className="text-xs font-semibold mb-1 block">Category</Label>
+              <select
+                value={newItemForm.category}
+                onChange={(e) => setNewItemForm({ ...newItemForm, category: e.target.value as any })}
+                className="w-full h-10 px-2.5 rounded-xl border border-border bg-background text-xs"
+              >
+                <option value="Grocery">Grocery</option>
+                <option value="Dairy">Dairy</option>
+                <option value="Vegetables">Vegetables</option>
+                <option value="Beverages">Beverages</option>
+                <option value="Cleaning">Cleaning</option>
+              </select>
+            </div>
+
+            <div>
+              <Label className="text-xs font-semibold mb-1 block">Unit</Label>
+              <Input
+                value={newItemForm.unit}
+                onChange={(e) => setNewItemForm({ ...newItemForm, unit: e.target.value })}
+                placeholder="kg / L / packets"
+                className="h-10 text-xs"
+              />
+            </div>
+          </div>
+
+          <div className="grid grid-cols-3 gap-2">
+            <div>
+              <Label className="text-xs font-semibold mb-1 block">Initial Stock</Label>
+              <Input
+                type="number"
+                value={newItemForm.currentStock}
+                onChange={(e) => setNewItemForm({ ...newItemForm, currentStock: Number(e.target.value) })}
+                className="h-10 text-xs font-mono"
+              />
+            </div>
+            <div>
+              <Label className="text-xs font-semibold mb-1 block">Min Alert</Label>
+              <Input
+                type="number"
+                value={newItemForm.reorderLevel}
+                onChange={(e) => setNewItemForm({ ...newItemForm, reorderLevel: Number(e.target.value) })}
+                className="h-10 text-xs font-mono"
+              />
+            </div>
+            <div>
+              <Label className="text-xs font-semibold mb-1 block">Cost (₹)</Label>
+              <Input
+                type="number"
+                value={newItemForm.averageCost}
+                onChange={(e) => setNewItemForm({ ...newItemForm, averageCost: Number(e.target.value) })}
+                className="h-10 text-xs font-mono"
+              />
+            </div>
+          </div>
+        </div>
+      </BottomSheet>
+
+      {/* LOG FOOD WASTE BOTTOM SHEET */}
+      <BottomSheet
+        isOpen={isWasteOpen}
+        onClose={() => setIsWasteOpen(false)}
+        title="Log Food Waste"
+        description="Record spoiled or damaged kitchen stock"
+        footer={
+          <div className="w-full flex space-x-2">
+            <Button
+              variant="outline"
+              onClick={() => setIsWasteOpen(false)}
+              className="flex-1 text-xs font-semibold h-11"
+            >
+              Cancel
+            </Button>
+            <Button
+              onClick={handleWasteSubmit}
+              className="flex-1 text-xs font-bold h-11 bg-rose-600 hover:bg-rose-700 text-white"
+            >
+              Log Waste
+            </Button>
+          </div>
+        }
+      >
+        <div className="space-y-4">
+          <div>
+            <Label className="text-xs font-semibold mb-1 block">Item</Label>
+            <select
+              value={wasteItemId}
+              onChange={(e) => setWasteItemId(e.target.value)}
+              className="w-full h-11 px-3 rounded-xl border border-border bg-background text-xs font-medium"
+            >
+              <option value="">-- Choose Item --</option>
+              {items.map(i => (
+                <option key={i.id} value={i.id}>{i.name} ({i.currentStock} {i.unit})</option>
+              ))}
+            </select>
+          </div>
+
+          <div>
+            <Label className="text-xs font-semibold mb-1 block">Quantity Wasted</Label>
+            <Input
+              type="number"
+              value={wasteQty || ""}
+              onChange={(e) => setWasteQty(Number(e.target.value))}
+              placeholder="e.g. 2"
+              className="h-11 text-base font-bold font-mono"
+            />
+          </div>
+
+          <div>
+            <Label className="text-xs font-semibold mb-1 block">Reason</Label>
+            <select
+              value={wasteReason}
+              onChange={(e) => setWasteReason(e.target.value as any)}
+              className="w-full h-11 px-3 rounded-xl border border-border bg-background text-xs font-medium"
+            >
+              <option value="Spoiled">Spoiled / Rotting</option>
+              <option value="Expired">Expired Date</option>
+              <option value="Damaged">Damaged Packaging</option>
+              <option value="Other">Other Reason</option>
+            </select>
+          </div>
+        </div>
+      </BottomSheet>
+
+    </div>
+  );
+};

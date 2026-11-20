@@ -1,0 +1,225 @@
+import { Hostel, Building, Floor, Wing, Room, Bed } from "../types/property";
+
+// LocalStorage Keys
+const KEYS = {
+  HOSTELS: "hostelos_db_hostels",
+  BUILDINGS: "hostelos_db_buildings",
+  FLOORS: "hostelos_db_floors",
+  WINGS: "hostelos_db_wings",
+  ROOMS: "hostelos_db_rooms",
+  BEDS: "hostelos_db_beds",
+};
+
+// Initial Seed Data for Sandbox Demo
+const SEED_HOSTEL: Hostel[] = [
+  {
+    id: "H-101",
+    name: "HostelOS Elite Residency",
+    address: "12, High-Tech Core Road, Sector 4, Bangalore, KA, 560001",
+    contact: "+91 98765 43210",
+    gst: "29AAAAA1111A1Z1",
+    owner: "Geetha Krishna",
+    timezone: "IST (UTC+5:30)",
+    description: "Premium operator residency focusing on tech professionals and students.",
+  }
+];
+
+const SEED_BUILDINGS: Building[] = [
+  { id: "BLD-A", hostelId: "H-101", name: "Alpha Block", code: "AB-01", floorsCount: 2, status: "active" },
+  { id: "BLD-B", hostelId: "H-101", name: "Beta Block", code: "BB-02", floorsCount: 1, status: "active" },
+];
+
+const SEED_FLOORS: Floor[] = [
+  { id: "FLR-A1", buildingId: "BLD-A", floorNumber: 1, name: "1st Floor (Wing A)", status: "active" },
+  { id: "FLR-A2", buildingId: "BLD-A", floorNumber: 2, name: "2nd Floor (Wing B)", status: "active" },
+  { id: "FLR-B1", buildingId: "BLD-B", floorNumber: 1, name: "Ground Floor", status: "active" },
+];
+
+const SEED_WINGS: Wing[] = [
+  { id: "WNG-A1-A", floorId: "FLR-A1", name: "Wing A", description: "Standard single AC zones" },
+  { id: "WNG-A1-B", floorId: "FLR-A1", name: "Wing B", description: "Sharing spaces" },
+];
+
+const SEED_ROOMS: Room[] = [
+  // Alpha Block - Floor 1
+  { id: "RM-101", floorId: "FLR-A1", wingId: "WNG-A1-A", roomNumber: "101", roomType: "Single (AC)", capacity: 1, rent: 15000, attachedBathroom: true, ac: true, status: "active" },
+  { id: "RM-102", floorId: "FLR-A1", wingId: "WNG-A1-B", roomNumber: "102", roomType: "Double Sharing", capacity: 2, rent: 9500, attachedBathroom: true, ac: false, status: "active" },
+  
+  // Alpha Block - Floor 2
+  { id: "RM-201", floorId: "FLR-A2", roomNumber: "201", roomType: "Triple Sharing", capacity: 3, rent: 7800, attachedBathroom: true, ac: true, status: "active" },
+  { id: "RM-202", floorId: "FLR-A2", roomNumber: "202", roomType: "Single (Non-AC)", capacity: 1, rent: 11000, attachedBathroom: false, ac: false, status: "maintenance" },
+  
+  // Beta Block - Floor 1
+  { id: "RM-301", floorId: "FLR-B1", roomNumber: "301", roomType: "Double Sharing", capacity: 2, rent: 8500, attachedBathroom: true, ac: false, status: "active" },
+];
+
+const SEED_BEDS: Bed[] = [
+  // Room 101 (Single AC)
+  { id: "BD-101-A", roomId: "RM-101", bedNumber: "Bed A", status: "Occupied" },
+  
+  // Room 102 (Double Sharing)
+  { id: "BD-102-A", roomId: "RM-102", bedNumber: "Bed A", status: "Available" },
+  { id: "BD-102-B", roomId: "RM-102", bedNumber: "Bed B", status: "Reserved" },
+  
+  // Room 201 (Triple Sharing)
+  { id: "BD-201-A", roomId: "RM-201", bedNumber: "Bed A", status: "Occupied" },
+  { id: "BD-201-B", roomId: "RM-201", bedNumber: "Bed B", status: "Available" },
+  { id: "BD-201-C", roomId: "RM-201", bedNumber: "Bed C", status: "Maintenance" },
+  
+  // Room 202 (Single - Maintenance)
+  { id: "BD-202-A", roomId: "RM-202", bedNumber: "Bed A", status: "Blocked" },
+  
+  // Room 301 (Double)
+  { id: "BD-301-A", roomId: "RM-301", bedNumber: "Bed A", status: "Occupied" },
+  { id: "BD-301-B", roomId: "RM-301", bedNumber: "Bed B", status: "Available" },
+];
+
+// Helper to check and initialize seed storage
+const initializeLocalStorage = () => {
+  if (!localStorage.getItem(KEYS.HOSTELS)) {
+    localStorage.setItem(KEYS.HOSTELS, JSON.stringify(SEED_HOSTEL));
+    localStorage.setItem(KEYS.BUILDINGS, JSON.stringify(SEED_BUILDINGS));
+    localStorage.setItem(KEYS.FLOORS, JSON.stringify(SEED_FLOORS));
+    localStorage.setItem(KEYS.WINGS, JSON.stringify(SEED_WINGS));
+    localStorage.setItem(KEYS.ROOMS, JSON.stringify(SEED_ROOMS));
+    localStorage.setItem(KEYS.BEDS, JSON.stringify(SEED_BEDS));
+  }
+};
+
+initializeLocalStorage();
+
+// Standard Getter/Setter Utilities
+const getCollection = <T>(key: string): T[] => {
+  const data = localStorage.getItem(key);
+  return data ? JSON.parse(data) : [];
+};
+
+const setCollection = <T>(key: string, data: T[]): void => {
+  localStorage.setItem(key, JSON.stringify(data));
+};
+
+export const propertyService = {
+  // HOSTEL CRUD
+  getHostels: (): Hostel[] => getCollection<Hostel>(KEYS.HOSTELS),
+  updateHostel: (hostel: Hostel): void => {
+    const hostels = getCollection<Hostel>(KEYS.HOSTELS);
+    const updated = hostels.map((h) => (h.id === hostel.id ? hostel : h));
+    setCollection(KEYS.HOSTELS, updated);
+  },
+
+  // BUILDING CRUD
+  getBuildings: (): Building[] => getCollection<Building>(KEYS.BUILDINGS),
+  addBuilding: (b: Omit<Building, "id">): Building => {
+    const list = getCollection<Building>(KEYS.BUILDINGS);
+    const newB: Building = { ...b, id: `BLD-${Math.random().toString(36).substring(2, 9).toUpperCase()}` };
+    setCollection(KEYS.BUILDINGS, [...list, newB]);
+    return newB;
+  },
+  updateBuilding: (b: Building): void => {
+    const list = getCollection<Building>(KEYS.BUILDINGS);
+    setCollection(KEYS.BUILDINGS, list.map((item) => (item.id === b.id ? b : item)));
+  },
+  deleteBuilding: (id: string): void => {
+    const list = getCollection<Building>(KEYS.BUILDINGS);
+    setCollection(KEYS.BUILDINGS, list.filter((item) => item.id !== id));
+    
+    // Cascade delete Floors
+    const floors = getCollection<Floor>(KEYS.FLOORS).filter((f) => f.buildingId === id);
+    floors.forEach((f) => propertyService.deleteFloor(f.id));
+  },
+
+  // FLOOR CRUD
+  getFloors: (): Floor[] => getCollection<Floor>(KEYS.FLOORS),
+  addFloor: (f: Omit<Floor, "id">): Floor => {
+    const list = getCollection<Floor>(KEYS.FLOORS);
+    const newF: Floor = { ...f, id: `FLR-${Math.random().toString(36).substring(2, 9).toUpperCase()}` };
+    setCollection(KEYS.FLOORS, [...list, newF]);
+    return newF;
+  },
+  updateFloor: (f: Floor): void => {
+    const list = getCollection<Floor>(KEYS.FLOORS);
+    setCollection(KEYS.FLOORS, list.map((item) => (item.id === f.id ? f : item)));
+  },
+  deleteFloor: (id: string): void => {
+    const list = getCollection<Floor>(KEYS.FLOORS);
+    setCollection(KEYS.FLOORS, list.filter((item) => item.id !== id));
+
+    // Cascade delete Wings & Rooms
+    const wings = getCollection<Wing>(KEYS.WINGS).filter((w) => w.floorId === id);
+    wings.forEach((w) => propertyService.deleteWing(w.id));
+
+    const rooms = getCollection<Room>(KEYS.ROOMS).filter((r) => r.floorId === id);
+    rooms.forEach((r) => propertyService.deleteRoom(r.id));
+  },
+
+  // WING CRUD
+  getWings: (): Wing[] => getCollection<Wing>(KEYS.WINGS),
+  addWing: (w: Omit<Wing, "id">): Wing => {
+    const list = getCollection<Wing>(KEYS.WINGS);
+    const newW: Wing = { ...w, id: `WNG-${Math.random().toString(36).substring(2, 9).toUpperCase()}` };
+    setCollection(KEYS.WINGS, [...list, newW]);
+    return newW;
+  },
+  updateWing: (w: Wing): void => {
+    const list = getCollection<Wing>(KEYS.WINGS);
+    setCollection(KEYS.WINGS, list.map((item) => (item.id === w.id ? w : item)));
+  },
+  deleteWing: (id: string): void => {
+    const list = getCollection<Wing>(KEYS.WINGS);
+    setCollection(KEYS.WINGS, list.filter((item) => item.id !== id));
+
+    // Set affected rooms wingId to undefined
+    const rooms = getCollection<Room>(KEYS.ROOMS);
+    const updatedRooms = rooms.map((r) => (r.wingId === id ? { ...r, wingId: undefined } : r));
+    setCollection(KEYS.ROOMS, updatedRooms);
+  },
+
+  // ROOM CRUD
+  getRooms: (): Room[] => getCollection<Room>(KEYS.ROOMS),
+  addRoom: (r: Omit<Room, "id" | "occupiedBeds" | "availableBeds">): Room => {
+    const list = getCollection<Room>(KEYS.ROOMS);
+    const newR: Room = { ...r, id: `RM-${Math.random().toString(36).substring(2, 9).toUpperCase()}` };
+    setCollection(KEYS.ROOMS, [...list, newR]);
+    
+    // Auto-create beds based on capacity
+    for (let i = 0; i < r.capacity; i++) {
+      const char = String.fromCharCode(65 + i); // Bed A, Bed B, Bed C...
+      propertyService.addBed({
+        roomId: newR.id,
+        bedNumber: `Bed ${char}`,
+        status: "Available",
+      });
+    }
+    
+    return newR;
+  },
+  updateRoom: (r: Room): void => {
+    const list = getCollection<Room>(KEYS.ROOMS);
+    setCollection(KEYS.ROOMS, list.map((item) => (item.id === r.id ? r : item)));
+  },
+  deleteRoom: (id: string): void => {
+    const list = getCollection<Room>(KEYS.ROOMS);
+    setCollection(KEYS.ROOMS, list.filter((item) => item.id !== id));
+
+    // Cascade delete Beds
+    const beds = getCollection<Bed>(KEYS.BEDS).filter((b) => b.roomId === id);
+    beds.forEach((b) => propertyService.deleteBed(b.id));
+  },
+
+  // BED CRUD
+  getBeds: (): Bed[] => getCollection<Bed>(KEYS.BEDS),
+  addBed: (b: Omit<Bed, "id">): Bed => {
+    const list = getCollection<Bed>(KEYS.BEDS);
+    const newB: Bed = { ...b, id: `BD-${Math.random().toString(36).substring(2, 9).toUpperCase()}` };
+    setCollection(KEYS.BEDS, [...list, newB]);
+    return newB;
+  },
+  updateBed: (b: Bed): void => {
+    const list = getCollection<Bed>(KEYS.BEDS);
+    setCollection(KEYS.BEDS, list.map((item) => (item.id === b.id ? b : item)));
+  },
+  deleteBed: (id: string): void => {
+    const list = getCollection<Bed>(KEYS.BEDS);
+    setCollection(KEYS.BEDS, list.filter((item) => item.id !== id));
+  },
+};

@@ -1,0 +1,61 @@
+export type DocEntityType = 
+  | "Student" 
+  | "Property" 
+  | "Building" 
+  | "Room" 
+  | "Bed" 
+  | "Staff" 
+  | "Supplier" 
+  | "Inventory Purchase" 
+  | "Expense" 
+  | "Finance Transaction" 
+  | "Agreement" 
+  | "Maintenance Request" 
+  | "Complaint";
+
+export type DocCategory = 
+  | "Photo" 
+  | "Identity Proof" 
+  | "Address Proof" 
+  | "Admission Form" 
+  | "Agreement" 
+  | "Receipt" 
+  | "Invoice" 
+  | "Warranty" 
+  | "Certificate" 
+  | "License" 
+  | "Other";
+
+export interface DocVersion {
+  version: number;
+  fileName: string;
+  fileSize: string;
+  uploadedAt: string;
+  uploadedBy: string;
+}
+
+export interface HostelDocument {
+  id: string; // e.g. "DOC-4921"
+  name: string;
+  entityType: DocEntityType;
+  entityId: string;
+  entityName: string; // e.g. "Ramesh Kumar" or "Room 101"
+  type: DocCategory | string; // support custom types
+  fileName: string;
+  fileSize: string;
+  uploadedAt: string;
+  uploadedBy: string;
+  verificationStatus: "Pending" | "Verified" | "Rejected";
+  expiryDate?: string;
+  tags: string[];
+  notes?: string;
+  archived: boolean;
+  versions: DocVersion[];
+}
+
+export interface DmsFolder {
+  id: string;
+  name: string;
+  entityType: DocEntityType;
+  documentsCount: number;
+}
