@@ -6,7 +6,7 @@ import { inventoryService } from "../services/inventoryService";
 import { studentService } from "../services/studentService";
 import { eventBus } from "../services/eventBus";
 import { useToast } from "../hooks/useToast";
-import { Card, CardHeader, CardTitle, CardDescription, CardContent } from "../components/ui/Card";
+import { Card, CardHeader, CardTitle, CardContent } from "../components/ui/Card";
 import { Button } from "../components/ui/Button";
 import { BottomSheet } from "../components/ui/BottomSheet";
 import { Input } from "../components/ui/Input";
@@ -15,27 +15,18 @@ import {
   Building2, 
   IndianRupee, 
   Utensils, 
-  Users, 
   AlertTriangle, 
   Activity, 
   PlusCircle, 
   ShieldAlert, 
-  Settings,
   ArrowUpRight,
-  Sparkles,
   Phone,
-  MessageSquare,
   CheckCircle2,
   ChevronRight,
   TrendingUp,
-  BedDouble,
-  Clock,
-  FileText,
-  CreditCard,
-  Send
+  BedDouble
 } from "lucide-react";
 import { HostelEvent } from "../types/event";
-import { Student } from "../types/student";
 
 export const OwnerDashboard: React.FC = () => {
   const toast = useToast();
@@ -227,17 +218,17 @@ export const OwnerDashboard: React.FC = () => {
   }, [financialStats, kitchenStats, propertyStats, navigate]);
 
   // Handle Quick Rent Collection Submit
-  const handleFastCollectSubmit = () => {
+  const handleFastCollectSubmit = async () => {
     if (!collectStudentId || collectAmount <= 0) {
       toast.warning("Please select a resident and enter a valid amount.");
       return;
     }
 
     try {
-      const tx = financeService.recordPayment({
+      await financeService.recordPayment({
         studentId: collectStudentId,
         amount: collectAmount,
-        mode: collectMode as any,
+        mode: collectMode,
         category: "Monthly Rent",
         notes: collectNotes || "Collected via Mobile Quick Collect",
         createdBy: "Owner Mobile",
@@ -593,12 +584,12 @@ export const OwnerDashboard: React.FC = () => {
                 </div>
                 <div className="flex-1 space-y-0.5">
                   <div className="flex items-center justify-between">
-                    <span className="font-semibold text-foreground">{evt.title}</span>
+                    <span className="font-semibold text-foreground">{evt.eventType}</span>
                     <span className="text-[10px] text-muted-foreground">
                       {new Date(evt.timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
                     </span>
                   </div>
-                  <p className="text-muted-foreground text-[11px] leading-tight">{evt.description}</p>
+                  <p className="text-muted-foreground text-[11px] leading-tight">{evt.payloadSummary}</p>
                 </div>
               </div>
             ))

@@ -14,14 +14,11 @@ import { Table, TableHeader, TableBody, TableHead, TableRow, TableCell } from ".
 import { 
   Building2, 
   Settings, 
-  MapPin, 
   Mail, 
   Phone, 
   DollarSign, 
-  CalendarClock, 
   Utensils, 
   Users, 
-  FolderLock, 
   Plus, 
   Trash2, 
   Edit3, 
@@ -29,12 +26,9 @@ import {
   Search, 
   FileText, 
   Globe, 
-  BellRing,
-  RotateCcw,
-  CheckCircle,
   Home
 } from "lucide-react";
-import { HostelSettings, RentPlan, MealTiming, StaffRoleConfig, DocTemplate, NotificationRule } from "../types/config";
+import { HostelSettings, RentPlan, MealTiming, StaffRoleConfig } from "../types/config";
 
 type SettingsTab = "profile" | "property" | "billing" | "kitchen" | "staff" | "categories" | "templates" | "system";
 

@@ -2,11 +2,10 @@ import React, { useState, useEffect, useMemo } from "react";
 import { useNavigate } from "react-router-dom";
 import { studentService } from "../services/studentService";
 import { propertyService } from "../services/propertyService";
-import { financeService } from "../services/financeService";
 import { useToast } from "../hooks/useToast";
 import { useDialog } from "../hooks/useDialog";
-import { Student, StudentActivity, StudentNote } from "../types/student";
-import { Card, CardHeader, CardTitle, CardDescription, CardContent } from "../components/ui/Card";
+import { Student } from "../types/student";
+import { Card } from "../components/ui/Card";
 import { Button } from "../components/ui/Button";
 import { Input } from "../components/ui/Input";
 import { Label } from "../components/ui/Label";
@@ -14,28 +13,17 @@ import { BottomSheet } from "../components/ui/BottomSheet";
 import { Table, TableHeader, TableBody, TableHead, TableRow, TableCell } from "../components/ui/Table";
 import { Tabs, TabsList, TabsTrigger, TabsContent } from "../components/ui/Tabs";
 import { EmptyState } from "../components/ui/EmptyState";
-import { 
-  Users, 
-  Search, 
-  MapPin, 
-  FolderSync, 
-  Plus, 
-  Edit, 
-  Trash2, 
-  FileText, 
+import {
+  Search,
+  MapPin,
+  FolderSync,
+  Plus,
+  Trash2,
   Phone,
-  MessageSquare,
-  AlertCircle,
-  Clock,
   CheckCircle2,
   ChevronRight,
   ShieldCheck,
-  Building,
-  BedDouble,
-  IndianRupee,
-  Calendar,
-  PlusCircle,
-  X
+  X,
 } from "lucide-react";
 
 export const StudentDirectory: React.FC = () => {
@@ -56,10 +44,6 @@ export const StudentDirectory: React.FC = () => {
   const [transferBldId, setTransferBldId] = useState("");
   const [transferRoomId, setTransferRoomId] = useState("");
   const [transferBedId, setTransferBedId] = useState("");
-
-  // Edit Student Form State
-  const [editStudent, setEditStudent] = useState<Student | null>(null);
-  const [isEditOpen, setIsEditOpen] = useState(false);
 
   // Notes state buffer
   const [noteInput, setNoteInput] = useState("");
@@ -145,23 +129,23 @@ export const StudentDirectory: React.FC = () => {
     }
   };
 
-  const handleDeleteResident = (id: string, name: string) => {
-    dialog.confirm({
+  const handleDeleteResident = async (id: string, name: string) => {
+    const confirmed = await dialog.confirm({
       title: "Checkout & Archive Resident?",
       message: `Are you sure you want to finalize checkout for ${name}? Their room bed will be marked available.`,
       confirmLabel: "Finalize Checkout",
-      variant: "danger",
-      onConfirm: () => {
-        studentService.checkoutStudent(id, "Checkout finalized by Operator");
-        toast.success(`Resident ${name} archived.`);
-        loadStudents();
-      }
+      variant: "destructive",
     });
+    if (confirmed) {
+      studentService.checkoutStudent(id, "Checkout finalized by Operator");
+      toast.success(`Resident ${name} archived.`);
+      loadStudents();
+    }
   };
 
   const handleAddNote = () => {
     if (!activeStudent || !noteInput.trim()) return;
-    const note = studentService.addStudentNote(activeStudent.id, noteInput.trim(), "Operator");
+    studentService.addStudentNote(activeStudent.id, noteInput.trim(), "Operator");
     toast.success("Note saved.");
     setNoteInput("");
     loadStudents();

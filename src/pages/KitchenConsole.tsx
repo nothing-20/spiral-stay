@@ -1,8 +1,7 @@
 import React, { useState, useEffect, useMemo } from "react";
 import { inventoryService } from "../services/inventoryService";
 import { useToast } from "../hooks/useToast";
-import { useDialog } from "../hooks/useDialog";
-import { Card, CardHeader, CardTitle, CardDescription, CardContent } from "../components/ui/Card";
+import { Card } from "../components/ui/Card";
 import { Button } from "../components/ui/Button";
 import { Input } from "../components/ui/Input";
 import { Label } from "../components/ui/Label";
@@ -13,23 +12,14 @@ import {
   Utensils, 
   Plus, 
   Search, 
-  AlertTriangle, 
   Trash2, 
   Phone, 
-  CheckCircle2, 
-  TrendingDown,
-  Clock,
-  ChevronRight,
-  PlusCircle,
-  X,
-  Package,
-  Layers
+  X
 } from "lucide-react";
 import { InventoryItem, Supplier, ConsumptionRecord, WasteRecord } from "../types/inventory";
 
 export const KitchenConsole: React.FC = () => {
   const toast = useToast();
-  const dialog = useDialog();
 
   const [items, setItems] = useState<InventoryItem[]>([]);
   const [suppliers, setSuppliers] = useState<Supplier[]>([]);
@@ -118,17 +108,17 @@ export const KitchenConsole: React.FC = () => {
   }, [items, searchQuery, activeCategoryFilter]);
 
   // Actions
-  const handleConsumeSubmit = () => {
+  const handleConsumeSubmit = async () => {
     if (!consumeItemId || consumeQty <= 0) {
       toast.warning("Please select an item and enter valid quantity.");
       return;
     }
 
     try {
-      inventoryService.logConsumption({
+      await inventoryService.logConsumption({
         itemId: consumeItemId,
         quantity: consumeQty,
-        cost: 0, // auto computed by service
+        cost: 0,
         loggedBy: "Kitchen Staff",
         notes: `${consumeMealType}: ${consumeNotes || "Daily meal batch"}`,
       });
@@ -144,14 +134,14 @@ export const KitchenConsole: React.FC = () => {
     }
   };
 
-  const handleWasteSubmit = () => {
+  const handleWasteSubmit = async () => {
     if (!wasteItemId || wasteQty <= 0) {
       toast.warning("Please select an item and quantity.");
       return;
     }
 
     try {
-      inventoryService.logWaste({
+      await inventoryService.logWaste({
         itemId: wasteItemId,
         quantity: wasteQty,
         costImpact: 0,
@@ -178,16 +168,18 @@ export const KitchenConsole: React.FC = () => {
     }
 
     try {
+      const reorderLvl = Number(newItemForm.reorderLevel);
       inventoryService.addItem({
         name: newItemForm.name,
         category: newItemForm.category,
         unit: newItemForm.unit,
         currentStock: Number(newItemForm.currentStock),
-        reorderLevel: Number(newItemForm.reorderLevel),
+        minStock: Math.max(1, Math.floor(reorderLvl / 2)),
+        maxStock: Math.max(Number(newItemForm.currentStock) * 2, reorderLvl * 4),
+        reorderLevel: reorderLvl,
         averageCost: Number(newItemForm.averageCost),
         purchaseCost: Number(newItemForm.averageCost),
         supplier: newItemForm.supplier,
-        status: Number(newItemForm.currentStock) <= Number(newItemForm.reorderLevel) ? "Low Stock" : "In Stock",
       });
 
       toast.success(`Grocery item ${newItemForm.name} created.`);

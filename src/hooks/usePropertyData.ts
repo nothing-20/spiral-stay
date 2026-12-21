@@ -48,7 +48,6 @@ export function usePropertyData() {
 
   // Derived metrics for Dashboard (Owner/Ops display summaries)
   const metrics = useMemo<PropertyDashboardMetrics>(() => {
-    const activeRooms = rooms.filter((r) => r.status === "active");
     const maintenanceRooms = rooms.filter((r) => r.status === "maintenance");
     const totalBeds = beds.length;
     const occupiedBeds = beds.filter((b) => b.status === "Occupied").length;

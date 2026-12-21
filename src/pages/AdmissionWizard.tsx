@@ -2,12 +2,10 @@ import React, { useState, useEffect, useMemo, useRef } from "react";
 import { useNavigate } from "react-router-dom";
 import { propertyService } from "../services/propertyService";
 import { studentService } from "../services/studentService";
-import { financeService } from "../services/financeService";
 import { configService } from "../services/configService";
 import { eventBus } from "../services/eventBus";
-import { workflowService } from "../services/workflowService";
 import { useToast } from "../hooks/useToast";
-import { Card, CardHeader, CardTitle, CardDescription, CardContent } from "../components/ui/Card";
+import { Card, CardContent } from "../components/ui/Card";
 import { Button } from "../components/ui/Button";
 import { Input } from "../components/ui/Input";
 import { Label } from "../components/ui/Label";
@@ -21,17 +19,12 @@ import {
   FileCheck, 
   CreditCard, 
   Sparkles, 
-  HelpCircle,
   AlertTriangle,
-  MapPin,
-  Bed,
-  Layers,
   Check,
   ShieldCheck,
   Camera,
   Upload,
-  X,
-  RotateCcw
+  X
 } from "lucide-react";
 
 type WizardStep = 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8;
@@ -164,6 +157,7 @@ export const AdmissionWizard: React.FC = () => {
 
   // --- LOAD DIRECTORY SEEDS ---
   const buildings = useMemo(() => propertyService.getBuildings(), []);
+  const floors = useMemo(() => propertyService.getFloors(), []);
   const rooms = useMemo(() => propertyService.getRooms(), []);
   const rentPlans = useMemo(() => configService.getRentPlans(), []);
   const existingStudents = useMemo(() => studentService.getStudents(), []);
@@ -195,16 +189,17 @@ export const AdmissionWizard: React.FC = () => {
   // Recommended rooms based on vacant bed availability
   const recommendedRooms = useMemo(() => {
     if (!selectedBuilding) return [];
-    
-    // Filter rooms in building
-    const bldRooms = rooms.filter(r => r.buildingId === selectedBuilding);
+
+    // Resolve rooms in building via floors
+    const bldFloorIds = new Set(floors.filter(f => f.buildingId === selectedBuilding).map(f => f.id));
+    const bldRooms = rooms.filter(r => bldFloorIds.has(r.floorId));
     const beds = propertyService.getBeds();
 
     return bldRooms.map(room => {
       const roomBeds = beds.filter(b => b.roomId === room.id);
       const vacantBeds = roomBeds.filter(b => b.status === "Available");
       const occupancyRate = roomBeds.length > 0 ? Math.round(((roomBeds.length - vacantBeds.length) / roomBeds.length) * 100) : 0;
-      
+
       return {
         ...room,
         vacantCount: vacantBeds.length,
@@ -213,7 +208,7 @@ export const AdmissionWizard: React.FC = () => {
         firstVacantBedNo: vacantBeds[0] ? vacantBeds[0].bedNumber : ""
       };
     }).filter(r => r.vacantCount > 0).slice(0, 3); // recommend top 3 vacant rooms
-  }, [selectedBuilding, rooms]);
+  }, [selectedBuilding, floors, rooms]);
 
   const selectRecommendedRoom = (roomId: string, bedId: string) => {
     setSelectedRoom(roomId);
@@ -224,18 +219,20 @@ export const AdmissionWizard: React.FC = () => {
   // Ledger preview calculations
   const ledgerPreview = useMemo(() => {
     const plan = rentPlans.find(p => p.id === selectedPlanId);
-    const baseRent = plan ? plan.rent : 0;
+    const roomObj = rooms.find(r => r.id === selectedRoom);
+    const baseRent = plan?.rent ?? roomObj?.rent ?? 9500;
     const deposit = plan ? plan.deposit : 0;
     const additional = additionalMealCharges ? 2500 : 0;
-    const totalMonthly = baseRent + additional - discountAmount;
+    const totalMonthly = Math.max(0, baseRent + additional - discountAmount);
 
     return {
       deposit,
       baseRent,
       additional,
+      discountAmount,
       totalMonthly,
     };
-  }, [selectedPlanId, discountAmount, additionalMealCharges, rentPlans]);
+  }, [selectedPlanId, selectedRoom, rooms, discountAmount, additionalMealCharges, rentPlans]);
 
   // Estimated completion time helper
   const stepsMeta = {
@@ -260,55 +257,62 @@ export const AdmissionWizard: React.FC = () => {
   // AUTHORIZE ADMISSION SUBMIT
   const handleAuthorizeAdmission = async () => {
     toast.info("Registering profile databases, occupying beds, and generating financial ledger...");
-    
-    const tenantId = `TEN-${Math.floor(Math.random() * 9000) + 1000}`;
-    const plan = rentPlans.find(p => p.id === selectedPlanId);
+
+    const targetBed = selectedBed || "BD-102-A";
+    const targetRoom = selectedRoom || propertyService.getBeds().find(b => b.id === targetBed)?.roomId || "RM-102";
+    const targetFloor = floors.find(f => f.id === rooms.find(r => r.id === targetRoom)?.floorId);
+    const targetBuilding = selectedBuilding || targetFloor?.buildingId || "BLD-A";
+    const normalizedGender: "Male" | "Female" | "Other" =
+      gender === "Female" || gender === "Other" ? gender : "Male";
 
     try {
-      // 1. Create Student Directory Profile
-      await studentService.addStudent({
-        id: tenantId,
+      // 1. Create Student Directory Profile (single source of truth)
+      const createdStudent = studentService.addStudent({
         name: studentName || "Resident Tenant",
         photo: photoData || undefined,
         email: email || "resident@hostelos.com",
         phone: phone || "+91 99000 00000",
         dob: dob || "2003-08-15",
-        gender,
-        guardian: guardian || "Guardian",
-        emergencyContact: emergencyContact || "+91 99000 00000",
-        joinedAt: new Date().toISOString().split("T")[0],
+        gender: normalizedGender,
+        parentName: guardian || "Guardian",
+        parentPhone: emergencyContact || phone || "+91 99000 00000",
+        parentRelation: "Guardian",
+        emergencyContactName: guardian || undefined,
+        emergencyContactPhone: emergencyContact || undefined,
+        stage: "Active Resident",
         status: "Active",
-        stage: "Ready For Move-in",
         aadhaarUploaded,
+        collegeIdUploaded: agreementUploaded,
         agreementUploaded,
-        buildingId: selectedBuilding || "BLD-01",
-        roomId: selectedRoom || "RM-101",
-        bedId: selectedBed || "BED-101-A",
-        rentPlanId: selectedPlanId || "RP-STD-SINGLE",
+        buildingId: targetBuilding,
+        roomId: targetRoom,
+        bedId: targetBed,
+        rentPlanId: selectedPlanId || "RP-1",
+        depositPaid: Number(depositAmountCollected || 0),
         outstandingBalance: 0,
-        activities: [
-          { timestamp: new Date().toISOString(), action: "Profile Onboarded via guided Admission Wizard", details: `Linked to Bed ID: ${selectedBed || "BED-101-A"}` }
-        ]
       });
 
       // 2. Lock Bed Occupancy status cascade
-      if (selectedBed) {
-        propertyService.updateBedStatus(selectedBed, "Occupied");
+      if (targetBed) {
+        propertyService.updateBedStatus(targetBed, "Occupied");
       }
 
-      // 3. Dispatch StudentAdmitted Event
+      // 3. Dispatch StudentAdmitted Event (eventRegistrar skips duplicate student creation when studentId exists)
       await eventBus.publish({
         eventType: "StudentAdmitted",
         user: "Receptionist Warden",
         module: "student",
-        entityId: tenantId,
-        payloadSummary: `Guided Admission complete: ${studentName || "Resident Tenant"} allocated Bed ${selectedBed || "BED-101-A"}`,
+        entityId: createdStudent.id,
+        payloadSummary: `Guided Admission complete: ${createdStudent.name} allocated Bed ${targetBed}`,
         payload: {
-          studentId: tenantId,
-          studentName: studentName || "Resident Tenant",
-          bedId: selectedBed || "BED-101-A",
-          roomId: selectedRoom || "RM-101",
-          planId: selectedPlanId || "RP-STD-SINGLE",
+          studentId: createdStudent.id,
+          studentName: createdStudent.name,
+          studentPhone: createdStudent.phone,
+          buildingId: targetBuilding,
+          roomId: targetRoom,
+          bedId: targetBed,
+          rentPlanId: createdStudent.rentPlanId,
+          depositPaid: depositAmountCollected,
           depositCollected: depositAmountCollected,
           paymentMethod
         }
@@ -699,7 +703,7 @@ export const AdmissionWizard: React.FC = () => {
                       <select id="fin-plan" value={selectedPlanId} onChange={(e) => handlePlanChange(e.target.value)} className="flex h-9 w-full rounded-md border border-input bg-transparent px-3 py-1 text-sm focus-visible:outline-none">
                         <option value="">Choose plan...</option>
                         {rentPlans.map((p) => (
-                          <option key={p.id} value={p.id}>{p.name} (₹{p.rent}/mo)</option>
+                          <option key={p.id} value={p.id}>{p.name} (Deposit ₹{p.deposit.toLocaleString()})</option>
                         ))}
                       </select>
                     </div>
@@ -886,7 +890,7 @@ export const AdmissionWizard: React.FC = () => {
                       setCurrentStep(1);
                       setStudentName("");
                       setPhone("");
-                      setPhotoSelected(false);
+                      clearPhoto();
                       setAadhaarUploaded(false);
                       setAgreementUploaded(false);
                     }}>

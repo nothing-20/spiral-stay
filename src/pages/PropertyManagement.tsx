@@ -4,16 +4,14 @@ import { propertyService } from "../services/propertyService";
 import { configService } from "../services/configService";
 import { useToast } from "../hooks/useToast";
 import { useDialog } from "../hooks/useDialog";
-import { useTheme } from "../hooks/useTheme";
 import { HasPermission } from "../components/HasPermission";
 import { StatCardWidget } from "../components/dashboard/widgets/StatCardWidget";
-import { Card, CardHeader, CardTitle, CardDescription, CardContent } from "../components/ui/Card";
+import { Card, CardHeader, CardTitle, CardContent } from "../components/ui/Card";
 import { Button } from "../components/ui/Button";
 import { Input } from "../components/ui/Input";
 import { Label } from "../components/ui/Label";
 import { Dialog, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from "../components/ui/Dialog";
 import { Sheet, SheetHeader, SheetTitle, SheetDescription, SheetFooter } from "../components/ui/Sheet";
-import { Dropdown, DropdownTrigger, DropdownMenu, DropdownItem, DropdownSeparator } from "../components/ui/Dropdown";
 import { EmptyState } from "../components/ui/EmptyState";
 import { 
   Building2, 
@@ -22,20 +20,15 @@ import {
   Home, 
   Bed, 
   Search, 
-  SlidersHorizontal,
   ChevronRight, 
   ChevronDown, 
   Plus, 
   Edit, 
   Trash2, 
-  FolderSync, 
   Settings, 
   LayoutGrid, 
   Network,
-  CreditCard,
   Bath,
-  CheckCircle2,
-  AlertTriangle,
   Grid
 } from "lucide-react";
 import { BedStatus } from "../types/property";
@@ -48,12 +41,10 @@ export const PropertyManagement: React.FC = () => {
     hostels,
     buildings,
     floors,
-    wings,
     rooms,
     beds,
     filteredRooms,
     metrics,
-    loading,
     searchQuery,
     setSearchQuery,
     selectedBuildingId,
@@ -88,10 +79,9 @@ export const PropertyManagement: React.FC = () => {
 
   // Modal Context Forms data
   const [hostelForm, setHostelForm] = useState({ id: "", name: "", address: "", contact: "", gst: "", owner: "", timezone: "", description: "" });
-  const [buildingForm, setBuildingForm] = useState({ id: "", name: "", code: "", floorsCount: 2, status: "active" as "active" | "inactive" });
+  const [buildingForm, setBuildingForm] = useState({ id: "", hostelId: "H-101", name: "", code: "", floorsCount: 2, status: "active" as "active" | "inactive" });
   const [floorForm, setFloorForm] = useState({ id: "", buildingId: "", floorNumber: 1, name: "", status: "active" as "active" | "inactive" });
   const [roomForm, setRoomForm] = useState({ id: "", floorId: "", roomNumber: "", roomType: "Double Sharing", capacity: 2, rent: 8000, attachedBathroom: true, ac: false, status: "active" as "active" | "inactive" | "maintenance" });
-  const [bedForm, setBedForm] = useState({ id: "", roomId: "", bedNumber: "", status: "Available" as BedStatus });
 
   // Toggle tree node expansion
   const toggleNode = (nodeId: string) => {
@@ -123,7 +113,7 @@ export const PropertyManagement: React.FC = () => {
 
   // Building Actions
   const handleAddBuilding = () => {
-    setBuildingForm({ id: "", name: "", code: "", floorsCount: 1, status: "active" });
+    setBuildingForm({ id: "", hostelId: hostels[0]?.id || "H-101", name: "", code: "", floorsCount: 1, status: "active" });
     setActiveModal("building-add");
   };
 
@@ -584,6 +574,7 @@ export const PropertyManagement: React.FC = () => {
                                                         Reserved: "bg-indigo-50 text-indigo-700 dark:bg-indigo-950/20 dark:text-indigo-400 border-indigo-500/20",
                                                         Maintenance: "bg-amber-500/10 text-amber-500 border-amber-500/20",
                                                         Blocked: "bg-destructive/10 text-destructive border-destructive/20",
+                                                        Cleaning: "bg-cyan-50 text-cyan-700 dark:bg-cyan-950/20 dark:text-cyan-400 border-cyan-500/20",
                                                       }[bed.status];
 
                                                       return (
@@ -673,6 +664,7 @@ export const PropertyManagement: React.FC = () => {
                               Reserved: "bg-indigo-500",
                               Maintenance: "bg-amber-500",
                               Blocked: "bg-rose-500",
+                              Cleaning: "bg-cyan-500",
                             }[bed.status];
 
                             return (
@@ -753,6 +745,7 @@ export const PropertyManagement: React.FC = () => {
                                 Reserved: "bg-indigo-50 text-indigo-700 dark:bg-indigo-950/20 dark:text-indigo-400 border-indigo-500/20",
                                 Maintenance: "bg-amber-500/10 text-amber-500 border-amber-500/20",
                                 Blocked: "bg-destructive/10 text-destructive border-destructive/20",
+                                Cleaning: "bg-cyan-50 text-cyan-700 dark:bg-cyan-950/20 dark:text-cyan-400 border-cyan-500/20",
                               }[bed.status];
 
                               return (

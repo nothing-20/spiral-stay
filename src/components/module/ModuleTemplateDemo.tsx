@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React from "react";
 import { useModuleData } from "../../hooks/useModuleData";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
@@ -10,7 +10,6 @@ import { Input } from "../ui/Input";
 import { Label } from "../ui/Label";
 import { Sheet, SheetHeader, SheetTitle, SheetDescription, SheetFooter } from "../ui/Sheet";
 import { Dialog, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from "../ui/Dialog";
-import { Switch } from "../ui/Switch";
 import { EmptyState } from "../ui/EmptyState";
 import { HasPermission } from "../HasPermission";
 import { 
@@ -21,10 +20,8 @@ import {
   Trash2, 
   Eye, 
   Edit3, 
-  UserCheck, 
   ChevronLeft, 
-  ChevronRight,
-  ShieldCheck
+  ChevronRight
 } from "lucide-react";
 
 // Shift Schema Validation

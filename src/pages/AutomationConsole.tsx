@@ -18,17 +18,13 @@ import {
   Copy, 
   CheckCircle, 
   XCircle, 
-  Sliders, 
   Cpu, 
-  Terminal, 
-  Clock, 
   Settings, 
-  FileText,
   ToggleLeft,
   ToggleRight,
   GitCommit
 } from "lucide-react";
-import { AutomationRule, RuleExecutionLog, ActionType, ConditionOperator } from "../types/automation";
+import { AutomationRule, RuleExecutionLog, RuleCondition, RuleAction, ActionType, ConditionOperator } from "../types/automation";
 import { HostelEventType } from "../types/event";
 
 export const AutomationConsole: React.FC = () => {
