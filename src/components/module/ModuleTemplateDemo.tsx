@@ -51,9 +51,11 @@ const initialShifts: StaffShift[] = [
   { id: "S-106", name: "Meera Nair", role: "Accounts Lead", shift: "Day", status: "active" },
 ];
 
+const generateShiftId = () => `S-${Math.floor(Math.random() * 900) + 100}`;
+
 export const ModuleTemplateDemo: React.FC = () => {
   // Filters and search evaluator
-  const filterFn = (item: StaffShift, query: string, filters: any) => {
+  const filterFn = (item: StaffShift, query: string, filters: Record<string, unknown>) => {
     const matchesSearch = item.name.toLowerCase().includes(query.toLowerCase()) || 
                           item.role.toLowerCase().includes(query.toLowerCase());
     
@@ -117,7 +119,7 @@ export const ModuleTemplateDemo: React.FC = () => {
 
   const onCreateSubmit = (data: ShiftFormValues) => {
     const newItem: StaffShift = {
-      id: `S-${Math.floor(Math.random() * 900) + 100}`,
+      id: generateShiftId(),
       ...data,
     };
     triggerCreate(newItem);

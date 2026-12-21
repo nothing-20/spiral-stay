@@ -30,8 +30,8 @@ export const FinanceConsole: React.FC = () => {
   const dialog = useDialog();
   const { hasPermission } = usePermission();
 
-  const [ledgers, setLedgers] = useState<StudentLedger[]>([]);
-  const [transactions, setTransactions] = useState<Transaction[]>([]);
+  const [ledgers, setLedgers] = useState<StudentLedger[]>(() => financeService.getLedgers());
+  const [transactions, setTransactions] = useState<Transaction[]>(() => financeService.getTransactions());
   const [selectedTx, setSelectedTx] = useState<Transaction | null>(null);
 
   // Search & Filters
@@ -61,7 +61,6 @@ export const FinanceConsole: React.FC = () => {
   };
 
   useEffect(() => {
-    loadData();
     const handleEventUpdate = () => {
       loadData();
     };
@@ -71,19 +70,11 @@ export const FinanceConsole: React.FC = () => {
     };
   }, []);
 
-  // Sync outstanding balance from selected collect student
-  const activeCollectLedger = useMemo(() => {
-    if (!collectStudentId) return null;
-    return ledgers.find(l => l.studentId === collectStudentId && l.status === "Active") || null;
-  }, [collectStudentId, ledgers]);
-
-  useEffect(() => {
-    if (activeCollectLedger) {
-      setCollectAmount(activeCollectLedger.currentBalance);
-    } else {
-      setCollectAmount(0);
-    }
-  }, [activeCollectLedger]);
+  const handleSelectCollectStudent = (studentId: string) => {
+    setCollectStudentId(studentId);
+    const ledger = ledgers.find((l) => l.studentId === studentId && l.status === "Active");
+    setCollectAmount(ledger ? ledger.currentBalance : 0);
+  };
 
   // Compute dashboard indicators
   const dashboardStats = useMemo(() => {
@@ -157,8 +148,8 @@ export const FinanceConsole: React.FC = () => {
       setCollectNotes("");
       loadData();
       setSelectedTx(tx);
-    } catch (err: any) {
-      toast.error(err.message || "Failed to record payment.");
+    } catch (err: unknown) {
+      toast.error(err instanceof Error ? err.message : "Failed to record payment.");
     }
   };
 
@@ -188,8 +179,8 @@ export const FinanceConsole: React.FC = () => {
       setAdjAmount(0);
       setAdjNotes("");
       loadData();
-    } catch (err: any) {
-      toast.error(err.message || "Failed to post adjustment.");
+    } catch (err: unknown) {
+      toast.error(err instanceof Error ? err.message : "Failed to post adjustment.");
     }
   };
 
@@ -310,7 +301,7 @@ export const FinanceConsole: React.FC = () => {
           ].map((chip) => (
             <button
               key={chip.id}
-              onClick={() => setActiveFilterChip(chip.id as any)}
+              onClick={() => setActiveFilterChip(chip.id as "all" | "credits" | "debits" | "rent" | "deposit" | "penalties")}
               className={`px-3 py-1.5 rounded-full text-xs font-semibold whitespace-nowrap transition-all touch-manipulation cursor-pointer ${
                 activeFilterChip === chip.id
                   ? "bg-primary text-primary-foreground shadow-sm"
@@ -474,7 +465,7 @@ export const FinanceConsole: React.FC = () => {
             <Label className="text-xs font-semibold mb-1 block">Select Resident</Label>
             <select
               value={collectStudentId}
-              onChange={(e) => setCollectStudentId(e.target.value)}
+              onChange={(e) => handleSelectCollectStudent(e.target.value)}
               className="w-full h-11 px-3 rounded-xl border border-border bg-background text-xs font-medium focus:ring-2 focus:ring-primary focus:outline-none"
             >
               <option value="">-- Choose Resident --</option>
@@ -583,7 +574,7 @@ export const FinanceConsole: React.FC = () => {
             <Label className="text-xs font-semibold mb-1 block">Category</Label>
             <select
               value={adjCategory}
-              onChange={(e) => setAdjCategory(e.target.value as any)}
+              onChange={(e) => setAdjCategory(e.target.value as TransactionType)}
               className="w-full h-11 px-3 rounded-xl border border-border bg-background text-xs font-medium"
             >
               <option value="Monthly Rent">Monthly Rent</option>

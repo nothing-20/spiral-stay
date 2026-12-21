@@ -286,7 +286,7 @@ export const inventoryService = {
     const items = inventoryService.getItems();
     let target = items.find((i) => i.name.toLowerCase() === itemName.toLowerCase());
 
-    let updatedList: InventoryItem[] = [];
+    let updatedList: InventoryItem[];
 
     if (target) {
       const prevStock = target.currentStock;

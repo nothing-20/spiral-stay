@@ -47,9 +47,17 @@ export const KitchenConsole: React.FC = () => {
   const [wasteReason, setWasteReason] = useState<"Expired" | "Damaged" | "Spoiled" | "Other">("Spoiled");
   const [wasteNotes, setWasteNotes] = useState("");
 
-  const [newItemForm, setNewItemForm] = useState({
+  const [newItemForm, setNewItemForm] = useState<{
+    name: string;
+    category: string;
+    unit: string;
+    currentStock: number;
+    reorderLevel: number;
+    averageCost: number;
+    supplier: string;
+  }>({
     name: "",
-    category: "Grocery" as any,
+    category: "Grocery",
     unit: "kg",
     currentStock: 10,
     reorderLevel: 5,
@@ -65,7 +73,6 @@ export const KitchenConsole: React.FC = () => {
   };
 
   useEffect(() => {
-    loadData();
     const handleEventUpdate = () => {
       loadData();
     };
@@ -129,8 +136,8 @@ export const KitchenConsole: React.FC = () => {
       setConsumeQty(1);
       setConsumeNotes("");
       loadData();
-    } catch (err: any) {
-      toast.error(err.message || "Failed to log consumption.");
+    } catch (err: unknown) {
+      toast.error(err instanceof Error ? err.message : "Failed to log consumption.");
     }
   };
 
@@ -156,8 +163,8 @@ export const KitchenConsole: React.FC = () => {
       setWasteQty(1);
       setWasteNotes("");
       loadData();
-    } catch (err: any) {
-      toast.error(err.message || "Failed to log waste.");
+    } catch (err: unknown) {
+      toast.error(err instanceof Error ? err.message : "Failed to log waste.");
     }
   };
 
@@ -194,8 +201,8 @@ export const KitchenConsole: React.FC = () => {
         supplier: "Local Mart"
       });
       loadData();
-    } catch (err: any) {
-      toast.error(err.message || "Failed to add item.");
+    } catch (err: unknown) {
+      toast.error(err instanceof Error ? err.message : "Failed to add item.");
     }
   };
 
@@ -663,7 +670,7 @@ export const KitchenConsole: React.FC = () => {
               <Label className="text-xs font-semibold mb-1 block">Category</Label>
               <select
                 value={newItemForm.category}
-                onChange={(e) => setNewItemForm({ ...newItemForm, category: e.target.value as any })}
+                onChange={(e) => setNewItemForm({ ...newItemForm, category: e.target.value })}
                 className="w-full h-10 px-2.5 rounded-xl border border-border bg-background text-xs"
               >
                 <option value="Grocery">Grocery</option>
@@ -771,7 +778,7 @@ export const KitchenConsole: React.FC = () => {
             <Label className="text-xs font-semibold mb-1 block">Reason</Label>
             <select
               value={wasteReason}
-              onChange={(e) => setWasteReason(e.target.value as any)}
+              onChange={(e) => setWasteReason(e.target.value as "Expired" | "Damaged" | "Spoiled" | "Other")}
               className="w-full h-11 px-3 rounded-xl border border-border bg-background text-xs font-medium"
             >
               <option value="Spoiled">Spoiled / Rotting</option>

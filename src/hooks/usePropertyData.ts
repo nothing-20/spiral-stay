@@ -1,16 +1,16 @@
-import { useState, useEffect, useMemo, useCallback } from "react";
+import { useState, useMemo, useCallback } from "react";
 import { propertyService } from "../services/propertyService";
 import { Hostel, Building, Floor, Wing, Room, Bed, PropertyDashboardMetrics } from "../types/property";
 
 export function usePropertyData() {
   // Database datasets
-  const [hostels, setHostels] = useState<Hostel[]>([]);
-  const [buildings, setBuildings] = useState<Building[]>([]);
-  const [floors, setFloors] = useState<Floor[]>([]);
-  const [wings, setWings] = useState<Wing[]>([]);
-  const [rooms, setRooms] = useState<Room[]>([]);
-  const [beds, setBeds] = useState<Bed[]>([]);
-  const [loading, setLoading] = useState(true);
+  const [hostels, setHostels] = useState<Hostel[]>(() => propertyService.getHostels());
+  const [buildings, setBuildings] = useState<Building[]>(() => propertyService.getBuildings());
+  const [floors, setFloors] = useState<Floor[]>(() => propertyService.getFloors());
+  const [wings, setWings] = useState<Wing[]>(() => propertyService.getWings());
+  const [rooms, setRooms] = useState<Room[]>(() => propertyService.getRooms());
+  const [beds, setBeds] = useState<Bed[]>(() => propertyService.getBeds());
+  const [loading, setLoading] = useState(false);
 
   // Filter States
   const [searchQuery, setSearchQuery] = useState("");
@@ -41,10 +41,6 @@ export function usePropertyData() {
       setLoading(false);
     }
   }, []);
-
-  useEffect(() => {
-    loadData();
-  }, [loadData]);
 
   // Derived metrics for Dashboard (Owner/Ops display summaries)
   const metrics = useMemo<PropertyDashboardMetrics>(() => {

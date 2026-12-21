@@ -37,7 +37,7 @@ function saveConfig(config: CustomizationConfig) {
     module: "customization",
     entityId: "global",
     payloadSummary: "Customization configuration updated",
-    payload: config,
+    payload: { config },
   });
 }
 
@@ -57,7 +57,7 @@ export const customizationService = {
       module: "customization",
       entityId: field.id,
       payloadSummary: `Custom field ${field.label} created for ${field.entity}`,
-      payload: field,
+      payload: { field },
     });
   },
   updateField: (field: CustomField) => {
@@ -72,7 +72,7 @@ export const customizationService = {
         module: "customization",
         entityId: field.id,
         payloadSummary: `Custom field ${field.label} updated`,
-        payload: field,
+        payload: { field },
       });
     }
   },

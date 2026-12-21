@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo } from "react";
+import React, { useState, useMemo } from "react";
 import { configService } from "../services/configService";
 import { useToast } from "../hooks/useToast";
 import { useDialog } from "../hooks/useDialog";
@@ -36,7 +36,7 @@ export const SystemSettings: React.FC = () => {
   const toast = useToast();
   const dialog = useDialog();
 
-  const [settings, setSettings] = useState<HostelSettings | null>(null);
+  const [settings, setSettings] = useState<HostelSettings | null>(() => configService.getSettings());
   const [activeTab, setActiveTab] = useState<SettingsTab>("profile");
   const [settingsSearch, setSettingsSearch] = useState("");
 
@@ -63,9 +63,16 @@ export const SystemSettings: React.FC = () => {
   const [mealTimingForm, setMealTimingForm] = useState<MealTiming>({ id: "", mealName: "", startTime: "08:00", endTime: "09:30", applicableDays: "All Days" });
   const [staffRoleForm, setStaffRoleForm] = useState<StaffRoleConfig>({ id: "", roleName: "", permissions: [] });
 
-  useEffect(() => {
-    setSettings(configService.getSettings());
-  }, []);
+  const handleSearchChange = (value: string) => {
+    setSettingsSearch(value);
+    const query = value.toLowerCase();
+    const matched = value
+      ? settingsSearchItems.filter((item) => item.tags.includes(query) || item.tab.includes(query)).map((item) => item.tab)
+      : settingsSearchItems.map((item) => item.tab);
+    if (matched.length > 0 && !matched.includes(activeTab)) {
+      setActiveTab(matched[0]);
+    }
+  };
 
   const saveAllSettings = (newSettings: HostelSettings) => {
     setSettings(newSettings);
@@ -100,12 +107,8 @@ export const SystemSettings: React.FC = () => {
       .map((item) => item.tab);
   }, [settingsSearch]);
 
-  // Adjust active tab if current tab is filtered out
-  useEffect(() => {
-    if (filteredTabs.length > 0 && !filteredTabs.includes(activeTab)) {
-      setActiveTab(filteredTabs[0]);
-    }
-  }, [filteredTabs, activeTab]);
+  const effectiveTab = filteredTabs.includes(activeTab) ? activeTab : (filteredTabs[0] ?? activeTab);
+  void effectiveTab;
 
   if (!settings) {
     return <div className="p-8 text-center text-xs text-muted-foreground">Loading configurations database...</div>;
@@ -415,7 +418,7 @@ export const SystemSettings: React.FC = () => {
           <Input
             placeholder="Search setting options..."
             value={settingsSearch}
-            onChange={(e) => setSettingsSearch(e.target.value)}
+            onChange={(e) => handleSearchChange(e.target.value)}
             className="pl-9 text-xs"
           />
         </div>
@@ -927,7 +930,7 @@ export const SystemSettings: React.FC = () => {
                     </div>
                     <div className="space-y-1.5">
                       <Label htmlFor="pref-backup">Database Backup frequency</Label>
-                      <select value={settings.preferences.backupFrequency} onChange={(e) => saveAllSettings({ ...settings, preferences: { ...settings.preferences, backupFrequency: e.target.value as any } })} className="flex h-9 w-full rounded-md border border-input bg-transparent px-3 py-1 text-sm shadow-sm transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring">
+                      <select value={settings.preferences.backupFrequency} onChange={(e) => saveAllSettings({ ...settings, preferences: { ...settings.preferences, backupFrequency: e.target.value as "daily" | "weekly" | "monthly" | "none" } })} className="flex h-9 w-full rounded-md border border-input bg-transparent px-3 py-1 text-sm shadow-sm transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring">
                         <option value="daily">Daily Automated Sync</option>
                         <option value="weekly">Weekly Automated Sync</option>
                         <option value="monthly">Monthly Automated Sync</option>
@@ -1044,7 +1047,7 @@ export const SystemSettings: React.FC = () => {
           <div className="grid grid-cols-2 gap-4">
             <div className="space-y-1.5">
               <Label htmlFor="rp-cycle">Cycle Schedule</Label>
-              <select value={rentPlanForm.cycle} onChange={(e) => setRentPlanForm(prev => ({ ...prev, cycle: e.target.value as any }))} className="flex h-9 w-full rounded-md border border-input bg-transparent px-3 py-1 text-sm shadow-sm transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring">
+              <select value={rentPlanForm.cycle} onChange={(e) => setRentPlanForm(prev => ({ ...prev, cycle: e.target.value as RentPlan["cycle"] }))} className="flex h-9 w-full rounded-md border border-input bg-transparent px-3 py-1 text-sm shadow-sm transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring">
                 <option value="monthly">Monthly</option>
                 <option value="quarterly">Quarterly</option>
                 <option value="semester">Semester</option>

@@ -45,10 +45,11 @@ export function installBrowserMocks(): void {
     location: { pathname: "/" },
   };
 
-  (globalThis as any).localStorage = localStorageMock;
-  (globalThis as any).window = windowMock;
-  if (!(globalThis as any).Event) {
-    (globalThis as any).Event = CustomEventPolyfill;
+  const g = globalThis as Record<string, unknown>;
+  g.localStorage = localStorageMock;
+  g.window = windowMock;
+  if (!g.Event) {
+    g.Event = CustomEventPolyfill;
   }
 }
 

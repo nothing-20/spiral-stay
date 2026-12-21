@@ -31,8 +31,8 @@ export const AutomationConsole: React.FC = () => {
   const toast = useToast();
   const dialog = useDialog();
 
-  const [rules, setRules] = useState<AutomationRule[]>([]);
-  const [logs, setLogs] = useState<RuleExecutionLog[]>([]);
+  const [rules, setRules] = useState<AutomationRule[]>(() => automationService.getRules());
+  const [logs, setLogs] = useState<RuleExecutionLog[]>(() => automationService.getLogs());
 
   // Dialog state
   const [isBuilderOpen, setIsBuilderOpen] = useState(false);
@@ -55,7 +55,6 @@ export const AutomationConsole: React.FC = () => {
   };
 
   useEffect(() => {
-    loadData();
     const handleEventUpdate = () => {
       loadData();
     };
@@ -145,7 +144,7 @@ export const AutomationConsole: React.FC = () => {
       });
       toast.success("Manual simulation complete. Fired conditions evaluates.");
       loadData();
-    } catch (err) {
+    } catch {
       toast.error("Execution failed.");
     }
   };

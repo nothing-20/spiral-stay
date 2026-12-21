@@ -97,7 +97,7 @@ export const automationService = {
 
       if (isMatch) {
         // Execute Actions
-        let actionLogs: string[] = [];
+        const actionLogs: string[] = [];
         try {
           for (const action of rule.actions) {
             if (action.type === "Create Task") {
@@ -114,10 +114,12 @@ export const automationService = {
               localStorage.setItem("hostelos_db_ops_tasks", JSON.stringify([...tasks, newTask]));
               actionLogs.push(`Task created: '${taskTitle}'`);
             } else if (action.type === "Create Timeline Entry") {
+              const titleText =
+                typeof action.payload.title === "string" ? action.payload.title : "Trigger Alert";
               workflowService.addTimelineEvent({
                 user: "Automation Rules Engine",
                 workflowName: "System Automation Run",
-                action: action.payload.title || "Trigger Alert",
+                action: titleText,
                 referenceId: event.entityId
               });
               actionLogs.push(`Timeline event generated.`);
@@ -151,7 +153,7 @@ export const automationService = {
           }
 
           logs.unshift(newLog);
-        } catch (err: any) {
+        } catch (err: unknown) {
           const failLog: RuleExecutionLog = {
             id: `LOG-${Math.floor(Math.random() * 90000) + 10000}`,
             ruleId: rule.id,
@@ -161,7 +163,7 @@ export const automationService = {
             actionsExecuted: "Execution aborted",
             timestamp: new Date().toISOString(),
             result: "Failed",
-            errorDetails: err.message || "Failed action processing."
+            errorDetails: err instanceof Error ? err.message : "Failed action processing."
           };
           logs.unshift(failLog);
         }

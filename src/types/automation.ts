@@ -16,7 +16,7 @@ export type ActionType =
 
 export interface RuleAction {
   type: ActionType;
-  payload: Record<string, any>; // e.g. { title: "Reorder", notes: "Check inventory" }
+  payload: Record<string, unknown>; // e.g. { title: "Reorder", notes: "Check inventory" }
 }
 
 export interface AutomationRule {

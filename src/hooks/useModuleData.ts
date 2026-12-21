@@ -9,7 +9,7 @@ interface PaginationState {
 
 interface UseModuleDataProps<T> {
   initialData: T[];
-  filterFn: (item: T, query: string, filters: any) => boolean;
+  filterFn: (item: T, query: string, filters: Record<string, unknown>) => boolean;
   deleteMessage?: string;
   deleteTitle?: string;
   onDeleteItem?: (item: T) => Promise<void> | void;
@@ -27,7 +27,7 @@ export function useModuleData<T extends { id: string | number }>({
 
   const [data, setData] = useState<T[]>(initialData);
   const [searchQuery, setSearchQuery] = useState("");
-  const [filters, setFilters] = useState<Record<string, any>>({});
+  const [filters, setFilters] = useState<Record<string, unknown>>({});
   const [pagination, setPagination] = useState<PaginationState>({
     currentPage: 1,
     pageSize: 5,
@@ -58,10 +58,13 @@ export function useModuleData<T extends { id: string | number }>({
     setPagination((prev) => ({ ...prev, currentPage: 1 }));
   }, []);
 
-  const handleSetFilters = useCallback((newFilters: Record<string, any> | ((prev: any) => any)) => {
-    setFilters(newFilters);
-    setPagination((prev) => ({ ...prev, currentPage: 1 }));
-  }, []);
+  const handleSetFilters = useCallback(
+    (newFilters: Record<string, unknown> | ((prev: Record<string, unknown>) => Record<string, unknown>)) => {
+      setFilters(newFilters);
+      setPagination((prev) => ({ ...prev, currentPage: 1 }));
+    },
+    []
+  );
 
   const changePage = useCallback((page: number) => {
     setPagination((prev) => ({
@@ -88,8 +91,8 @@ export function useModuleData<T extends { id: string | number }>({
         toast.success("Record deleted successfully from operations ledger.");
         // Close details sheet if open
         if (selectedItem?.id === item.id) setSelectedItem(null);
-      } catch (err: any) {
-        toast.error(err.message || "Failed to remove item.");
+      } catch (err: unknown) {
+        toast.error(err instanceof Error ? err.message : "Failed to remove item.");
       }
     }
   }, [dialog, toast, selectedItem, deleteTitle, deleteMessage, onDeleteItem]);

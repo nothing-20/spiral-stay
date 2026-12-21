@@ -31,7 +31,7 @@ import {
   Bath,
   Grid
 } from "lucide-react";
-import { BedStatus } from "../types/property";
+import { BedStatus, Building as BuildingModel, Floor, Room, Bed as BedModel } from "../types/property";
 
 export const PropertyManagement: React.FC = () => {
   const toast = useToast();
@@ -134,7 +134,7 @@ export const PropertyManagement: React.FC = () => {
     reload();
   };
 
-  const handleEditBuilding = (b: any) => {
+  const handleEditBuilding = (b: BuildingModel) => {
     setBuildingForm({ ...b });
     setActiveModal("building-edit");
   };
@@ -182,7 +182,7 @@ export const PropertyManagement: React.FC = () => {
     reload();
   };
 
-  const handleEditFloor = (f: any) => {
+  const handleEditFloor = (f: Floor) => {
     setFloorForm({ ...f });
     setActiveModal("floor-edit");
   };
@@ -244,7 +244,7 @@ export const PropertyManagement: React.FC = () => {
     reload();
   };
 
-  const handleEditRoom = (r: any) => {
+  const handleEditRoom = (r: Room) => {
     setRoomForm({ ...r });
     setActiveModal("room-edit");
   };
@@ -272,7 +272,7 @@ export const PropertyManagement: React.FC = () => {
   };
 
   // Bed Status Switch Action
-  const toggleBedStatus = (bed: any) => {
+  const toggleBedStatus = (bed: BedModel) => {
     const statuses: BedStatus[] = ["Available", "Occupied", "Reserved", "Maintenance", "Blocked"];
     const currentIdx = statuses.indexOf(bed.status);
     const nextStatus = statuses[(currentIdx + 1) % statuses.length];

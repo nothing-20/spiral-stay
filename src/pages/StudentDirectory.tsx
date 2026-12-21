@@ -32,7 +32,7 @@ export const StudentDirectory: React.FC = () => {
   const navigate = useNavigate();
 
   // Core Datasets
-  const [students, setStudents] = useState<Student[]>([]);
+  const [students, setStudents] = useState<Student[]>(() => studentService.getStudents());
   const [activeStudentId, setActiveStudentId] = useState<string | null>(null);
 
   // Search & Filter state
@@ -53,7 +53,6 @@ export const StudentDirectory: React.FC = () => {
   };
 
   useEffect(() => {
-    loadStudents();
     const handleEventUpdate = () => {
       loadStudents();
     };
@@ -124,8 +123,8 @@ export const StudentDirectory: React.FC = () => {
       toast.success(`${transferStudent.name} transferred to new room/bed successfully!`);
       setTransferStudent(null);
       loadStudents();
-    } catch (err: any) {
-      toast.error(err.message || "Failed to transfer resident bed.");
+    } catch (err: unknown) {
+      toast.error(err instanceof Error ? err.message : "Failed to transfer resident bed.");
     }
   };
 
@@ -203,7 +202,7 @@ export const StudentDirectory: React.FC = () => {
           ].map((chip) => (
             <button
               key={chip.id}
-              onClick={() => setActiveFilterChip(chip.id as any)}
+              onClick={() => setActiveFilterChip(chip.id as "all" | "active" | "docs" | "dues" | "archived")}
               className={`px-3 py-1.5 rounded-full text-xs font-semibold whitespace-nowrap transition-all touch-manipulation cursor-pointer ${
                 activeFilterChip === chip.id
                   ? "bg-primary text-primary-foreground shadow-sm"

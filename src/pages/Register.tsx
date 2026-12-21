@@ -113,9 +113,9 @@ export const Register: React.FC = () => {
       });
 
       navigate(getDashboardRoute(data.role), { replace: true });
-    } catch (err: any) {
+    } catch (err: unknown) {
       console.error(err);
-      setErrorMsg(err.message || "Failed to register property operator. Please check inputs.");
+      setErrorMsg(err instanceof Error ? err.message : "Failed to register property operator. Please check inputs.");
     } finally {
       setLoading(false);
     }

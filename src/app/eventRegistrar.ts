@@ -1,4 +1,5 @@
 import { eventBus } from "../services/eventBus";
+import { HostelEventType } from "../types/event";
 import { studentService } from "../services/studentService";
 import { propertyService } from "../services/propertyService";
 import { workflowService } from "../services/workflowService";
@@ -7,6 +8,10 @@ import { inventoryService } from "../services/inventoryService";
 import { automationService } from "../services/automationService";
 
 let initialized = false;
+
+const asStr = (val: unknown, fallback = ""): string =>
+  typeof val === "string" ? val : val !== undefined && val !== null ? String(val) : fallback;
+const asBool = (val: unknown): boolean => Boolean(val);
 
 export function initEventSubscriptions() {
   if (initialized) return;
@@ -17,38 +22,47 @@ export function initEventSubscriptions() {
   // 1. Reactive Listener for StudentAdmitted
   eventBus.subscribe("StudentAdmitted", (event) => {
     console.log(`[Event Subscriber] Handling ${event.eventType} for Entity: ${event.entityId}`);
+    const p = event.payload;
+    const payloadStudentId = asStr(p.studentId);
 
-    const existingStudent = event.payload.studentId
-      ? studentService.getStudent(event.payload.studentId)
+    const existingStudent = payloadStudentId
+      ? studentService.getStudent(payloadStudentId)
       : undefined;
 
     const depositAmount = Number(
-      event.payload.depositPaid ?? event.payload.depositCollected ?? existingStudent?.depositPaid ?? 0
+      p.depositPaid ?? p.depositCollected ?? existingStudent?.depositPaid ?? 0
     );
+
+    const rawGender = asStr(p.gender, "Male");
+    const gender: "Male" | "Female" | "Other" =
+      rawGender === "Female" || rawGender === "Other" ? rawGender : "Male";
+
+    const bedId = asStr(p.bedId);
+    const resolvedRoomId =
+      asStr(p.roomId) ||
+      propertyService.getBeds().find((b) => b.id === bedId)?.roomId ||
+      "";
 
     const student =
       existingStudent ||
       studentService.addStudent({
-        name: event.payload.studentName || "New Resident",
-        phone: event.payload.studentPhone || "+91 00000 00000",
-        email: event.payload.studentEmail || "",
-        dob: event.payload.dob || "2004-01-01",
-        gender: event.payload.gender || "Male",
-        parentName: event.payload.parentName || "Guardian Name",
-        parentPhone: event.payload.parentPhone || event.payload.studentPhone || "+91 00000 00000",
+        name: asStr(p.studentName, "New Resident"),
+        phone: asStr(p.studentPhone, "+91 00000 00000"),
+        email: asStr(p.studentEmail),
+        dob: asStr(p.dob, "2004-01-01"),
+        gender,
+        parentName: asStr(p.parentName, "Guardian Name"),
+        parentPhone: asStr(p.parentPhone) || asStr(p.studentPhone, "+91 00000 00000"),
         parentRelation: "Father",
-        buildingId: event.payload.buildingId || "",
-        roomId:
-          event.payload.roomId ||
-          propertyService.getBeds().find((b) => b.id === event.payload.bedId)?.roomId ||
-          "",
-        bedId: event.payload.bedId || "",
-        rentPlanId: event.payload.rentPlanId || event.payload.planId || "RP-1",
+        buildingId: asStr(p.buildingId),
+        roomId: resolvedRoomId,
+        bedId,
+        rentPlanId: asStr(p.rentPlanId) || asStr(p.planId, "RP-1"),
         depositPaid: depositAmount,
         outstandingBalance: 0,
-        aadhaarUploaded: event.payload.aadhaarChecked || false,
-        collegeIdUploaded: event.payload.collegeIdChecked || false,
-        agreementUploaded: event.payload.collegeIdChecked || false,
+        aadhaarUploaded: asBool(p.aadhaarChecked),
+        collegeIdUploaded: asBool(p.collegeIdChecked),
+        agreementUploaded: asBool(p.collegeIdChecked),
         stage: "Active Resident",
         status: "Active",
       });
@@ -66,7 +80,7 @@ export function initEventSubscriptions() {
         type: "Credit",
         category: "Security Deposit",
         status: "Cleared",
-        mode: event.payload.paymentMethod || "UPI",
+        mode: asStr(p.paymentMethod, "UPI"),
         createdBy: event.user,
         notes: "Security deposit received during admission check-in.",
       });
@@ -84,15 +98,18 @@ export function initEventSubscriptions() {
   // 2. Reactive Listener for StudentArchived
   eventBus.subscribe("StudentArchived", (event) => {
     console.log(`[Event Subscriber] Handling ${event.eventType} for Entity: ${event.entityId}`);
+    const p = event.payload;
+    const payloadStudentId = asStr(p.studentId);
+    const payloadStudentName = asStr(p.studentName);
 
     const student =
-      (event.payload.studentId ? studentService.getStudent(event.payload.studentId) : undefined) ||
+      (payloadStudentId ? studentService.getStudent(payloadStudentId) : undefined) ||
       studentService.getStudents().find(
-        (s) => s.name.toLowerCase() === String(event.payload.studentName || "").toLowerCase()
+        (s) => s.name.toLowerCase() === payloadStudentName.toLowerCase()
       );
 
     if (student) {
-      if (!event.payload.alreadyArchived) {
+      if (!asBool(p.alreadyArchived)) {
         studentService.updateStudent({
           ...student,
           stage: "Archived",
@@ -104,7 +121,7 @@ export function initEventSubscriptions() {
               timestamp: new Date().toISOString(),
               action: "Checkout Workflow Finalized",
               operator: event.user,
-              notes: `Checked out on date: ${event.payload.checkoutDate}. Refund: ₹${event.payload.refundAmt || 0}. Damage details: ₹${event.payload.damageAmt || 0}.`,
+              notes: `Checked out on date: ${asStr(p.checkoutDate)}. Refund: ₹${Number(p.refundAmt || 0)}. Damage details: ₹${Number(p.damageAmt || 0)}.`,
             },
           ],
         });
@@ -116,14 +133,14 @@ export function initEventSubscriptions() {
         }
       }
 
-      if (event.payload.refundAmt && Number(event.payload.refundAmt) > 0) {
+      if (p.refundAmt && Number(p.refundAmt) > 0) {
         const ledger = financeService.getLedgerByStudent(student.id);
         if (ledger) {
           void financeService.postTransaction({
             ledgerId: ledger.id,
             studentId: student.id,
             studentName: student.name,
-            amount: Number(event.payload.refundAmt),
+            amount: Number(p.refundAmt),
             type: "Credit",
             category: "Deposit Refund",
             status: "Cleared",
@@ -200,28 +217,28 @@ export function initEventSubscriptions() {
     workflowService.addTimelineEvent({
       user: event.user,
       workflowName: "Finance Billing Run",
-      action: `Rent Invoice Posted: ₹${event.payload.amount}`,
+      action: `Rent Invoice Posted: ₹${Number(event.payload.amount || 0)}`,
       referenceId: event.entityId,
     });
     // Record activity in student profile
-    studentService.addStudentActivity(event.payload.studentId, "Monthly Rent Invoiced", `Dues increased by ₹${event.payload.amount}`, event.user);
+    studentService.addStudentActivity(asStr(event.payload.studentId), "Monthly Rent Invoiced", `Dues increased by ₹${Number(event.payload.amount || 0)}`, event.user);
   });
 
   eventBus.subscribe("RentCollected", (event) => {
     workflowService.addTimelineEvent({
       user: event.user,
       workflowName: "Rent Collection",
-      action: `Rent Collected: Credit ₹${event.payload.amount}`,
+      action: `Rent Collected: Credit ₹${Number(event.payload.amount || 0)}`,
       referenceId: event.entityId,
     });
-    studentService.addStudentActivity(event.payload.studentId, "Rent Payment Collected", `Outstanding dues reduced by ₹${event.payload.amount}`, event.user);
+    studentService.addStudentActivity(asStr(event.payload.studentId), "Rent Payment Collected", `Outstanding dues reduced by ₹${Number(event.payload.amount || 0)}`, event.user);
   });
 
   eventBus.subscribe("DepositCollected", (event) => {
     workflowService.addTimelineEvent({
       user: event.user,
       workflowName: "Onboarding Deposit",
-      action: `Deposit Collected: ₹${event.payload.amount}`,
+      action: `Deposit Collected: ₹${Number(event.payload.amount || 0)}`,
       referenceId: event.entityId,
     });
   });
@@ -230,7 +247,7 @@ export function initEventSubscriptions() {
     workflowService.addTimelineEvent({
       user: event.user,
       workflowName: "Checkout Refund",
-      action: `Deposit Refunded: ₹${event.payload.amount}`,
+      action: `Deposit Refunded: ₹${Number(event.payload.amount || 0)}`,
       referenceId: event.entityId,
     });
   });
@@ -239,10 +256,10 @@ export function initEventSubscriptions() {
     workflowService.addTimelineEvent({
       user: event.user,
       workflowName: "Penalty Assessment",
-      action: `Late Fee Penalty Charged: ₹${event.payload.amount}`,
+      action: `Late Fee Penalty Charged: ₹${Number(event.payload.amount || 0)}`,
       referenceId: event.entityId,
     });
-    studentService.addStudentActivity(event.payload.studentId, "Penalty Fee Applied", `Outstanding dues increased by ₹${event.payload.amount}`, event.user);
+    studentService.addStudentActivity(asStr(event.payload.studentId), "Penalty Fee Applied", `Outstanding dues increased by ₹${Number(event.payload.amount || 0)}`, event.user);
   });
 
   eventBus.subscribe("LedgerClosed", (event) => {
@@ -257,18 +274,20 @@ export function initEventSubscriptions() {
   // 6. Kitchen & Inventory Event Subscriptions
   eventBus.subscribe("PurchaseCompleted", async (event) => {
     console.log(`[Event Subscriber] Handling ${event.eventType} for Entity: ${event.entityId}`);
-    
-    const qty = Number(event.payload.qty || 1);
-    const unitCost = Number(event.payload.unitCost || 0);
+    const p = event.payload;
+    const qty = Number(p.qty || 1);
+    const unitCost = Number(p.unitCost || 0);
     const total = qty * unitCost;
+    const itemName = asStr(p.itemName, "Item");
+    const supplierName = asStr(p.supplierName, "Supplier");
 
     // 1. Reactive Stock Refill in Inventory database
     await inventoryService.receivePurchasedItem(
-      event.payload.itemName,
-      event.payload.invCategory || "Groceries",
+      itemName,
+      asStr(p.invCategory, "Groceries"),
       qty,
       unitCost,
-      event.payload.supplierName,
+      supplierName,
       event.user
     );
 
@@ -276,13 +295,13 @@ export function initEventSubscriptions() {
     await financeService.postTransaction({
       ledgerId: "SYSTEM-LDG",
       studentId: "SYSTEM",
-      studentName: event.payload.supplierName,
+      studentName: supplierName,
       amount: total,
       type: "Debit",
       category: "Expense Allocation",
       status: "Cleared",
       createdBy: event.user,
-      notes: `Auto purchase outflow: Received ${qty} unit(s) of ${event.payload.itemName}`,
+      notes: `Auto purchase outflow: Received ${qty} unit(s) of ${itemName}`,
     });
 
     workflowService.addTimelineEvent({
@@ -348,7 +367,7 @@ export function initEventSubscriptions() {
   });
 
   // 7. Wildcard Subscriptions feeding Event Bus logs directly into Rules Engine
-  const automationTriggers: any[] = [
+  const automationTriggers: HostelEventType[] = [
     "StudentAdmitted", "StudentArchived", "StudentTransferred",
     "RoomCreated", "BedOccupied", "BedReleased",
     "RentGenerated", "RentCollected", "ExpenseRecorded",

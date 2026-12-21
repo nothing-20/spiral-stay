@@ -30,7 +30,7 @@ export function useWorkflow(initialInstance: WorkflowInstance, onExit: () => voi
   }, [steps, instance.currentStepIndex]);
 
   // Update instance data block (persistent form inputs)
-  const updateData = useCallback((key: string, value: any) => {
+  const updateData = useCallback((key: string, value: unknown) => {
     setInstance((prev) => {
       const nextInst = {
         ...prev,

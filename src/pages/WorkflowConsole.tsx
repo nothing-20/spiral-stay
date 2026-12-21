@@ -49,7 +49,7 @@ export const WorkflowConsole: React.FC = () => {
       const inst = workflowService.createInstanceFromTemplate(tplId, "Warden Operator");
       setActiveInstance(inst);
       toast.success(`Workflow instance started: ${inst.name}`);
-    } catch (e) {
+    } catch {
       toast.error("Failed to boot workflow template.");
     }
   };
@@ -237,6 +237,11 @@ const ActiveWorkflowFrame: React.FC<ActiveWorkflowFrameProps> = ({ instance, onE
 
   // Form Fields shortcut
   const fd = liveInstance.data;
+  const fdStr = (key: string, fallback = ""): string => {
+    const val = fd[key];
+    return val === undefined || val === null ? fallback : String(val);
+  };
+  const fdBool = (key: string): boolean => Boolean(fd[key]);
 
   // Render form screens based on template + step ID
   const renderStepForm = () => {
@@ -250,16 +255,16 @@ const ActiveWorkflowFrame: React.FC<ActiveWorkflowFrameProps> = ({ instance, onE
             <div className="space-y-4 pt-2">
               <div className="space-y-1.5">
                 <Label htmlFor="adm-stdName">Student Name</Label>
-                <Input id="adm-stdName" placeholder="Ramesh Kumar" value={fd.studentName || ""} onChange={(e) => updateData("studentName", e.target.value)} />
+                <Input id="adm-stdName" placeholder="Ramesh Kumar" value={fdStr("studentName")} onChange={(e) => updateData("studentName", e.target.value)} />
               </div>
               <div className="grid grid-cols-2 gap-4">
                 <div className="space-y-1.5">
                   <Label htmlFor="adm-stdPhone">Contact Phone</Label>
-                  <Input id="adm-stdPhone" placeholder="+91 99999 88888" value={fd.studentPhone || ""} onChange={(e) => updateData("studentPhone", e.target.value)} />
+                  <Input id="adm-stdPhone" placeholder="+91 99999 88888" value={fdStr("studentPhone")} onChange={(e) => updateData("studentPhone", e.target.value)} />
                 </div>
                 <div className="space-y-1.5">
                   <Label htmlFor="adm-stdEmail">Email Address</Label>
-                  <Input id="adm-stdEmail" placeholder="ramesh@gmail.com" value={fd.studentEmail || ""} onChange={(e) => updateData("studentEmail", e.target.value)} />
+                  <Input id="adm-stdEmail" placeholder="ramesh@gmail.com" value={fdStr("studentEmail")} onChange={(e) => updateData("studentEmail", e.target.value)} />
                 </div>
               </div>
             </div>
@@ -270,27 +275,27 @@ const ActiveWorkflowFrame: React.FC<ActiveWorkflowFrameProps> = ({ instance, onE
               <Label>Identity Documents Checklist</Label>
               <div className="space-y-2 border border-border/60 rounded-xl p-4 bg-neutral-50/20 dark:bg-neutral-900/10">
                 <label className="flex items-center space-x-2.5 cursor-pointer text-xs font-semibold">
-                  <input type="checkbox" checked={fd.aadhaarChecked || false} onChange={(e) => updateData("aadhaarChecked", e.target.checked)} className="rounded border-border text-primary focus:ring-primary h-4 w-4" />
+                  <input type="checkbox" checked={fdBool("aadhaarChecked")} onChange={(e) => updateData("aadhaarChecked", e.target.checked)} className="rounded border-border text-primary focus:ring-primary h-4 w-4" />
                   <span>Aadhaar Card copy uploaded and audited</span>
                 </label>
                 <label className="flex items-center space-x-2.5 cursor-pointer text-xs font-semibold">
-                  <input type="checkbox" checked={fd.panChecked || false} onChange={(e) => updateData("panChecked", e.target.checked)} className="rounded border-border text-primary focus:ring-primary h-4 w-4" />
+                  <input type="checkbox" checked={fdBool("panChecked")} onChange={(e) => updateData("panChecked", e.target.checked)} className="rounded border-border text-primary focus:ring-primary h-4 w-4" />
                   <span>PAN Card verification status logged</span>
                 </label>
                 <label className="flex items-center space-x-2.5 cursor-pointer text-xs font-semibold">
-                  <input type="checkbox" checked={fd.collegeIdChecked || false} onChange={(e) => updateData("collegeIdChecked", e.target.checked)} className="rounded border-border text-primary focus:ring-primary h-4 w-4" />
+                  <input type="checkbox" checked={fdBool("collegeIdChecked")} onChange={(e) => updateData("collegeIdChecked", e.target.checked)} className="rounded border-border text-primary focus:ring-primary h-4 w-4" />
                   <span>College Admission Letter / Student ID saved</span>
                 </label>
               </div>
             </div>
           );
-        case "adm-property":
+        case "adm-property": {
           const buildings = propertyService.getBuildings();
           return (
             <div className="space-y-4 pt-2">
               <div className="space-y-1.5">
                 <Label htmlFor="adm-bld">Select Building Block</Label>
-                <select id="adm-bld" value={fd.buildingId || ""} onChange={(e) => updateData("buildingId", e.target.value)} className="flex h-9 w-full rounded-md border border-input bg-transparent px-3 py-1 text-sm shadow-sm transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring">
+                <select id="adm-bld" value={String(fd.buildingId || "")} onChange={(e) => updateData("buildingId", e.target.value)} className="flex h-9 w-full rounded-md border border-input bg-transparent px-3 py-1 text-sm shadow-sm transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring">
                   <option value="">Choose block...</option>
                   {buildings.map((b) => (
                     <option key={b.id} value={b.id}>{b.name} ({b.code})</option>
@@ -299,14 +304,15 @@ const ActiveWorkflowFrame: React.FC<ActiveWorkflowFrameProps> = ({ instance, onE
               </div>
             </div>
           );
-        case "adm-bed":
+        }
+        case "adm-bed": {
           const rooms = propertyService.getRooms();
           const beds = propertyService.getBeds().filter(b => b.status === "Available");
           return (
             <div className="space-y-4 pt-2">
               <div className="space-y-1.5">
                 <Label htmlFor="adm-bed">Select Vacant Bed Assignment</Label>
-                <select id="adm-bed" value={fd.bedId || ""} onChange={(e) => updateData("bedId", e.target.value)} className="flex h-9 w-full rounded-md border border-input bg-transparent px-3 py-1 text-sm shadow-sm transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring">
+                <select id="adm-bed" value={String(fd.bedId || "")} onChange={(e) => updateData("bedId", e.target.value)} className="flex h-9 w-full rounded-md border border-input bg-transparent px-3 py-1 text-sm shadow-sm transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring">
                   <option value="">Choose bed position...</option>
                   {beds.map((b) => {
                     const room = rooms.find(r => r.id === b.roomId);
@@ -320,13 +326,14 @@ const ActiveWorkflowFrame: React.FC<ActiveWorkflowFrameProps> = ({ instance, onE
               </div>
             </div>
           );
-        case "adm-plan":
+        }
+        case "adm-plan": {
           const plans = configService.getRentPlans();
           return (
             <div className="space-y-4 pt-2">
               <div className="space-y-1.5">
                 <Label htmlFor="adm-plan">Select Billing Plan</Label>
-                <select id="adm-plan" value={fd.rentPlanId || ""} onChange={(e) => {
+                <select id="adm-plan" value={String(fd.rentPlanId || "")} onChange={(e) => {
                   const selectedPlan = plans.find(p => p.id === e.target.value);
                   updateData("rentPlanId", e.target.value);
                   if (selectedPlan) {
@@ -341,17 +348,18 @@ const ActiveWorkflowFrame: React.FC<ActiveWorkflowFrameProps> = ({ instance, onE
               </div>
             </div>
           );
+        }
         case "adm-payment":
           return (
             <div className="space-y-4 pt-2">
               <div className="grid grid-cols-2 gap-4">
                 <div className="space-y-1.5">
                   <Label htmlFor="adm-dep">Security Deposit Amount (₹)</Label>
-                  <Input id="adm-dep" type="number" value={fd.depositPaid || ""} onChange={(e) => updateData("depositPaid", Number(e.target.value))} />
+                  <Input id="adm-dep" type="number" value={fdStr("depositPaid")} onChange={(e) => updateData("depositPaid", Number(e.target.value))} />
                 </div>
                 <div className="space-y-1.5">
                   <Label htmlFor="adm-payMode">Payment Mode</Label>
-                  <select id="adm-payMode" value={fd.paymentMode || "Cash"} onChange={(e) => updateData("paymentMode", e.target.value)} className="flex h-9 w-full rounded-md border border-input bg-transparent px-3 py-1 text-sm shadow-sm transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring">
+                  <select id="adm-payMode" value={fdStr("paymentMode", "Cash")} onChange={(e) => updateData("paymentMode", e.target.value)} className="flex h-9 w-full rounded-md border border-input bg-transparent px-3 py-1 text-sm shadow-sm transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring">
                     <option value="Cash">Cash Ledger</option>
                     <option value="UPI">UPI Digital Payment</option>
                     <option value="Bank Transfer">Bank Transfer</option>
@@ -370,10 +378,10 @@ const ActiveWorkflowFrame: React.FC<ActiveWorkflowFrameProps> = ({ instance, onE
                   <span>Onboarding Receipt</span>
                 </div>
                 <div className="space-y-1">
-                  <div><strong>Student Name:</strong> {fd.studentName}</div>
-                  <div><strong>Phone No:</strong> {fd.studentPhone}</div>
-                  <div><strong>Deposit Amount:</strong> ₹{fd.depositPaid}</div>
-                  <div><strong>Mode:</strong> {fd.paymentMode || "Cash"}</div>
+                  <div><strong>Student Name:</strong> {fdStr("studentName")}</div>
+                  <div><strong>Phone No:</strong> {fdStr("studentPhone")}</div>
+                  <div><strong>Deposit Amount:</strong> ₹{fdStr("depositPaid", "0")}</div>
+                  <div><strong>Mode:</strong> {fdStr("paymentMode", "Cash")}</div>
                   <div><strong>Date Generated:</strong> {new Date().toLocaleDateString()}</div>
                 </div>
                 <div className="text-center border-t pt-2 mt-4 text-[10px] text-muted-foreground">
@@ -432,7 +440,7 @@ const ActiveWorkflowFrame: React.FC<ActiveWorkflowFrameProps> = ({ instance, onE
             <div className="space-y-4 pt-2">
               <div className="space-y-1.5">
                 <Label htmlFor="rc-std">Search Resident Student</Label>
-                <Input id="rc-std" placeholder="Search ramesh, geetha..." value={fd.studentId || ""} onChange={(e) => updateData("studentId", e.target.value)} />
+                <Input id="rc-std" placeholder="Search ramesh, geetha..." value={fdStr("studentId")} onChange={(e) => updateData("studentId", e.target.value)} />
               </div>
             </div>
           );
@@ -465,11 +473,11 @@ const ActiveWorkflowFrame: React.FC<ActiveWorkflowFrameProps> = ({ instance, onE
               <div className="grid grid-cols-2 gap-4">
                 <div className="space-y-1.5">
                   <Label htmlFor="rc-amt">Amount Paid (₹)</Label>
-                  <Input id="rc-amt" type="number" placeholder="9500" value={fd.amountPaid || ""} onChange={(e) => updateData("amountPaid", Number(e.target.value))} />
+                  <Input id="rc-amt" type="number" placeholder="9500" value={fdStr("amountPaid")} onChange={(e) => updateData("amountPaid", Number(e.target.value))} />
                 </div>
                 <div className="space-y-1.5">
                   <Label htmlFor="rc-mode">Payment Method</Label>
-                  <select id="rc-mode" value={fd.paymentMode || "UPI"} onChange={(e) => updateData("paymentMode", e.target.value)} className="flex h-9 w-full rounded-md border border-input bg-transparent px-3 py-1 text-sm shadow-sm transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring">
+                  <select id="rc-mode" value={fdStr("paymentMode", "UPI")} onChange={(e) => updateData("paymentMode", e.target.value)} className="flex h-9 w-full rounded-md border border-input bg-transparent px-3 py-1 text-sm shadow-sm transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring">
                     <option value="UPI">UPI Payment</option>
                     <option value="Cash">Cash Ledger</option>
                     <option value="Net Banking">Net Banking</option>
@@ -485,7 +493,7 @@ const ActiveWorkflowFrame: React.FC<ActiveWorkflowFrameProps> = ({ instance, onE
                 <div className="text-center border-b pb-2 mb-2">
                   <h5 className="font-bold uppercase">HostelOS Receipt</h5>
                 </div>
-                <div>Amount Paid: ₹{fd.amountPaid} via {fd.paymentMode || "UPI"}</div>
+                <div>Amount Paid: ₹{fdStr("amountPaid", "0")} via {fdStr("paymentMode", "UPI")}</div>
               </div>
             </div>
           );
@@ -523,11 +531,11 @@ const ActiveWorkflowFrame: React.FC<ActiveWorkflowFrameProps> = ({ instance, onE
             <div className="space-y-4 pt-2">
               <div className="space-y-1.5">
                 <Label htmlFor="co-std">Select Student Vacating</Label>
-                <Input id="co-std" placeholder="Enter student name..." value={fd.studentName || ""} onChange={(e) => updateData("studentName", e.target.value)} />
+                <Input id="co-std" placeholder="Enter student name..." value={fdStr("studentName")} onChange={(e) => updateData("studentName", e.target.value)} />
               </div>
               <div className="space-y-1.5">
                 <Label htmlFor="co-date">Vacating Date</Label>
-                <Input id="co-date" type="date" value={fd.checkoutDate || ""} onChange={(e) => updateData("checkoutDate", e.target.value)} />
+                <Input id="co-date" type="date" value={fdStr("checkoutDate")} onChange={(e) => updateData("checkoutDate", e.target.value)} />
               </div>
             </div>
           );
@@ -537,11 +545,11 @@ const ActiveWorkflowFrame: React.FC<ActiveWorkflowFrameProps> = ({ instance, onE
               <Label>Room Damage Checklist</Label>
               <div className="space-y-3 border border-border/60 rounded-xl p-4 bg-neutral-50/20 dark:bg-neutral-900/10 text-xs">
                 <label className="flex items-center space-x-2.5 cursor-pointer font-semibold">
-                  <input type="checkbox" checked={fd.wallsOk || false} onChange={(e) => updateData("wallsOk", e.target.checked)} className="rounded border-border text-primary focus:ring-primary h-4 w-4" />
+                  <input type="checkbox" checked={fdBool("wallsOk")} onChange={(e) => updateData("wallsOk", e.target.checked)} className="rounded border-border text-primary focus:ring-primary h-4 w-4" />
                   <span>Walls paint clean status passed</span>
                 </label>
                 <label className="flex items-center space-x-2.5 cursor-pointer font-semibold">
-                  <input type="checkbox" checked={fd.keysReturned || false} onChange={(e) => updateData("keysReturned", e.target.checked)} className="rounded border-border text-primary focus:ring-primary h-4 w-4" />
+                  <input type="checkbox" checked={fdBool("keysReturned")} onChange={(e) => updateData("keysReturned", e.target.checked)} className="rounded border-border text-primary focus:ring-primary h-4 w-4" />
                   <span>Room keys returned</span>
                 </label>
                 <div className="pt-2 border-t flex items-center justify-between">
@@ -560,7 +568,7 @@ const ActiveWorkflowFrame: React.FC<ActiveWorkflowFrameProps> = ({ instance, onE
             <div className="space-y-4 pt-2">
               <div className="space-y-1.5">
                 <Label htmlFor="co-dmgAmt">Adjusted Damage Penalty (₹)</Label>
-                <Input id="co-dmgAmt" type="number" placeholder="0" value={fd.damageAmt || ""} onChange={(e) => updateData("damageAmt", Number(e.target.value))} />
+                <Input id="co-dmgAmt" type="number" placeholder="0" value={fdStr("damageAmt")} onChange={(e) => updateData("damageAmt", Number(e.target.value))} />
               </div>
             </div>
           );
@@ -569,7 +577,7 @@ const ActiveWorkflowFrame: React.FC<ActiveWorkflowFrameProps> = ({ instance, onE
             <div className="space-y-4 pt-2">
               <div className="space-y-1.5">
                 <Label htmlFor="co-refAmt">Refund security deposit amount (₹)</Label>
-                <Input id="co-refAmt" type="number" placeholder="10000" value={fd.refundAmt || ""} onChange={(e) => updateData("refundAmt", Number(e.target.value))} />
+                <Input id="co-refAmt" type="number" placeholder="10000" value={fdStr("refundAmt")} onChange={(e) => updateData("refundAmt", Number(e.target.value))} />
               </div>
             </div>
           );
@@ -629,7 +637,7 @@ const ActiveWorkflowFrame: React.FC<ActiveWorkflowFrameProps> = ({ instance, onE
             <div className="space-y-4 pt-2">
               <div className="space-y-1.5">
                 <Label htmlFor="ip-sup">Select Supplier Vendor</Label>
-                <Input id="ip-sup" placeholder="Bangalore Groceries Ltd." value={fd.supplierName || ""} onChange={(e) => updateData("supplierName", e.target.value)} />
+                <Input id="ip-sup" placeholder="Bangalore Groceries Ltd." value={fdStr("supplierName")} onChange={(e) => updateData("supplierName", e.target.value)} />
               </div>
             </div>
           );
@@ -638,7 +646,7 @@ const ActiveWorkflowFrame: React.FC<ActiveWorkflowFrameProps> = ({ instance, onE
             <div className="space-y-4 pt-2">
               <div className="space-y-1.5">
                 <Label htmlFor="ip-item">Item Name / Code</Label>
-                <Input id="ip-item" placeholder="White LED Bulbs 15W" value={fd.itemName || ""} onChange={(e) => updateData("itemName", e.target.value)} />
+                <Input id="ip-item" placeholder="White LED Bulbs 15W" value={fdStr("itemName")} onChange={(e) => updateData("itemName", e.target.value)} />
               </div>
             </div>
           );
@@ -647,7 +655,7 @@ const ActiveWorkflowFrame: React.FC<ActiveWorkflowFrameProps> = ({ instance, onE
             <div className="space-y-4 pt-2">
               <div className="space-y-1.5">
                 <Label htmlFor="ip-qty">Quantity</Label>
-                <Input id="ip-qty" type="number" placeholder="10" value={fd.qty || ""} onChange={(e) => updateData("qty", Number(e.target.value))} />
+                <Input id="ip-qty" type="number" placeholder="10" value={fdStr("qty")} onChange={(e) => updateData("qty", Number(e.target.value))} />
               </div>
             </div>
           );
@@ -657,7 +665,7 @@ const ActiveWorkflowFrame: React.FC<ActiveWorkflowFrameProps> = ({ instance, onE
               <div className="grid grid-cols-2 gap-4">
                 <div className="space-y-1.5">
                   <Label htmlFor="ip-cost">Unit Cost (₹)</Label>
-                  <Input id="ip-cost" type="number" placeholder="180" value={fd.unitCost || ""} onChange={(e) => updateData("unitCost", Number(e.target.value))} />
+                  <Input id="ip-cost" type="number" placeholder="180" value={fdStr("unitCost")} onChange={(e) => updateData("unitCost", Number(e.target.value))} />
                 </div>
                 <div className="space-y-1.5">
                   <Label>Total Expense</Label>
@@ -673,7 +681,7 @@ const ActiveWorkflowFrame: React.FC<ActiveWorkflowFrameProps> = ({ instance, onE
             <div className="space-y-3 pt-2">
               <Label>Stock Category Directory Selection</Label>
               <div className="space-y-2">
-                <select value={fd.invCategory || "Electrical"} onChange={(e) => updateData("invCategory", e.target.value)} className="flex h-9 w-full rounded-md border border-input bg-transparent px-3 py-1 text-sm shadow-sm focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring">
+                <select value={fdStr("invCategory", "Electrical")} onChange={(e) => updateData("invCategory", e.target.value)} className="flex h-9 w-full rounded-md border border-input bg-transparent px-3 py-1 text-sm shadow-sm focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring">
                   <option value="Electrical">Electrical Fittings</option>
                   <option value="Kitchen">Kitchen Utensils</option>
                   <option value="Cleaning">Cleaning Liquids</option>
@@ -699,7 +707,7 @@ const ActiveWorkflowFrame: React.FC<ActiveWorkflowFrameProps> = ({ instance, onE
               }}
             />
           );
-        case "ip-complete":
+        case "ip-complete": {
           const tot = (Number(fd.qty || 0) * Number(fd.unitCost || 0));
           return (
             <ConfirmationScreen
@@ -721,6 +729,7 @@ const ActiveWorkflowFrame: React.FC<ActiveWorkflowFrameProps> = ({ instance, onE
               onBack={goToPrevStep}
             />
           );
+        }
         default:
           return null;
       }

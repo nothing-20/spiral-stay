@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from "react";
+import React, { useState } from "react";
 import { Link, useLocation, Outlet, useNavigate, Navigate } from "react-router-dom";
 import { useAuth } from "../hooks/useAuth";
 import { useTheme } from "../hooks/useTheme";
@@ -96,19 +96,9 @@ export const DashboardLayout: React.FC = () => {
     }
   ]);
 
-  // Adjust sidebar defaults on screen resize
-  useEffect(() => {
-    if (!isDesktop) {
-      setIsSidebarOpen(false);
-    } else {
-      setIsSidebarOpen(true);
-    }
-  }, [isDesktop]);
-
-  // Close sheet on route navigation
-  useEffect(() => {
-    setIsMoreSheetOpen(false);
-  }, [location.pathname]);
+  const markAllNotificationsRead = () => {
+    setNotifications(prev => prev.map(n => ({ ...n, read: true })));
+  };
 
   if (loading || profileLoading) {
     return (
@@ -139,10 +129,6 @@ export const DashboardLayout: React.FC = () => {
   // Active navigation items for desktop sidebar matching user role
   const activeNavItems = navigationItems.filter(item => item.roles.includes(user.role));
   const unreadCount = notifications.filter(n => !n.read).length;
-
-  const markAllNotificationsRead = () => {
-    setNotifications(prev => prev.map(n => ({ ...n, read: true })));
-  };
 
   // Shared Desktop Sidebar Content
   const renderSidebarContent = () => (

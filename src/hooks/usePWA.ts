@@ -12,16 +12,14 @@ interface BeforeInstallPromptEvent extends Event {
 export function usePWA() {
   const [installPrompt, setInstallPrompt] = useState<BeforeInstallPromptEvent | null>(null);
   const [isInstallable, setIsInstallable] = useState(false);
-  const [isStandalone, setIsStandalone] = useState(false);
+  const [isStandalone] = useState<boolean>(() => {
+    if (typeof window === "undefined") return false;
+    const nav = window.navigator as Navigator & { standalone?: boolean };
+    return window.matchMedia("(display-mode: standalone)").matches || nav.standalone === true;
+  });
 
   useEffect(() => {
-    // Check if app is running in standalone mode (installed)
-    const checkStandalone = window.matchMedia("(display-mode: standalone)").matches ||
-                            (window.navigator as any).standalone === true;
-    setIsStandalone(checkStandalone);
-
     const handleBeforeInstallPrompt = (e: Event) => {
-      // Prevent standard browser install banner
       e.preventDefault();
       setInstallPrompt(e as BeforeInstallPromptEvent);
       setIsInstallable(true);
@@ -37,10 +35,8 @@ export function usePWA() {
   const installApp = async () => {
     if (!installPrompt) return false;
 
-    // Show native prompt
     await installPrompt.prompt();
-    
-    // Evaluate user choice
+
     const choice = await installPrompt.userChoice;
     if (choice.outcome === "accepted") {
       setIsInstallable(false);
