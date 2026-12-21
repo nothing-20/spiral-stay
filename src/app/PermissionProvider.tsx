@@ -2,32 +2,42 @@ import React, { createContext, useContext } from "react";
 import { useAuth } from "../hooks/useAuth";
 import { UserRole } from "../types/user";
 
-export type Permission = 
-  | "read:finance" 
-  | "write:finance" 
-  | "read:operations" 
-  | "write:operations" 
-  | "read:kitchen" 
-  | "write:kitchen" 
+export type Permission =
+  | "read:finance"
+  | "write:finance"
+  | "manage:finance"
+  | "read:operations"
+  | "write:operations"
+  | "read:kitchen"
+  | "write:kitchen"
   | "manage:system";
 
 // Core Role-to-Permission definitions (Scalable RBAC)
+const OWNER_PERMISSIONS: Permission[] = [
+  "read:finance",
+  "write:finance",
+  "manage:finance",
+  "read:operations",
+  "write:operations",
+  "read:kitchen",
+  "write:kitchen",
+  "manage:system",
+];
+
 const ROLE_PERMISSIONS: Record<UserRole, Permission[]> = {
-  owner: [
+  owner: OWNER_PERMISSIONS,
+  super_admin: OWNER_PERMISSIONS,
+  operations: [
     "read:finance",
     "write:finance",
     "read:operations",
     "write:operations",
     "read:kitchen",
     "write:kitchen",
-    "manage:system",
   ],
-  operations: [
-    "read:operations",
-    "write:operations",
-    "read:kitchen",
-    "write:kitchen",
-  ],
+  kitchen: ["read:kitchen", "write:kitchen"],
+  waiter: ["read:operations"],
+  customer: [],
 };
 
 interface PermissionContextType {

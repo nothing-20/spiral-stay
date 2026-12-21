@@ -1,29 +1,26 @@
 import React, { useState, useEffect } from "react";
 import { Link, useLocation, Outlet, useNavigate, Navigate } from "react-router-dom";
-import { signOut } from "firebase/auth";
-import { auth } from "../firebase/config";
 import { useAuth } from "../hooks/useAuth";
 import { useTheme } from "../hooks/useTheme";
 import { useMediaQuery } from "../hooks/useMediaQuery";
 import { useNetworkStatus } from "../hooks/useNetworkStatus";
 import { navigationItems } from "../constants/navigation";
+import { getDashboardRoute } from "../utils/navigation";
 import { cn } from "../utils/cn";
 import { Button } from "../components/ui/Button";
 import { Dropdown, DropdownTrigger, DropdownMenu, DropdownItem, DropdownSeparator } from "../components/ui/Dropdown";
 import { BottomSheet } from "../components/ui/BottomSheet";
 import { CommandPalette } from "../components/CommandPalette";
-import { 
-  Building2, 
-  Menu, 
-  X, 
-  Bell, 
-  Sun, 
-  Moon, 
-  Monitor, 
-  ChevronLeft, 
-  ChevronRight, 
-  LogOut, 
-  User, 
+import {
+  Building2,
+  Bell,
+  Sun,
+  Moon,
+  Monitor,
+  ChevronLeft,
+  ChevronRight,
+  LogOut,
+  User,
   Loader2,
   Search,
   LayoutDashboard,
@@ -32,18 +29,15 @@ import {
   Utensils,
   MoreHorizontal,
   BedDouble,
-  FileCheck,
   CheckSquare,
   FileText,
   Cpu,
   Sparkles,
   Activity,
   Settings,
-  Wifi,
   WifiOff,
   RefreshCw,
   PlusCircle,
-  HelpCircle
 } from "lucide-react";
 
 interface Notification {
@@ -56,7 +50,7 @@ interface Notification {
 }
 
 export const DashboardLayout: React.FC = () => {
-  const { user, loading, profileLoading, isAuthenticated, updateRole, logout } = useAuth();
+  const { user, loading, profileLoading, isAuthenticated, logout } = useAuth();
   const { theme, setTheme } = useTheme();
   const location = useLocation();
   const navigate = useNavigate();
@@ -64,16 +58,8 @@ export const DashboardLayout: React.FC = () => {
 
   const isDesktop = useMediaQuery("(min-width: 1024px)");
   const [isSidebarOpen, setIsSidebarOpen] = useState(true);
-  const [isMobileDrawerOpen, setIsMobileDrawerOpen] = useState(false);
   const [isMoreSheetOpen, setIsMoreSheetOpen] = useState(false);
 
-  const handleRoleToggle = async () => {
-    if (!user) return;
-    const targetRole = user.role === "owner" ? "operations" : "owner";
-    await updateRole(targetRole);
-    navigate(getDashboardRoute(targetRole));
-  };
-  
   const handleLogout = async () => {
     try {
       await logout();
@@ -119,9 +105,8 @@ export const DashboardLayout: React.FC = () => {
     }
   }, [isDesktop]);
 
-  // Close drawer and sheet on route navigation
+  // Close sheet on route navigation
   useEffect(() => {
-    setIsMobileDrawerOpen(false);
     setIsMoreSheetOpen(false);
   }, [location.pathname]);
 
@@ -138,6 +123,7 @@ export const DashboardLayout: React.FC = () => {
     return <Navigate to="/login" replace />;
   }
 
+  const isOwner = user.role === "owner" || user.role === "super_admin";
   const homePath = getDashboardRoute(user?.role);
   const residentsPath = "/dashboard/owner/residents";
   const moneyPath = "/dashboard/owner/finance";
@@ -403,18 +389,18 @@ export const DashboardLayout: React.FC = () => {
                   <span className="font-semibold text-foreground block truncate">{user.displayName || 'System User'}</span>
                   <span className="text-muted-foreground block truncate mt-0.5 text-[11px]">{user.email}</span>
                 </div>
-                <DropdownItem onClick={() => navigate("/dashboard/settings")} className="space-x-2 mt-1">
-                  <User className="h-3.5 w-3.5" /> <span>Account Profile</span>
-                </DropdownItem>
-                <DropdownSeparator />
+                {isOwner && (
+                  <>
+                    <DropdownItem onClick={() => navigate("/dashboard/settings")} className="space-x-2 mt-1">
+                      <User className="h-3.5 w-3.5" /> <span>System Settings</span>
+                    </DropdownItem>
+                    <DropdownSeparator />
+                  </>
+                )}
                 <div className="px-3 py-1.5 text-[10px] uppercase font-bold text-muted-foreground tracking-wider flex items-center justify-between">
                   <span>Role: {user.role}</span>
                   <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
                 </div>
-                <DropdownItem onClick={handleRoleToggle} className="space-x-2 text-primary font-semibold">
-                  <ArrowRightLeft className="h-3.5 w-3.5" /> 
-                  <span>Switch to {user.role === "owner" ? "Ops Control" : "Owner Command"}</span>
-                </DropdownItem>
                 <DropdownSeparator />
                 <DropdownItem onClick={handleLogout} className="text-destructive hover:bg-destructive/10 space-x-2">
                   <LogOut className="h-3.5 w-3.5" /> <span>Sign Out</span>
@@ -572,18 +558,20 @@ export const DashboardLayout: React.FC = () => {
             <span className="text-[10px] text-muted-foreground mt-0.5">Aadhaar & agreements</span>
           </Link>
 
-          {/* Tile 5: Automation Engine */}
-          <Link
-            to="/dashboard/owner/automations"
-            onClick={() => setIsMoreSheetOpen(false)}
-            className="flex flex-col items-start p-3.5 rounded-2xl bg-neutral-100/70 dark:bg-neutral-800/60 hover:bg-primary/10 border border-border/60 transition-all group"
-          >
-            <div className="p-2 rounded-xl bg-cyan-500/10 text-cyan-600 mb-2">
-              <Cpu className="h-5 w-5" />
-            </div>
-            <span className="font-semibold text-xs text-foreground group-hover:text-primary">Automations</span>
-            <span className="text-[10px] text-muted-foreground mt-0.5">Rent reminders & triggers</span>
-          </Link>
+          {/* Tile 5: Automation Engine (Owner Only) */}
+          {isOwner && (
+            <Link
+              to="/dashboard/owner/automations"
+              onClick={() => setIsMoreSheetOpen(false)}
+              className="flex flex-col items-start p-3.5 rounded-2xl bg-neutral-100/70 dark:bg-neutral-800/60 hover:bg-primary/10 border border-border/60 transition-all group"
+            >
+              <div className="p-2 rounded-xl bg-cyan-500/10 text-cyan-600 mb-2">
+                <Cpu className="h-5 w-5" />
+              </div>
+              <span className="font-semibold text-xs text-foreground group-hover:text-primary">Automations</span>
+              <span className="text-[10px] text-muted-foreground mt-0.5">Rent reminders & triggers</span>
+            </Link>
+          )}
 
           {/* Tile 6: Digital Twin */}
           <Link
@@ -598,31 +586,35 @@ export const DashboardLayout: React.FC = () => {
             <span className="text-[10px] text-muted-foreground mt-0.5">Interactive property map</span>
           </Link>
 
-          {/* Tile 7: System Events */}
-          <Link
-            to="/dashboard/owner/events"
-            onClick={() => setIsMoreSheetOpen(false)}
-            className="flex flex-col items-start p-3.5 rounded-2xl bg-neutral-100/70 dark:bg-neutral-800/60 hover:bg-primary/10 border border-border/60 transition-all group"
-          >
-            <div className="p-2 rounded-xl bg-indigo-500/10 text-indigo-600 mb-2">
-              <Activity className="h-5 w-5" />
-            </div>
-            <span className="font-semibold text-xs text-foreground group-hover:text-primary">Event Audit Log</span>
-            <span className="text-[10px] text-muted-foreground mt-0.5">Live operational stream</span>
-          </Link>
+          {/* Tile 7: System Events (Owner Only) */}
+          {isOwner && (
+            <Link
+              to="/dashboard/owner/events"
+              onClick={() => setIsMoreSheetOpen(false)}
+              className="flex flex-col items-start p-3.5 rounded-2xl bg-neutral-100/70 dark:bg-neutral-800/60 hover:bg-primary/10 border border-border/60 transition-all group"
+            >
+              <div className="p-2 rounded-xl bg-indigo-500/10 text-indigo-600 mb-2">
+                <Activity className="h-5 w-5" />
+              </div>
+              <span className="font-semibold text-xs text-foreground group-hover:text-primary">Event Audit Log</span>
+              <span className="text-[10px] text-muted-foreground mt-0.5">Live operational stream</span>
+            </Link>
+          )}
 
-          {/* Tile 8: System Settings */}
-          <Link
-            to="/dashboard/settings"
-            onClick={() => setIsMoreSheetOpen(false)}
-            className="flex flex-col items-start p-3.5 rounded-2xl bg-neutral-100/70 dark:bg-neutral-800/60 hover:bg-primary/10 border border-border/60 transition-all group"
-          >
-            <div className="p-2 rounded-xl bg-neutral-500/10 text-neutral-600 dark:text-neutral-400 mb-2">
-              <Settings className="h-5 w-5" />
-            </div>
-            <span className="font-semibold text-xs text-foreground group-hover:text-primary">System Settings</span>
-            <span className="text-[10px] text-muted-foreground mt-0.5">Configuration & roles</span>
-          </Link>
+          {/* Tile 8: System Settings (Owner Only) */}
+          {isOwner && (
+            <Link
+              to="/dashboard/settings"
+              onClick={() => setIsMoreSheetOpen(false)}
+              className="flex flex-col items-start p-3.5 rounded-2xl bg-neutral-100/70 dark:bg-neutral-800/60 hover:bg-primary/10 border border-border/60 transition-all group"
+            >
+              <div className="p-2 rounded-xl bg-neutral-500/10 text-neutral-600 dark:text-neutral-400 mb-2">
+                <Settings className="h-5 w-5" />
+              </div>
+              <span className="font-semibold text-xs text-foreground group-hover:text-primary">System Settings</span>
+              <span className="text-[10px] text-muted-foreground mt-0.5">Configuration & roles</span>
+            </Link>
+          )}
 
         </div>
 

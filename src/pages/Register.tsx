@@ -10,12 +10,11 @@ import { Button } from "../components/ui/Button";
 import { Input } from "../components/ui/Input";
 import { Label } from "../components/ui/Label";
 import { Card, CardHeader, CardTitle, CardDescription, CardContent } from "../components/ui/Card";
-import { UserRole } from "../types/user";
+import { UserProfile } from "../types/user";
 import { Mail, KeyRound, Building, User, ShieldAlert } from "lucide-react";
 import { cn } from "../utils/cn";
-
 import { useAuth } from "../hooks/useAuth";
-
+import { saveMockAccount } from "../app/AuthProvider";
 import { getDashboardRoute } from "../utils/navigation";
 
 const registerSchema = zod.object({
@@ -30,7 +29,7 @@ type RegisterFormValues = zod.infer<typeof registerSchema>;
 
 export const Register: React.FC = () => {
   const navigate = useNavigate();
-  const { updateRole } = useAuth();
+  const { isMockMode, setSessionUser } = useAuth();
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
 
@@ -57,37 +56,35 @@ export const Register: React.FC = () => {
     setLoading(true);
     setErrorMsg(null);
     try {
-      const isMockFirebase = import.meta.env.VITE_FIREBASE_API_KEY === undefined || 
-                            import.meta.env.VITE_FIREBASE_API_KEY === "mock-api-key" ||
-                            !import.meta.env.VITE_FIREBASE_API_KEY;
+      const cleanEmail = data.email.trim().toLowerCase();
 
-      const cleanEmail = data.email.toLowerCase();
-      localStorage.setItem("pending_registration_role", data.role);
-      localStorage.setItem(`role_${cleanEmail}`, data.role);
-
-      if (isMockFirebase) {
-        // Mock Registration Strategy
-        const mockUid = `mock-uid-${data.email.split("@")[0]}`;
-        const mockUser = {
+      if (isMockMode || !auth || !db) {
+        const mockUid = `mock-uid-${Date.now()}`;
+        const now = new Date().toISOString();
+        const mockUser: UserProfile = {
           uid: mockUid,
-          email: data.email,
+          email: cleanEmail,
           role: data.role,
           displayName: data.name,
-          createdAt: new Date().toISOString(),
+          createdAt: now,
         };
-        localStorage.setItem(`role_${mockUid}`, data.role);
-        localStorage.setItem("hostelos_mock_user", JSON.stringify(mockUser));
-        await updateRole(data.role);
-        console.log("[AUTH] Mock registration completed. Resolved role:", data.role);
-        window.location.href = getDashboardRoute(data.role);
+        saveMockAccount({
+          uid: mockUid,
+          email: cleanEmail,
+          role: data.role,
+          displayName: data.name,
+          createdAt: now,
+        });
+        setSessionUser(mockUser);
+        navigate(getDashboardRoute(data.role), { replace: true });
         return;
       }
+
+      localStorage.setItem("pending_registration_role", data.role);
 
       // 1. Create account with Firebase Auth
       const userCredential = await createUserWithEmailAndPassword(auth, data.email, data.password);
       const firebaseUser = userCredential.user;
-
-      localStorage.setItem(`role_${firebaseUser.uid}`, data.role);
 
       // 2. Set user displayName
       await updateProfile(firebaseUser, {
@@ -95,25 +92,27 @@ export const Register: React.FC = () => {
       });
 
       // 3. Write User Profile & Role to Firestore
-      const profilePayload = {
+      const now = new Date().toISOString();
+      const profilePayload: UserProfile & { hostelName: string; lastLogin: string } = {
         uid: firebaseUser.uid,
-        email: data.email,
+        email: cleanEmail,
         displayName: data.name,
         role: data.role,
         hostelName: data.hostelName,
-        createdAt: new Date().toISOString(),
-        lastLogin: new Date().toISOString(),
+        createdAt: now,
+        lastLogin: now,
       };
 
       await setDoc(doc(db, "users", firebaseUser.uid), profilePayload, { merge: true });
+      setSessionUser({
+        uid: firebaseUser.uid,
+        email: cleanEmail,
+        displayName: data.name,
+        role: data.role,
+        createdAt: now,
+      });
 
-      // Sync AuthContext role state
-      await updateRole(data.role);
-
-      // Redirect to correct dashboard
-      const targetRoute = getDashboardRoute(data.role);
-      console.log("[AUTH] Registration complete. Redirecting to:", targetRoute);
-      navigate(targetRoute, { replace: true });
+      navigate(getDashboardRoute(data.role), { replace: true });
     } catch (err: any) {
       console.error(err);
       setErrorMsg(err.message || "Failed to register property operator. Please check inputs.");
@@ -141,8 +140,6 @@ export const Register: React.FC = () => {
         )}
 
         <form onSubmit={handleSubmit(onSubmit)} className="space-y-4">
-          
-          {/* Role Toggle Selector */}
           <div className="space-y-1.5">
             <Label>Operator Scope</Label>
             <div className="grid grid-cols-2 gap-2">
@@ -173,7 +170,6 @@ export const Register: React.FC = () => {
             </div>
           </div>
 
-          {/* Full Name */}
           <div className="space-y-1.5">
             <Label htmlFor="name">Full Name</Label>
             <div className="relative">
@@ -191,7 +187,6 @@ export const Register: React.FC = () => {
             )}
           </div>
 
-          {/* Email */}
           <div className="space-y-1.5">
             <Label htmlFor="email">Work Email</Label>
             <div className="relative">
@@ -210,7 +205,6 @@ export const Register: React.FC = () => {
             )}
           </div>
 
-          {/* Hostel Name */}
           <div className="space-y-1.5">
             <Label htmlFor="hostelName">Hostel / PG Brand Name</Label>
             <div className="relative">
@@ -228,7 +222,6 @@ export const Register: React.FC = () => {
             )}
           </div>
 
-          {/* Password */}
           <div className="space-y-1.5">
             <Label htmlFor="password">Security Password</Label>
             <div className="relative">

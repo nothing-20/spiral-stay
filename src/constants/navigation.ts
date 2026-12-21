@@ -1,17 +1,18 @@
-import { 
-  LayoutDashboard, 
-  Users, 
-  IndianRupee, 
-  BedDouble, 
-  Settings, 
-  Activity, 
-  Utensils, 
-  CheckSquare, 
+import {
+  LayoutDashboard,
+  Users,
+  IndianRupee,
+  BedDouble,
+  Settings,
+  Activity,
+  Utensils,
+  CheckSquare,
   HelpCircle,
   Cpu,
   FileText,
   Sparkles,
-  LucideIcon
+  PlusCircle,
+  LucideIcon,
 } from "lucide-react";
 import { UserRole } from "../types/user";
 
@@ -24,74 +25,74 @@ export interface NavItem {
 }
 
 export const navigationItems: NavItem[] = [
-  // Owner Dashboard (Only Owner sees this)
+  // Owner-Only Executive & Administration
   {
     title: "Owner Command",
     path: "/dashboard/owner",
     icon: LayoutDashboard,
-    roles: ["owner"],
+    roles: ["owner", "super_admin"],
+  },
+
+  // Operations & Owner Shared Workspace
+  {
+    title: "Ops Control",
+    path: "/dashboard/operations",
+    icon: Activity,
+    roles: ["operations", "owner", "super_admin"],
   },
   {
     title: "Residents",
     path: "/dashboard/owner/residents",
     icon: Users,
-    roles: ["owner"],
+    roles: ["owner", "operations", "super_admin"],
+  },
+  {
+    title: "Add Resident",
+    path: "/dashboard/operations/admission-wizard",
+    icon: PlusCircle,
+    roles: ["owner", "operations", "super_admin"],
   },
   {
     title: "Finance & Rent",
     path: "/dashboard/owner/finance",
     icon: IndianRupee,
-    roles: ["owner", "operations"],
-  },
-  {
-    title: "System Events",
-    path: "/dashboard/owner/events",
-    icon: Activity,
-    roles: ["owner"],
-  },
-  {
-    title: "Automation Engine",
-    path: "/dashboard/owner/automations",
-    icon: Cpu,
-    roles: ["owner"],
-  },
-  {
-    title: "Document Vault",
-    path: "/dashboard/owner/documents",
-    icon: FileText,
-    roles: ["owner"],
-  },
-  {
-    title: "Digital Twin",
-    path: "/dashboard/owner/twin",
-    icon: Sparkles,
-    roles: ["owner"],
+    roles: ["owner", "operations", "super_admin"],
   },
   {
     title: "Rooms & Inventory",
     path: "/dashboard/owner/rooms",
     icon: BedDouble,
-    roles: ["owner", "operations"],
+    roles: ["owner", "operations", "super_admin"],
   },
-  
-  // Operations Navigation
   {
-    title: "Ops Control",
-    path: "/dashboard/operations",
-    icon: Activity,
-    roles: ["operations", "owner"],
+    title: "Digital Twin",
+    path: "/dashboard/owner/twin",
+    icon: Sparkles,
+    roles: ["owner", "operations", "super_admin"],
+  },
+  {
+    title: "Document Vault",
+    path: "/dashboard/owner/documents",
+    icon: FileText,
+    roles: ["owner", "operations", "super_admin"],
+  },
+  {
+    title: "Kitchen & Meals",
+    path: "/dashboard/operations/kitchen",
+    icon: Utensils,
+    roles: ["operations", "owner", "super_admin"],
   },
   {
     title: "Workflow Console",
     path: "/dashboard/operations/workflows",
     icon: CheckSquare,
-    roles: ["operations", "owner"],
+    roles: ["operations", "owner", "super_admin"],
   },
   {
     title: "Staff Shifts",
     path: "/dashboard/operations/shifts",
     icon: Users,
-    roles: ["operations", "owner"],
+    roles: ["operations", "owner", "super_admin"],
     badge: "Demo",
   },
   {
@@ -102,29 +103,37 @@ export const navigationItems: NavItem[] = [
     badge: "Future",
   },
   {
-    title: "Kitchen & Meals",
-    path: "/dashboard/operations/kitchen",
-    icon: Utensils,
-    roles: ["operations", "owner"],
-  },
-  {
     title: "Tasks & Audits",
     path: "/dashboard/operations/tasks",
     icon: CheckSquare,
     roles: ["operations"],
   },
-  
-  // Shared Settings & Help
+
+  // Owner-Only Administration & Audit
+  {
+    title: "System Events",
+    path: "/dashboard/owner/events",
+    icon: Activity,
+    roles: ["owner", "super_admin"],
+  },
+  {
+    title: "Automation Engine",
+    path: "/dashboard/owner/automations",
+    icon: Cpu,
+    roles: ["owner", "super_admin"],
+  },
   {
     title: "System Settings",
     path: "/dashboard/settings",
     icon: Settings,
-    roles: ["owner", "operations"],
+    roles: ["owner", "super_admin"],
   },
+
+  // Shared Helpdesk
   {
     title: "Support Tickets",
     path: "/dashboard/support",
     icon: HelpCircle,
-    roles: ["owner", "operations"],
+    roles: ["owner", "operations", "super_admin"],
   },
 ];

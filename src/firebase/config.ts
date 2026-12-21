@@ -1,35 +1,72 @@
-import { initializeApp, getApps, getApp } from 'firebase/app';
-import { getAuth } from 'firebase/auth';
-import { getFirestore } from 'firebase/firestore';
-import { getStorage } from 'firebase/storage';
-import { getAnalytics, isSupported } from 'firebase/analytics';
+import { initializeApp, getApps, getApp, FirebaseApp } from 'firebase/app';
+import { getAuth, Auth } from 'firebase/auth';
+import { getFirestore, Firestore } from 'firebase/firestore';
+import { getStorage, FirebaseStorage } from 'firebase/storage';
+import { getAnalytics, isSupported, Analytics } from 'firebase/analytics';
 
-// Your web app's Firebase configuration
-const firebaseConfig = {
-  apiKey: import.meta.env.VITE_FIREBASE_API_KEY || "AIzaSyDX-7V-jexZT3zDLRAZCoaG2X7kTmY13y8",
-  authDomain: import.meta.env.VITE_FIREBASE_AUTH_DOMAIN || "hostel-os1.firebaseapp.com",
-  projectId: import.meta.env.VITE_FIREBASE_PROJECT_ID || "hostel-os1",
-  storageBucket: import.meta.env.VITE_FIREBASE_STORAGE_BUCKET || "hostel-os1.firebasestorage.app",
-  messagingSenderId: import.meta.env.VITE_FIREBASE_MESSAGING_SENDER_ID || "496700352110",
-  appId: import.meta.env.VITE_FIREBASE_APP_ID || "1:496700352110:web:bf7a624fb9eaec6c7c687f",
-  measurementId: import.meta.env.VITE_FIREBASE_MEASUREMENT_ID || "G-HS0HW55J4Y"
-};
+const PLACEHOLDER_VALUES = new Set([
+  '',
+  'mock-api-key',
+  'your-api-key-here',
+  'your-auth-domain-here.firebaseapp.com',
+  'your-project-id-here',
+  'your-storage-bucket-here.appspot.com',
+  'your-messaging-sender-id-here',
+  'your-app-id-here',
+]);
 
-// Initialize Firebase
-const app = getApps().length === 0 ? initializeApp(firebaseConfig) : getApp();
+const readEnv = (value: string | undefined): string => (value ? value.trim() : '');
 
-export const auth = getAuth(app);
-export const db = getFirestore(app);
-export const storage = getStorage(app);
+const apiKey = readEnv(import.meta.env.VITE_FIREBASE_API_KEY);
+const authDomain = readEnv(import.meta.env.VITE_FIREBASE_AUTH_DOMAIN);
+const projectId = readEnv(import.meta.env.VITE_FIREBASE_PROJECT_ID);
+const storageBucket = readEnv(import.meta.env.VITE_FIREBASE_STORAGE_BUCKET);
+const messagingSenderId = readEnv(import.meta.env.VITE_FIREBASE_MESSAGING_SENDER_ID);
+const appId = readEnv(import.meta.env.VITE_FIREBASE_APP_ID);
+const measurementId = readEnv(import.meta.env.VITE_FIREBASE_MEASUREMENT_ID);
 
-// Initialize Analytics conditionally
-export let analytics: ReturnType<typeof getAnalytics> | null = null;
-if (typeof window !== 'undefined') {
-  isSupported().then((supported) => {
-    if (supported) {
-      analytics = getAnalytics(app);
-    }
-  });
+const hasRealValue = (val: string): boolean => val.length > 0 && !PLACEHOLDER_VALUES.has(val);
+
+export const isFirebaseConfigured: boolean =
+  hasRealValue(apiKey) &&
+  hasRealValue(authDomain) &&
+  hasRealValue(projectId) &&
+  hasRealValue(appId);
+
+let app: FirebaseApp | null = null;
+let auth: Auth | null = null;
+let db: Firestore | null = null;
+let storage: FirebaseStorage | null = null;
+export let analytics: Analytics | null = null;
+
+if (isFirebaseConfigured) {
+  const firebaseConfig = {
+    apiKey,
+    authDomain,
+    projectId,
+    ...(hasRealValue(storageBucket) ? { storageBucket } : {}),
+    ...(hasRealValue(messagingSenderId) ? { messagingSenderId } : {}),
+    appId,
+    ...(hasRealValue(measurementId) ? { measurementId } : {}),
+  };
+
+  app = getApps().length === 0 ? initializeApp(firebaseConfig) : getApp();
+  auth = getAuth(app);
+  db = getFirestore(app);
+  storage = getStorage(app);
+
+  if (typeof window !== 'undefined') {
+    isSupported()
+      .then((supported) => {
+        if (supported && app) {
+          analytics = getAnalytics(app);
+        }
+      })
+      .catch(() => {
+        analytics = null;
+      });
+  }
 }
 
+export { auth, db, storage };
 export default app;

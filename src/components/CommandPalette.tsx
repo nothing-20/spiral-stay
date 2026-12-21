@@ -2,6 +2,7 @@ import React, { useState, useEffect, useRef, useMemo } from "react";
 import { useNavigate } from "react-router-dom";
 import { useTheme } from "../hooks/useTheme";
 import { useAuth } from "../hooks/useAuth";
+import { useToast } from "../hooks/useToast";
 import { studentService } from "../services/studentService";
 import { propertyService } from "../services/propertyService";
 import { financeService } from "../services/financeService";
@@ -9,32 +10,20 @@ import { inventoryService } from "../services/inventoryService";
 import { documentService } from "../services/documentService";
 import { workflowService } from "../services/workflowService";
 import { cn } from "../utils/cn";
-import { 
-  Search, 
-  Sun, 
-  Moon, 
-  Monitor, 
-  User, 
-  Settings, 
-  HelpCircle,
-  Building,
-  Activity,
-  LogOut,
-  FolderSync,
+import {
+  Search,
+  Sun,
+  Moon,
+  User,
+  Settings,
   IndianRupee,
   ShoppingCart,
-  ArrowRightLeft,
   BedDouble,
-  Receipt,
   FileText,
   Clock,
   Pin,
-  Star,
-  CheckCircle,
-  AlertTriangle,
   FolderOpen,
-  Calendar,
-  Sparkles
+  Sparkles,
 } from "lucide-react";
 
 export interface UniversalSearchItem {
@@ -59,6 +48,8 @@ export const CommandPalette: React.FC = () => {
   const navigate = useNavigate();
   const { setTheme } = useTheme();
   const { user } = useAuth();
+  const toast = useToast();
+  const isOwner = user?.role === "owner" || user?.role === "super_admin";
   
   const paletteRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
@@ -154,15 +145,15 @@ export const CommandPalette: React.FC = () => {
         action: () => navigate("/dashboard/operations/kitchen"),
         previewData: { description: "Log consumed food supplies or record stock wastage cost impact." }
       },
-      {
+      ...(isOwner ? [{
         id: "act-settings",
-        category: "Actions",
+        category: "Actions" as const,
         title: "Open System Profile Settings",
         subtitle: "Configure business info and billing plans",
         icon: Settings,
         action: () => navigate("/dashboard/settings"),
         previewData: { description: "Manage currency symbols, business hours, sharing categories, warden credentials and custom stages." }
-      },
+      }] : []),
       {
         id: "theme-dark",
         category: "Actions",
@@ -239,7 +230,7 @@ export const CommandPalette: React.FC = () => {
         id: `idx-txn-${txn.id}`,
         category: "Billing",
         title: `${txn.category} - ${txn.studentName}`,
-        subtitle: `Ref: ${txn.id} • Method: ${txn.paymentMode || "System Ledger"}`,
+        subtitle: `Ref: ${txn.id} • Method: ${txn.mode || "System Ledger"}`,
         icon: IndianRupee,
         status: txn.status,
         action: () => navigate("/dashboard/owner/finance"),
@@ -249,7 +240,7 @@ export const CommandPalette: React.FC = () => {
           recipient: txn.studentName,
           amount: `₹${txn.amount.toLocaleString()}`,
           category: txn.category,
-          mode: txn.paymentMode || "Auto Debit Run",
+          mode: txn.mode || "Auto Debit Run",
           uploaded: new Date(txn.timestamp).toLocaleDateString(),
           creator: txn.createdBy
         }
@@ -310,7 +301,7 @@ export const CommandPalette: React.FC = () => {
         title: time.action,
         subtitle: `Workflow: ${time.workflowName} • User: ${time.user}`,
         icon: Clock,
-        action: () => navigate("/dashboard/owner"),
+        action: () => navigate(isOwner ? "/dashboard/owner" : "/dashboard/operations/workflows"),
         previewData: {
           type: "Activity Timeline Audit",
           action: time.action,
@@ -323,7 +314,7 @@ export const CommandPalette: React.FC = () => {
     });
 
     return index;
-  }, [navigate, setTheme]);
+  }, [navigate, setTheme, isOwner]);
 
   // Filter and Rank search results
   const filteredIndex = useMemo(() => {
