@@ -1,4 +1,4 @@
-export type BedStatus = "Available" | "Occupied" | "Reserved" | "Maintenance" | "Blocked";
+export type BedStatus = "Available" | "Occupied" | "Reserved" | "Maintenance" | "Blocked" | "Cleaning";
 
 export interface Hostel {
   id: string;

@@ -1,7 +1,7 @@
 import React, { createContext, useContext, useState, useRef } from "react";
 import { Dialog, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from "../components/ui/Dialog";
 import { Button } from "../components/ui/Button";
-import { AlertTriangle, ShieldCheck, HelpCircle } from "lucide-react";
+import { AlertTriangle, HelpCircle } from "lucide-react";
 
 interface ConfirmOptions {
   title: string;

@@ -1,5 +1,6 @@
-import { Student, StudentActivity, StudentNote } from "../types/student";
+import { Student } from "../types/student";
 import { propertyService } from "./propertyService";
+import { eventBus } from "./eventBus";
 
 const STUDENTS_KEY = "hostelos_db_students";
 
@@ -90,6 +91,10 @@ export const studentService = {
   getStudents: (): Student[] => {
     const data = localStorage.getItem(STUDENTS_KEY);
     return data ? JSON.parse(data) : SEED_STUDENTS;
+  },
+
+  getStudent: (id: string): Student | undefined => {
+    return studentService.getStudents().find((s) => s.id === id);
   },
 
   saveStudents: (list: Student[]): void => {
@@ -221,5 +226,71 @@ export const studentService = {
     if (newBed) {
       propertyService.updateBed({ ...newBed, status: "Occupied" });
     }
+  },
+
+  transferStudentBed: (studentId: string, newBedId: string, operator = "Warden Operator"): void => {
+    const bed = propertyService.getBeds().find((b) => b.id === newBedId);
+    if (!bed) {
+      throw new Error("Target bed was not found.");
+    }
+    const room = propertyService.getRooms().find((r) => r.id === bed.roomId);
+    const floor = room ? propertyService.getFloors().find((f) => f.id === room.floorId) : undefined;
+    const buildingId = floor?.buildingId || "";
+    const roomId = room?.id || bed.roomId;
+
+    studentService.transferRoom(studentId, buildingId, roomId, newBedId, operator);
+
+    const student = studentService.getStudent(studentId);
+    void eventBus.publish({
+      eventType: "StudentTransferred",
+      user: operator,
+      module: "student",
+      entityId: studentId,
+      payloadSummary: `${student?.name || studentId} transferred to Room ${room?.roomNumber || roomId} · ${bed.bedNumber}`,
+      payload: { studentId, newBuildingId: buildingId, newRoomId: roomId, newBedId },
+    });
+  },
+
+  checkoutStudent: (studentId: string, notes = "Checkout finalized by Operator", operator = "Warden Operator"): void => {
+    const student = studentService.getStudent(studentId);
+    if (!student) {
+      throw new Error("Resident not found.");
+    }
+
+    const updatedStudent: Student = {
+      ...student,
+      stage: "Archived",
+      status: "Inactive",
+      activities: [
+        ...student.activities,
+        {
+          id: `ACT-${Date.now()}`,
+          timestamp: new Date().toISOString(),
+          action: "Checkout Workflow Finalized",
+          operator,
+          notes,
+        },
+      ],
+    };
+    studentService.updateStudent(updatedStudent);
+
+    const bed = propertyService.getBeds().find((b) => b.id === student.bedId);
+    if (bed) {
+      propertyService.updateBed({ ...bed, status: "Available" });
+    }
+
+    void eventBus.publish({
+      eventType: "StudentArchived",
+      user: operator,
+      module: "student",
+      entityId: student.id,
+      payloadSummary: `Resident ${student.name} checked out and archived.`,
+      payload: {
+        studentId: student.id,
+        studentName: student.name,
+        checkoutDate: new Date().toISOString().split("T")[0],
+        alreadyArchived: true,
+      },
+    });
   },
 };

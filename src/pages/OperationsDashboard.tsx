@@ -1,18 +1,15 @@
 import React, { useState, useEffect, useMemo } from "react";
-import { Link, useNavigate } from "react-router-dom";
-import { propertyService } from "../services/propertyService";
+import { Link } from "react-router-dom";
 import { studentService } from "../services/studentService";
 import { financeService } from "../services/financeService";
 import { inventoryService } from "../services/inventoryService";
 import { eventBus } from "../services/eventBus";
-import { workflowService } from "../services/workflowService";
 import { useToast } from "../hooks/useToast";
-import { useDialog } from "../hooks/useDialog";
+import { HasPermission } from "../components/HasPermission";
 import { Card, CardHeader, CardTitle, CardDescription, CardContent } from "../components/ui/Card";
 import { Button } from "../components/ui/Button";
 import { Input } from "../components/ui/Input";
 import { Label } from "../components/ui/Label";
-import { Table, TableHeader, TableBody, TableHead, TableRow, TableCell } from "../components/ui/Table";
 import { Dialog, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from "../components/ui/Dialog";
 import { EmptyState } from "../components/ui/EmptyState";
 import { StatCardWidget } from "../components/dashboard/widgets/StatCardWidget";
@@ -20,18 +17,12 @@ import {
   ClipboardList, 
   Plus, 
   Calendar, 
-  CheckSquare, 
-  AlertCircle, 
   Play, 
   ArrowRightLeft, 
-  FileText, 
   ShoppingCart, 
-  UserCheck, 
-  Clock, 
   CheckCircle, 
   Trash2, 
   UserPlus, 
-  Activity,
   ArrowUpRight,
   IndianRupee
 } from "lucide-react";
@@ -57,8 +48,6 @@ const SEED_TASKS: TaskItem[] = [
 
 export const OperationsDashboard: React.FC = () => {
   const toast = useToast();
-  const dialog = useDialog();
-  const navigate = useNavigate();
 
   const [students, setStudents] = useState<Student[]>([]);
   const [inventoryItems, setInventoryItems] = useState<InventoryItem[]>([]);
@@ -496,9 +485,11 @@ export const OperationsDashboard: React.FC = () => {
               <CardDescription>Audit timeline logs showing event registrations.</CardDescription>
             </CardHeader>
             <CardContent className="pt-4 max-h-[300px] overflow-y-auto">
-              <Link to="/dashboard/owner/events" className="text-primary text-[10px] hover:underline flex items-center mb-3">
-                <span>View Event Ledger</span> <ArrowUpRight className="h-3 w-3 ml-0.5" />
-              </Link>
+              <HasPermission role={["owner", "super_admin"]}>
+                <Link to="/dashboard/owner/events" className="text-primary text-[10px] hover:underline flex items-center mb-3">
+                  <span>View Event Ledger</span> <ArrowUpRight className="h-3 w-3 ml-0.5" />
+                </Link>
+              </HasPermission>
               <div className="space-y-4">
                 {eventBus.getEventHistory().slice(0, 5).map((evt) => (
                   <div key={evt.id} className="relative pl-6 pb-1 group text-neutral-800">

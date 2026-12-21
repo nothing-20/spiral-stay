@@ -1,40 +1,28 @@
 import React, { useState, useEffect, useMemo } from "react";
-import { Link, useNavigate } from "react-router-dom";
+import { useNavigate } from "react-router-dom";
 import { propertyService } from "../services/propertyService";
 import { studentService } from "../services/studentService";
 import { financeService } from "../services/financeService";
-import { documentService } from "../services/documentService";
 import { workflowService } from "../services/workflowService";
-import { useToast } from "../hooks/useToast";
 import { Card, CardHeader, CardTitle, CardDescription, CardContent } from "../components/ui/Card";
 import { Button } from "../components/ui/Button";
-import { Dialog, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from "../components/ui/Dialog";
+import { Label } from "../components/ui/Label";
 import { Sheet, SheetHeader, SheetTitle, SheetDescription, SheetFooter } from "../components/ui/Sheet";
 import { StatCardWidget } from "../components/dashboard/widgets/StatCardWidget";
 import { 
-  Building, 
   Layers, 
   Home, 
   Bed, 
-  User, 
   IndianRupee, 
-  FileText, 
-  Clock, 
-  CheckCircle, 
-  AlertTriangle,
-  Sparkles,
-  RefreshCw,
-  Info,
-  Wrench,
-  Search,
-  ArrowRight,
-  TrendingUp
+  Sparkles, 
+  Info, 
+  Wrench, 
+  ArrowRight
 } from "lucide-react";
 import { Room, Bed as PropertyBed, BedStatus } from "../types/property";
 import { Student } from "../types/student";
 
 export const DigitalTwin: React.FC = () => {
-  const toast = useToast();
   const navigate = useNavigate();
 
   // Active Building Selection
@@ -75,16 +63,11 @@ export const DigitalTwin: React.FC = () => {
     };
   }, []);
 
-  const activeBuilding = buildings.find(b => b.id === selectedBldId);
   const activeBuildingFloors = floors.filter(f => f.buildingId === selectedBldId);
 
   // Selected Room Details helpers
   const activeRoom = rooms.find(r => r.id === activeRoomId);
   const activeRoomBeds = beds.filter(b => b.roomId === activeRoomId);
-  const activeRoomDocs = useMemo(() => {
-    if (!activeRoomId) return [];
-    return documentService.getDocuments().filter(d => d.entityType === "Room" && d.entityId === activeRoomId);
-  }, [activeRoomId]);
 
   const activeRoomTimeline = useMemo(() => {
     if (!activeRoomId) return [];

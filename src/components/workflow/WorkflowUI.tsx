@@ -1,5 +1,5 @@
 import React from "react";
-import { CheckCircle2, AlertCircle, PlayCircle, Loader2 } from "lucide-react";
+import { CheckCircle2, AlertCircle, PlayCircle } from "lucide-react";
 import { WorkflowStep } from "../../types/workflow";
 import { Button } from "../ui/Button";
 

@@ -1,4 +1,4 @@
-import { Hostel, Building, Floor, Wing, Room, Bed } from "../types/property";
+import { Hostel, Building, Floor, Wing, Room, Bed, BedStatus } from "../types/property";
 
 // LocalStorage Keys
 const KEYS = {
@@ -217,6 +217,12 @@ export const propertyService = {
   updateBed: (b: Bed): void => {
     const list = getCollection<Bed>(KEYS.BEDS);
     setCollection(KEYS.BEDS, list.map((item) => (item.id === b.id ? b : item)));
+  },
+  updateBedStatus: (bedId: string, status: BedStatus): void => {
+    const beds = getCollection<Bed>(KEYS.BEDS);
+    const target = beds.find((b) => b.id === bedId);
+    if (!target) return;
+    propertyService.updateBed({ ...target, status });
   },
   deleteBed: (id: string): void => {
     const list = getCollection<Bed>(KEYS.BEDS);

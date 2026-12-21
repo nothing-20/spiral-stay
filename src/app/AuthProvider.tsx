@@ -1,11 +1,57 @@
 import React, { createContext, useContext, useEffect, useState } from 'react';
-import { onAuthStateChanged, User as FirebaseUser } from 'firebase/auth';
+import { onAuthStateChanged, signOut, User as FirebaseUser } from 'firebase/auth';
 import { doc, getDoc, setDoc } from 'firebase/firestore';
-import { auth, db } from '../firebase/config';
+import { auth, db, isFirebaseConfigured } from '../firebase/config';
 import { UserProfile, UserRole } from '../types/user';
 
-import { signOut } from 'firebase/auth';
-import { getDashboardRoute } from '../utils/navigation';
+const MOCK_USER_KEY = 'hostelos_mock_user';
+const MOCK_ACCOUNTS_KEY = 'hostelos_mock_accounts';
+
+export interface MockAccountRecord {
+  uid: string;
+  email: string;
+  role: UserRole;
+  displayName: string;
+  createdAt: string;
+}
+
+const DEFAULT_MOCK_ACCOUNTS: MockAccountRecord[] = [
+  {
+    uid: 'mock-uid-owner',
+    email: 'owner@hostelos.com',
+    role: 'owner',
+    displayName: 'Geetha Krishna (Owner)',
+    createdAt: '2026-07-01T09:00:00Z',
+  },
+  {
+    uid: 'mock-uid-ops',
+    email: 'ops@hostelos.com',
+    role: 'operations',
+    displayName: 'Operations Staff',
+    createdAt: '2026-07-01T09:00:00Z',
+  },
+];
+
+export const getMockAccounts = (): MockAccountRecord[] => {
+  try {
+    const raw = localStorage.getItem(MOCK_ACCOUNTS_KEY);
+    if (!raw) {
+      localStorage.setItem(MOCK_ACCOUNTS_KEY, JSON.stringify(DEFAULT_MOCK_ACCOUNTS));
+      return DEFAULT_MOCK_ACCOUNTS;
+    }
+    const parsed = JSON.parse(raw) as MockAccountRecord[];
+    return Array.isArray(parsed) && parsed.length > 0 ? parsed : DEFAULT_MOCK_ACCOUNTS;
+  } catch {
+    return DEFAULT_MOCK_ACCOUNTS;
+  }
+};
+
+export const saveMockAccount = (account: MockAccountRecord): void => {
+  const existing = getMockAccounts().filter(
+    (a) => a.email.toLowerCase() !== account.email.toLowerCase()
+  );
+  localStorage.setItem(MOCK_ACCOUNTS_KEY, JSON.stringify([...existing, account]));
+};
 
 interface AuthContextType {
   user: UserProfile | null;
@@ -13,8 +59,9 @@ interface AuthContextType {
   profileLoading: boolean;
   role: UserRole | null;
   isAuthenticated: boolean;
+  isMockMode: boolean;
   authError: string | null;
-  updateRole: (newRole: UserRole) => Promise<void>;
+  setSessionUser: (profile: UserProfile) => void;
   updateUser: (updatedFields: Partial<UserProfile>) => void;
   logout: () => Promise<void>;
 }
@@ -25,17 +72,18 @@ const AuthContext = createContext<AuthContextType>({
   profileLoading: false,
   role: null,
   isAuthenticated: false,
+  isMockMode: !isFirebaseConfigured,
   authError: null,
-  updateRole: async () => {},
+  setSessionUser: () => {},
   updateUser: () => {},
   logout: async () => {},
 });
 
-const inferRoleFromEmail = (email?: string | null): UserRole => {
-  if (!email) return 'operations';
-  const cleanEmail = email.toLowerCase();
-  if (cleanEmail === 'owner@hostelos.com' || cleanEmail.includes('owner') || cleanEmail.startsWith('owner')) {
-    return 'owner';
+const VALID_ROLES: UserRole[] = ['owner', 'operations', 'customer', 'waiter', 'kitchen', 'super_admin'];
+
+const normalizeRole = (role: unknown): UserRole => {
+  if (typeof role === 'string' && (VALID_ROLES as string[]).includes(role)) {
+    return role as UserRole;
   }
   return 'operations';
 };
@@ -46,54 +94,43 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const [profileLoading, setProfileLoading] = useState<boolean>(false);
   const [authError, setAuthError] = useState<string | null>(null);
 
-  const updateRole = async (newRole: UserRole) => {
-    setUser((prev) => (prev ? { ...prev, role: newRole } : null));
+  const isMockMode = !isFirebaseConfigured;
 
-    if (user?.uid) {
-      localStorage.setItem(`role_${user.uid}`, newRole);
-    }
-    if (user?.email) {
-      localStorage.setItem(`role_${user.email.toLowerCase()}`, newRole);
-    }
-
-    const storedMock = localStorage.getItem("hostelos_mock_user");
-    if (storedMock) {
-      try {
-        const parsed = JSON.parse(storedMock);
-        localStorage.setItem("hostelos_mock_user", JSON.stringify({ ...parsed, role: newRole }));
-      } catch (e) {
-        // Ignore mock JSON parse error
-      }
-    }
-
-    if (auth.currentUser && user?.uid === auth.currentUser.uid) {
-      try {
-        const userDocRef = doc(db, 'users', user.uid);
-        await setDoc(userDocRef, { role: newRole }, { merge: true });
-        console.log(`[AUTH] Role updated in Firestore to '${newRole}' for user ${user.uid}`);
-      } catch (err) {
-        console.error("[AUTH] Error updating role in Firestore:", err);
-      }
+  const setSessionUser = (profile: UserProfile) => {
+    setAuthError(null);
+    setUser(profile);
+    if (isMockMode) {
+      localStorage.setItem(MOCK_USER_KEY, JSON.stringify(profile));
     }
   };
 
   const updateUser = (updatedFields: Partial<UserProfile>) => {
-    setUser((prev) => (prev ? { ...prev, ...updatedFields } : null));
+    setUser((prev) => {
+      if (!prev) return null;
+      // Prevent self-service role escalation through profile updates
+      const { role: _ignoredRole, ...safeFields } = updatedFields;
+      const next = { ...prev, ...safeFields };
+      if (isMockMode) {
+        localStorage.setItem(MOCK_USER_KEY, JSON.stringify(next));
+      }
+      return next;
+    });
   };
 
   const logout = async () => {
     try {
-      localStorage.removeItem("hostelos_mock_user");
-      localStorage.removeItem("pending_registration_role");
+      localStorage.removeItem(MOCK_USER_KEY);
+      localStorage.removeItem('pending_registration_role');
       Object.keys(localStorage).forEach((key) => {
-        if (key.startsWith("role_")) {
+        if (key.startsWith('role_')) {
           localStorage.removeItem(key);
         }
       });
-      await signOut(auth);
-      console.log("[AUTH] Signed out successfully & session storage purged");
+      if (auth) {
+        await signOut(auth);
+      }
     } catch (err) {
-      console.error("[AUTH] Logout error:", err);
+      console.error('[AUTH] Logout error:', err);
     } finally {
       setUser(null);
       setAuthError(null);
@@ -101,102 +138,64 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   };
 
   useEffect(() => {
-    const isMockFirebase =
-      !import.meta.env.VITE_FIREBASE_API_KEY ||
-      import.meta.env.VITE_FIREBASE_API_KEY === "mock-api-key";
-
-    const getMockUser = (): UserProfile | null => {
-      const stored = localStorage.getItem("hostelos_mock_user");
-      if (stored) {
-        try {
-          return JSON.parse(stored);
-        } catch {
-          return null;
+    if (isMockMode || !auth || !db) {
+      try {
+        const stored = localStorage.getItem(MOCK_USER_KEY);
+        if (stored) {
+          const parsed = JSON.parse(stored) as UserProfile;
+          setUser({ ...parsed, role: normalizeRole(parsed.role) });
+        } else {
+          setUser(null);
         }
+      } catch {
+        setUser(null);
       }
-      return null;
-    };
-
-    if (isMockFirebase) {
-      const mock = getMockUser();
-      setUser(mock);
       setLoading(false);
-      if (mock) {
-        console.log("[AUTH] Mock Session Active. Role:", mock.role, "Route:", getDashboardRoute(mock.role));
-      }
       return;
     }
 
+    const firestore = db;
     const unsubscribe = onAuthStateChanged(auth, async (firebaseUser: FirebaseUser | null) => {
       setAuthError(null);
       if (firebaseUser) {
         setProfileLoading(true);
-        console.log("[AUTH] Firebase user authenticated:", firebaseUser.uid, firebaseUser.email);
         try {
-          const userDocRef = doc(db, 'users', firebaseUser.uid);
+          const userDocRef = doc(firestore, 'users', firebaseUser.uid);
           const userDoc = await getDoc(userDocRef);
-
-          const storedRoleByUid = localStorage.getItem(`role_${firebaseUser.uid}`) as UserRole | null;
-          const storedRoleByEmail = firebaseUser.email
-            ? (localStorage.getItem(`role_${firebaseUser.email.toLowerCase()}`) as UserRole | null)
-            : null;
-          const pendingRole = localStorage.getItem('pending_registration_role') as UserRole | null;
-          const inferredRole = inferRoleFromEmail(firebaseUser.email);
-
-          const defaultFallbackRole: UserRole =
-            storedRoleByUid || storedRoleByEmail || pendingRole || inferredRole;
 
           if (userDoc.exists()) {
             const profileData = userDoc.data() as Omit<UserProfile, 'uid'>;
-            let role = (profileData.role as UserRole) || defaultFallbackRole;
-
-            if (inferredRole === 'owner' && role !== 'owner') {
-              role = 'owner';
-              await setDoc(userDocRef, { role: 'owner' }, { merge: true });
-            }
-
-            const updatedProfile: UserProfile = {
+            const role = normalizeRole(profileData.role);
+            setUser({
               uid: firebaseUser.uid,
               ...profileData,
               role,
-            };
-            setUser(updatedProfile);
-            localStorage.setItem(`role_${firebaseUser.uid}`, role);
-            console.log("[AUTH] Profile loaded:", updatedProfile);
-            console.log("[AUTH] Resolved role:", role);
-            console.log("[AUTH] Dashboard route:", getDashboardRoute(role));
+            });
           } else {
+            const pendingRole = localStorage.getItem('pending_registration_role');
+            const initialRole = normalizeRole(pendingRole);
             const newProfile: UserProfile = {
               uid: firebaseUser.uid,
               email: firebaseUser.email || '',
-              role: defaultFallbackRole,
+              role: initialRole,
               displayName: firebaseUser.displayName || firebaseUser.email?.split('@')[0] || 'Staff Member',
               createdAt: new Date().toISOString(),
             };
             await setDoc(userDocRef, newProfile, { merge: true });
             setUser(newProfile);
-            localStorage.setItem(`role_${firebaseUser.uid}`, defaultFallbackRole);
-            console.log("[AUTH] Created new Firestore profile:", newProfile);
-            console.log("[AUTH] Dashboard route:", getDashboardRoute(defaultFallbackRole));
           }
           localStorage.removeItem('pending_registration_role');
-        } catch (err: any) {
-          console.error("[AUTH] Error loading profile from Firestore:", err);
-          setAuthError("Your account was authenticated, but your application profile could not be loaded. Please try again or contact your administrator.");
-          const fallbackRole = inferRoleFromEmail(firebaseUser.email);
-          setUser({
-            uid: firebaseUser.uid,
-            email: firebaseUser.email || '',
-            role: fallbackRole,
-            displayName: firebaseUser.displayName || firebaseUser.email?.split('@')[0] || 'System User',
-            createdAt: new Date().toISOString(),
-          });
+        } catch (err) {
+          console.error('[AUTH] Error loading profile from Firestore:', err);
+          setAuthError(
+            'Your account was authenticated, but your application profile could not be loaded. Please try again or contact your administrator.'
+          );
+          setUser(null);
         } finally {
           setProfileLoading(false);
           setLoading(false);
         }
       } else {
-        console.log("[AUTH] No Firebase user session.");
         setUser(null);
         setLoading(false);
         setProfileLoading(false);
@@ -204,21 +203,26 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     });
 
     return () => unsubscribe();
-  }, []);
+  }, [isMockMode]);
 
-  const value = {
-    user,
-    loading,
-    profileLoading,
-    role: user ? user.role : null,
-    isAuthenticated: !!user,
-    authError,
-    updateRole,
-    updateUser,
-    logout,
-  };
-
-  return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
+  return (
+    <AuthContext.Provider
+      value={{
+        user,
+        loading,
+        profileLoading,
+        role: user ? user.role : null,
+        isAuthenticated: !!user,
+        isMockMode,
+        authError,
+        setSessionUser,
+        updateUser,
+        logout,
+      }}
+    >
+      {children}
+    </AuthContext.Provider>
+  );
 };
 
 export const useAuth = () => {

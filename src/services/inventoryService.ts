@@ -338,5 +338,37 @@ export const inventoryService = {
     });
 
     return target;
-  }
+  },
+
+  addItem: (item: Omit<InventoryItem, "id" | "status">): InventoryItem => {
+    const items = inventoryService.getItems();
+    const newItem: InventoryItem = {
+      ...item,
+      id: `INV-${Math.floor(Math.random() * 900) + 100}`,
+      status: determineStatus(item.currentStock, item.minStock),
+    };
+    inventoryService.saveItems([newItem, ...items]);
+    return newItem;
+  },
+
+  logConsumption: async (input: {
+    itemId: string;
+    quantity: number;
+    cost?: number;
+    loggedBy: string;
+    notes?: string;
+  }): Promise<ConsumptionRecord | null> => {
+    return inventoryService.consumeItem(input.itemId, input.quantity, input.loggedBy, input.notes);
+  },
+
+  logWaste: async (input: {
+    itemId: string;
+    quantity: number;
+    costImpact?: number;
+    reason: "Expired" | "Damaged" | "Spoiled" | "Other";
+    loggedBy: string;
+    notes?: string;
+  }): Promise<WasteRecord | null> => {
+    return inventoryService.recordWaste(input.itemId, input.quantity, input.reason, input.loggedBy, input.notes);
+  },
 };

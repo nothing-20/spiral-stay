@@ -18,14 +18,26 @@ export type HostelEventType =
   // Visitor events
   | "VisitorCheckedIn"
   | "VisitorCheckedOut"
+  // Financial ledger events
+  | "LedgerCreated"
+  | "DepositCollected"
+  | "DepositRefunded"
+  | "LateFeeApplied"
+  | "LedgerClosed"
+  // Kitchen & Inventory events
+  | "PurchaseCompleted"
+  | "InventoryConsumed"
+  | "WasteRecorded"
+  | "LowStockDetected"
+  | "SupplierAdded"
   // Document events
   | "DocumentUploaded"
   | "DocumentVerified"
-  // SOP events
+  // SOP & Customization events
   | "SOPStarted"
   | "CustomizationCreated"
   | "CustomizationUpdated"
-  | "CustomizationDeleted"
+  | "CustomizationDeleted";
 
 export interface HostelEvent {
   id: string;

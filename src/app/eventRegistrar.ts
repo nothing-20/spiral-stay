@@ -17,43 +17,56 @@ export function initEventSubscriptions() {
   // 1. Reactive Listener for StudentAdmitted
   eventBus.subscribe("StudentAdmitted", (event) => {
     console.log(`[Event Subscriber] Handling ${event.eventType} for Entity: ${event.entityId}`);
-    
-    // Decoupled Business Operation: Create Student Record
-    const student = studentService.addStudent({
-      name: event.payload.studentName,
-      phone: event.payload.studentPhone,
-      email: event.payload.studentEmail || "",
-      dob: event.payload.dob || "2004-01-01",
-      gender: event.payload.gender || "Male",
-      parentName: event.payload.parentName || "Guardian Name",
-      parentPhone: event.payload.parentPhone || event.payload.studentPhone,
-      parentRelation: "Father",
-      buildingId: event.payload.buildingId,
-      roomId: propertyService.getBeds().find(b => b.id === event.payload.bedId)?.roomId || "",
-      bedId: event.payload.bedId,
-      rentPlanId: event.payload.rentPlanId,
-      depositPaid: Number(event.payload.depositPaid || 0),
-      outstandingBalance: 0,
-      aadhaarUploaded: event.payload.aadhaarChecked || false,
-      collegeIdUploaded: event.payload.collegeIdChecked || false,
-      agreementUploaded: event.payload.collegeIdChecked || false,
-      stage: "Active Resident",
-      status: "Active",
-    });
+
+    const existingStudent = event.payload.studentId
+      ? studentService.getStudent(event.payload.studentId)
+      : undefined;
+
+    const depositAmount = Number(
+      event.payload.depositPaid ?? event.payload.depositCollected ?? existingStudent?.depositPaid ?? 0
+    );
+
+    const student =
+      existingStudent ||
+      studentService.addStudent({
+        name: event.payload.studentName || "New Resident",
+        phone: event.payload.studentPhone || "+91 00000 00000",
+        email: event.payload.studentEmail || "",
+        dob: event.payload.dob || "2004-01-01",
+        gender: event.payload.gender || "Male",
+        parentName: event.payload.parentName || "Guardian Name",
+        parentPhone: event.payload.parentPhone || event.payload.studentPhone || "+91 00000 00000",
+        parentRelation: "Father",
+        buildingId: event.payload.buildingId || "",
+        roomId:
+          event.payload.roomId ||
+          propertyService.getBeds().find((b) => b.id === event.payload.bedId)?.roomId ||
+          "",
+        bedId: event.payload.bedId || "",
+        rentPlanId: event.payload.rentPlanId || event.payload.planId || "RP-1",
+        depositPaid: depositAmount,
+        outstandingBalance: 0,
+        aadhaarUploaded: event.payload.aadhaarChecked || false,
+        collegeIdUploaded: event.payload.collegeIdChecked || false,
+        agreementUploaded: event.payload.collegeIdChecked || false,
+        stage: "Active Resident",
+        status: "Active",
+      });
 
     // Decoupled: Create Ledger for Resident
     const ledger = financeService.createLedger(student.id, student.name);
 
     // Decoupled: Record Security Deposit Transaction on Ledger
-    if (student.depositPaid > 0) {
-      financeService.postTransaction({
+    if (depositAmount > 0) {
+      void financeService.postTransaction({
         ledgerId: ledger.id,
         studentId: student.id,
         studentName: student.name,
-        amount: student.depositPaid,
+        amount: depositAmount,
         type: "Credit",
         category: "Security Deposit",
         status: "Cleared",
+        mode: event.payload.paymentMethod || "UPI",
         createdBy: event.user,
         notes: "Security deposit received during admission check-in.",
       });
@@ -71,40 +84,42 @@ export function initEventSubscriptions() {
   // 2. Reactive Listener for StudentArchived
   eventBus.subscribe("StudentArchived", (event) => {
     console.log(`[Event Subscriber] Handling ${event.eventType} for Entity: ${event.entityId}`);
-    
-    // Decoupled Business Operation: Archive Resident Profile
-    const student = studentService.getStudents().find(
-      (s) => s.name.toLowerCase() === event.payload.studentName.toLowerCase()
-    );
-    if (student) {
-      studentService.updateStudent({
-        ...student,
-        stage: "Archived",
-        status: "Inactive",
-        activities: [
-          ...student.activities,
-          {
-            id: `ACT-${Date.now()}`,
-            timestamp: new Date().toISOString(),
-            action: "Checkout Workflow Finalized",
-            operator: event.user,
-            notes: `Checked out on date: ${event.payload.checkoutDate}. Refund: ₹${event.payload.refundAmt || 0}. Damage details: ₹${event.payload.damageAmt || 0}.`,
-          },
-        ],
-      });
 
-      // Release Bed
-      const beds = propertyService.getBeds();
-      const bed = beds.find((b) => b.id === student.bedId);
-      if (bed) {
-        propertyService.updateBed({ ...bed, status: "Available" });
+    const student =
+      (event.payload.studentId ? studentService.getStudent(event.payload.studentId) : undefined) ||
+      studentService.getStudents().find(
+        (s) => s.name.toLowerCase() === String(event.payload.studentName || "").toLowerCase()
+      );
+
+    if (student) {
+      if (!event.payload.alreadyArchived) {
+        studentService.updateStudent({
+          ...student,
+          stage: "Archived",
+          status: "Inactive",
+          activities: [
+            ...student.activities,
+            {
+              id: `ACT-${Date.now()}`,
+              timestamp: new Date().toISOString(),
+              action: "Checkout Workflow Finalized",
+              operator: event.user,
+              notes: `Checked out on date: ${event.payload.checkoutDate}. Refund: ₹${event.payload.refundAmt || 0}. Damage details: ₹${event.payload.damageAmt || 0}.`,
+            },
+          ],
+        });
+
+        const beds = propertyService.getBeds();
+        const bed = beds.find((b) => b.id === student.bedId);
+        if (bed) {
+          propertyService.updateBed({ ...bed, status: "Available" });
+        }
       }
 
-      // Decoupled: Refund Deposit transaction on Ledger
       if (event.payload.refundAmt && Number(event.payload.refundAmt) > 0) {
         const ledger = financeService.getLedgerByStudent(student.id);
         if (ledger) {
-          financeService.postTransaction({
+          void financeService.postTransaction({
             ledgerId: ledger.id,
             studentId: student.id,
             studentName: student.name,
@@ -118,8 +133,7 @@ export function initEventSubscriptions() {
         }
       }
 
-      // Decoupled: Close Ledger for vacating student
-      financeService.closeLedger(student.id, event.user);
+      void financeService.closeLedger(student.id, event.user);
     }
 
     workflowService.addTimelineEvent({

@@ -1,41 +1,34 @@
 import React, { useState, useEffect, useMemo } from "react";
 import { financeService } from "../services/financeService";
 import { studentService } from "../services/studentService";
-import { propertyService } from "../services/propertyService";
 import { useToast } from "../hooks/useToast";
 import { useDialog } from "../hooks/useDialog";
-import { Card, CardHeader, CardTitle, CardDescription, CardContent } from "../components/ui/Card";
+import { Card } from "../components/ui/Card";
 import { Button } from "../components/ui/Button";
 import { Input } from "../components/ui/Input";
 import { Label } from "../components/ui/Label";
 import { BottomSheet } from "../components/ui/BottomSheet";
 import { Table, TableHeader, TableBody, TableHead, TableRow, TableCell } from "../components/ui/Table";
 import { EmptyState } from "../components/ui/EmptyState";
-import { 
-  IndianRupee, 
-  Search, 
-  Plus, 
-  Calendar, 
-  CreditCard, 
-  FileText, 
-  Printer, 
-  CheckCircle, 
-  Activity, 
-  AlertCircle,
-  Share2,
-  TrendingUp,
+import { HasPermission } from "../components/HasPermission";
+import { usePermission } from "../hooks/usePermission";
+import {
+  IndianRupee,
+  Search,
+  Plus,
   Clock,
-  ChevronRight,
-  PlusCircle,
+  FileText,
+  Printer,
+  Share2,
   X,
   FileSpreadsheet,
-  Wrench
 } from "lucide-react";
-import { Transaction, StudentLedger, TransactionType, PaymentStatus } from "../types/finance";
+import { Transaction, StudentLedger, TransactionType } from "../types/finance";
 
 export const FinanceConsole: React.FC = () => {
   const toast = useToast();
   const dialog = useDialog();
+  const { hasPermission } = usePermission();
 
   const [ledgers, setLedgers] = useState<StudentLedger[]>([]);
   const [transactions, setTransactions] = useState<Transaction[]>([]);
@@ -58,7 +51,7 @@ export const FinanceConsole: React.FC = () => {
   // Manual Adjust Form
   const [adjStudentId, setAdjStudentId] = useState("");
   const [adjAmount, setAdjAmount] = useState<number>(0);
-  const [adjType, setAdjType] = useState<"Debit" | "Credit">("Debit");
+  const [adjType] = useState<"Debit" | "Credit">("Debit");
   const [adjCategory, setAdjCategory] = useState<TransactionType>("Monthly Rent");
   const [adjNotes, setAdjNotes] = useState("");
 
@@ -141,20 +134,20 @@ export const FinanceConsole: React.FC = () => {
   }, [transactions, searchQuery, activeFilterChip]);
 
   // Actions
-  const handleCollectSubmit = () => {
+  const handleCollectSubmit = async () => {
     if (!collectStudentId || collectAmount <= 0) {
       toast.warning("Please select a resident and enter a valid collection amount.");
       return;
     }
 
     try {
-      const tx = financeService.recordPayment({
+      const tx = await financeService.recordPayment({
         studentId: collectStudentId,
         amount: collectAmount,
-        mode: collectMode as any,
+        mode: collectMode,
         category: "Monthly Rent",
         notes: collectNotes || "Manual payment desk collection",
-        createdBy: "Owner Mobile",
+        createdBy: "Finance Desk",
       });
 
       toast.success(`Payment of ₹${collectAmount.toLocaleString()} logged successfully!`);
@@ -169,20 +162,24 @@ export const FinanceConsole: React.FC = () => {
     }
   };
 
-  const handleAdjustSubmit = () => {
+  const handleAdjustSubmit = async () => {
+    if (!hasPermission("manage:finance")) {
+      toast.error("Only the Owner can post manual ledger adjustments.");
+      return;
+    }
     if (!adjStudentId || adjAmount <= 0) {
       toast.warning("Please fill in valid adjustment parameters.");
       return;
     }
 
     try {
-      financeService.postManualAdjustment({
+      await financeService.postManualAdjustment({
         studentId: adjStudentId,
         amount: adjAmount,
         type: adjType,
         category: adjCategory,
         notes: adjNotes || "Operational adjustment",
-        createdBy: "Finance Desk",
+        createdBy: "Owner Finance Desk",
       });
 
       toast.success(`Manual ${adjType} of ₹${adjAmount.toLocaleString()} logged.`);
@@ -196,17 +193,21 @@ export const FinanceConsole: React.FC = () => {
     }
   };
 
-  const handleBillingRun = () => {
-    dialog.confirm({
+  const handleBillingRun = async () => {
+    if (!hasPermission("manage:finance")) {
+      toast.error("Only the Owner can trigger monthly billing runs.");
+      return;
+    }
+    const confirmed = await dialog.confirm({
       title: "Trigger Monthly Rent Billing?",
       message: "This will post monthly room rent debits to all active residents.",
       confirmLabel: "Generate Dues",
-      onConfirm: () => {
-        const count = financeService.generateMonthlyRentInvoices();
-        toast.success(`Billing cycle completed. Generated ${count} invoice debits.`);
-        loadData();
-      }
     });
+    if (confirmed) {
+      const count = await financeService.generateMonthlyRentInvoices("Owner");
+      toast.success(`Billing cycle completed. Generated ${count} invoice debits.`);
+      loadData();
+    }
   };
 
   return (
@@ -253,28 +254,30 @@ export const FinanceConsole: React.FC = () => {
         </div>
       </div>
 
-      {/* 3. QUICK OPERATION BUTTONS */}
-      <div className="flex items-center space-x-2 overflow-x-auto pb-1 scrollbar-none select-none">
-        <Button
-          size="sm"
-          variant="outline"
-          onClick={() => setIsTxModalOpen(true)}
-          className="rounded-full text-xs font-semibold space-x-1.5 border-border/80 shrink-0 h-9 px-3.5"
-        >
-          <Plus className="h-3.5 w-3.5 text-primary" />
-          <span>Add Charge / Fee</span>
-        </Button>
+      {/* 3. QUICK OPERATION BUTTONS (Ultimate financial controls restricted to Owner) */}
+      <HasPermission permission="manage:finance">
+        <div className="flex items-center space-x-2 overflow-x-auto pb-1 scrollbar-none select-none">
+          <Button
+            size="sm"
+            variant="outline"
+            onClick={() => setIsTxModalOpen(true)}
+            className="rounded-full text-xs font-semibold space-x-1.5 border-border/80 shrink-0 h-9 px-3.5"
+          >
+            <Plus className="h-3.5 w-3.5 text-primary" />
+            <span>Add Charge / Fee</span>
+          </Button>
 
-        <Button
-          size="sm"
-          variant="outline"
-          onClick={handleBillingRun}
-          className="rounded-full text-xs font-semibold space-x-1.5 border-border/80 text-emerald-600 shrink-0 h-9 px-3.5"
-        >
-          <FileSpreadsheet className="h-3.5 w-3.5" />
-          <span>Run Monthly Billing</span>
-        </Button>
-      </div>
+          <Button
+            size="sm"
+            variant="outline"
+            onClick={handleBillingRun}
+            className="rounded-full text-xs font-semibold space-x-1.5 border-border/80 text-emerald-600 shrink-0 h-9 px-3.5"
+          >
+            <FileSpreadsheet className="h-3.5 w-3.5" />
+            <span>Run Monthly Billing</span>
+          </Button>
+        </div>
+      </HasPermission>
 
       {/* 4. SEARCH & FILTER CHIPS */}
       <div className="space-y-2.5">

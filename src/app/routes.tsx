@@ -64,18 +64,18 @@ export const router = createBrowserRouter([
       },
     ],
   },
-  
+
   // Protected Route Paths
   {
     path: "dashboard",
-    element: <ProtectedRoute />, // Verifies authenticated state
+    element: <ProtectedRoute />,
     children: [
       {
         element: <DashboardLayout />,
         children: [
-          // Owner Restricted Segment
+          // Owner-Only Restricted Segment (System Admin, Settings, Events, Automations, Executive Command)
           {
-            element: <ProtectedRoute allowedRoles={["owner"]} />,
+            element: <ProtectedRoute allowedRoles={["owner", "super_admin"]} />,
             children: [
               {
                 path: "owner",
@@ -85,12 +85,20 @@ export const router = createBrowserRouter([
                 path: "owner/events",
                 element: <EventConsole />,
               },
+              {
+                path: "owner/automations",
+                element: <AutomationConsole />,
+              },
+              {
+                path: "settings",
+                element: <SystemSettings />,
+              },
             ],
           },
-          
-          // Operations Restricted Segment (Allows both owner and ops)
+
+          // Operations & Owner Shared Segment (Daily Ops, Residents, Admissions, Property, Finance)
           {
-            element: <ProtectedRoute allowedRoles={["operations", "owner"]} />,
+            element: <ProtectedRoute allowedRoles={["operations", "owner", "super_admin"]} />,
             children: [
               {
                 path: "operations",
@@ -121,10 +129,6 @@ export const router = createBrowserRouter([
                 element: <PropertyManagement />,
               },
               {
-                path: "owner/automations",
-                element: <AutomationConsole />,
-              },
-              {
                 path: "owner/documents",
                 element: <DocumentConsole />,
               },
@@ -134,7 +138,7 @@ export const router = createBrowserRouter([
               },
               {
                 path: "operations/register",
-                element: <OperationsDashboard />, // Future expansion placeholder
+                element: <OperationsDashboard />,
               },
               {
                 path: "operations/kitchen",
@@ -142,16 +146,12 @@ export const router = createBrowserRouter([
               },
               {
                 path: "operations/tasks",
-                element: <OperationsDashboard />, // Future expansion placeholder
+                element: <OperationsDashboard />,
               },
             ],
           },
-          
+
           // Shared Auth Routes
-          {
-            path: "settings",
-            element: <SystemSettings />,
-          },
           {
             path: "support",
             element: (
@@ -165,7 +165,7 @@ export const router = createBrowserRouter([
       },
     ],
   },
-  
+
   // Error fallback paths
   {
     path: "unauthorized",

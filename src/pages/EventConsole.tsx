@@ -1,12 +1,12 @@
 import React, { useState, useEffect, useMemo } from "react";
 import { eventBus } from "../services/eventBus";
 import { useToast } from "../hooks/useToast";
-import { Card, CardHeader, CardTitle, CardDescription, CardContent } from "../components/ui/Card";
+import { Card, CardContent } from "../components/ui/Card";
 import { Button } from "../components/ui/Button";
 import { Input } from "../components/ui/Input";
 import { Label } from "../components/ui/Label";
 import { Table, TableHeader, TableBody, TableHead, TableRow, TableCell } from "../components/ui/Table";
-import { Sheet, SheetHeader, SheetTitle, SheetDescription } from "../components/ui/Sheet";
+import { Sheet, SheetHeader, SheetTitle } from "../components/ui/Sheet";
 import { Dialog, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from "../components/ui/Dialog";
 import { EmptyState } from "../components/ui/EmptyState";
 import { StatCardWidget } from "../components/dashboard/widgets/StatCardWidget";
@@ -15,15 +15,10 @@ import {
   Search, 
   Plus, 
   Play,
-  Clock, 
-  Activity, 
-  AlertOctagon, 
-  Cpu, 
   User, 
   FileJson,
   XCircle,
-  CheckCircle2,
-  SlidersHorizontal
+  CheckCircle2
 } from "lucide-react";
 import { HostelEvent, HostelEventType } from "../types/event";
 

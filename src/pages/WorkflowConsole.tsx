@@ -2,12 +2,10 @@ import React, { useState } from "react";
 import { workflowService, WORKFLOW_TEMPLATES } from "../services/workflowService";
 import { propertyService } from "../services/propertyService";
 import { configService } from "../services/configService";
-import { studentService } from "../services/studentService";
 import { eventBus } from "../services/eventBus";
 import { useWorkflow } from "../hooks/useWorkflow";
 import { useToast } from "../hooks/useToast";
-import { useDialog } from "../hooks/useDialog";
-import { WorkflowInstance, WorkflowTemplate, TimelineEvent } from "../types/workflow";
+import { WorkflowInstance, TimelineEvent } from "../types/workflow";
 import { Card, CardHeader, CardTitle, CardDescription, CardContent } from "../components/ui/Card";
 import { Button } from "../components/ui/Button";
 import { Input } from "../components/ui/Input";
@@ -17,14 +15,11 @@ import {
   ProgressTracker, 
   ValidationSummary, 
   ReviewScreen, 
-  ConfirmationScreen, 
-  SuccessScreen 
+  ConfirmationScreen
 } from "../components/workflow/WorkflowUI";
 import { 
   Play, 
   History, 
-  RotateCcw, 
-  AlertCircle, 
   FileText, 
   Pause, 
   ArrowRight, 
@@ -32,10 +27,7 @@ import {
   UserPlus, 
   IndianRupee, 
   LogOut, 
-  ShoppingCart,
-  Calendar,
-  Layers,
-  CheckSquare
+  ShoppingCart
 } from "lucide-react";
 
 export const WorkflowConsole: React.FC = () => {
@@ -242,7 +234,6 @@ const ActiveWorkflowFrame: React.FC<ActiveWorkflowFrameProps> = ({ instance, onE
   } = useWorkflow(instance, onExit);
 
   const [validationErrors, setValidationErrors] = useState<string[]>([]);
-  const [showConfirm, setShowConfirm] = useState(false);
 
   // Form Fields shortcut
   const fd = liveInstance.data;

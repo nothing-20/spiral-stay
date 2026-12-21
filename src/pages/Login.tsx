@@ -3,18 +3,17 @@ import { Link, useNavigate } from "react-router-dom";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import * as zod from "zod";
-import { signInWithEmailAndPassword, signInWithCustomToken } from "firebase/auth";
+import { signInWithEmailAndPassword } from "firebase/auth";
 import { auth, db } from "../firebase/config";
 import { doc, getDoc, setDoc } from "firebase/firestore";
 import { Button } from "../components/ui/Button";
 import { Input } from "../components/ui/Input";
 import { Label } from "../components/ui/Label";
 import { Card, CardHeader, CardTitle, CardDescription, CardContent } from "../components/ui/Card";
-import { UserRole } from "../types/user";
+import { UserProfile, UserRole } from "../types/user";
 import { KeyRound, Mail, AlertTriangle } from "lucide-react";
-
 import { useAuth } from "../hooks/useAuth";
-
+import { getMockAccounts } from "../app/AuthProvider";
 import { getDashboardRoute } from "../utils/navigation";
 
 const loginSchema = zod.object({
@@ -26,7 +25,7 @@ type LoginFormValues = zod.infer<typeof loginSchema>;
 
 export const Login: React.FC = () => {
   const navigate = useNavigate();
-  const { updateRole } = useAuth();
+  const { isMockMode, setSessionUser } = useAuth();
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
 
@@ -46,94 +45,68 @@ export const Login: React.FC = () => {
     setLoading(true);
     setErrorMsg(null);
     try {
-      const isMockFirebase = import.meta.env.VITE_FIREBASE_API_KEY === undefined || 
-                            import.meta.env.VITE_FIREBASE_API_KEY === "mock-api-key" ||
-                            !import.meta.env.VITE_FIREBASE_API_KEY;
+      const cleanEmail = data.email.trim().toLowerCase();
 
-      const cleanEmail = data.email.toLowerCase();
-      const inferredRole: UserRole = (cleanEmail === "owner@hostelos.com" || cleanEmail.includes("owner") || cleanEmail.startsWith("owner")) ? "owner" : "operations";
+      if (isMockMode || !auth || !db) {
+        const accounts = getMockAccounts();
+        const matched = accounts.find((acc) => acc.email.toLowerCase() === cleanEmail);
 
-      if (isMockFirebase) {
-        // Mock Authentication Strategy for Demo/Setup
-        let role: UserRole = inferredRole;
-        let displayName = role === "owner" ? "Geetha Krishna (Owner)" : "Operations Staff";
-
-        if (cleanEmail === "owner@hostelos.com") {
-          role = "owner";
-          displayName = "Geetha Krishna (Owner)";
-        } else if (cleanEmail === "ops@hostelos.com") {
-          role = "operations";
-          displayName = "Operations Staff";
+        if (!matched) {
+          setErrorMsg(
+            "No sandbox account found for this email. Use owner@hostelos.com, ops@hostelos.com, or register a new account."
+          );
+          return;
         }
 
-        // Write mock user data to localStorage so AuthProvider picks it up
-        const mockUid = `mock-uid-${data.email.split("@")[0]}`;
-        const mockUser = {
-          uid: mockUid,
-          email: data.email,
-          role,
-          displayName,
-          createdAt: new Date().toISOString(),
+        const mockUser: UserProfile = {
+          uid: matched.uid,
+          email: matched.email,
+          role: matched.role,
+          displayName: matched.displayName,
+          createdAt: matched.createdAt,
         };
-        localStorage.setItem(`role_${mockUid}`, role);
-        localStorage.setItem(`role_${cleanEmail}`, role);
-        localStorage.setItem("hostelos_mock_user", JSON.stringify(mockUser));
-        
-        await updateRole(role);
-        console.log("[AUTH] Mock sign in successful. Resolved role:", role);
-        
-        window.location.href = getDashboardRoute(role);
+
+        setSessionUser(mockUser);
+        navigate(getDashboardRoute(mockUser.role), { replace: true });
         return;
       }
 
-      // Pre-store expected role in localStorage so AuthProvider's onAuthStateChanged receives it immediately
-      localStorage.setItem(`role_${cleanEmail}`, inferredRole);
-
-      // Real Firebase Authentication Flow
+      // Live Firebase Authentication Flow
       const userCredential = await signInWithEmailAndPassword(auth, data.email, data.password);
-      const user = userCredential.user;
+      const firebaseUser = userCredential.user;
 
-      localStorage.setItem(`role_${user.uid}`, inferredRole);
-
-      const userDocRef = doc(db, "users", user.uid);
+      const userDocRef = doc(db, "users", firebaseUser.uid);
       const userDoc = await getDoc(userDocRef);
       const now = new Date().toISOString();
 
-      let finalRole: UserRole = inferredRole;
+      let finalRole: UserRole = "operations";
 
       if (userDoc.exists()) {
         const profile = userDoc.data();
-        finalRole = (profile.role as UserRole) || inferredRole;
-
-        // Auto-heal owner role if email indicates owner but firestore profile stored operations
-        if (inferredRole === "owner" && finalRole !== "owner") {
-          finalRole = "owner";
+        if (profile.role) {
+          finalRole = profile.role as UserRole;
         }
 
-        // Store login activity timestamp and consolidated role in Firestore
-        await setDoc(userDocRef, { 
-          lastLogin: now,
-          email: user.email || data.email,
-          role: finalRole,
-        }, { merge: true });
+        await setDoc(
+          userDocRef,
+          {
+            lastLogin: now,
+            email: firebaseUser.email || data.email,
+          },
+          { merge: true }
+        );
       } else {
-        // Create user document in Firestore if not already present
-        const newProfile = {
-          uid: user.uid,
-          email: user.email || data.email,
-          displayName: user.displayName || data.email.split("@")[0],
-          role: inferredRole,
+        const newProfile: UserProfile = {
+          uid: firebaseUser.uid,
+          email: firebaseUser.email || data.email,
+          displayName: firebaseUser.displayName || data.email.split("@")[0],
+          role: finalRole,
           createdAt: now,
-          lastLogin: now,
         };
-        await setDoc(userDocRef, newProfile, { merge: true });
-        finalRole = inferredRole;
+        await setDoc(userDocRef, { ...newProfile, lastLogin: now }, { merge: true });
       }
 
-      await updateRole(finalRole);
-      const targetRoute = getDashboardRoute(finalRole);
-      console.log("[AUTH] Login complete. Redirecting to:", targetRoute);
-      navigate(targetRoute, { replace: true });
+      navigate(getDashboardRoute(finalRole), { replace: true });
     } catch (err: any) {
       console.error(err);
       setErrorMsg(err.message || "Invalid credentials. Please verify your email and password.");
@@ -182,9 +155,9 @@ export const Login: React.FC = () => {
           <div className="space-y-1.5">
             <div className="flex justify-between items-center">
               <Label htmlFor="password">Password</Label>
-              <a href="#" className="text-xs text-primary font-medium hover:underline">
-                Forgot password?
-              </a>
+              <Link to="/register" className="text-xs text-primary font-medium hover:underline">
+                Create account
+              </Link>
             </div>
             <div className="relative">
               <KeyRound className="absolute left-3 top-2.5 h-4 w-4 text-muted-foreground/60" />
@@ -214,12 +187,19 @@ export const Login: React.FC = () => {
           </Link>
         </div>
 
-        {/* Demo Quick login banner */}
-        <div className="mt-6 pt-6 border-t border-border/40 bg-neutral-50 dark:bg-neutral-900/50 p-3 rounded-lg text-[10px] text-muted-foreground space-y-1">
-          <span className="font-bold uppercase tracking-wider block text-[9px] mb-1">Developer Sandbox:</span>
-          <div>Owner Profile: <span className="font-mono text-primary select-all">owner@hostelos.com</span> (pw: password123)</div>
-          <div>Operations Profile: <span className="font-mono text-primary select-all">ops@hostelos.com</span> (pw: password123)</div>
-        </div>
+        {isMockMode && (
+          <div className="mt-6 pt-6 border-t border-border/40 bg-neutral-50 dark:bg-neutral-900/50 p-3 rounded-lg text-[10px] text-muted-foreground space-y-1">
+            <span className="font-bold uppercase tracking-wider block text-[9px] mb-1">
+              Developer Sandbox (Mock Mode):
+            </span>
+            <div>
+              Owner Profile: <span className="font-mono text-primary select-all">owner@hostelos.com</span> (any 6+ char pw)
+            </div>
+            <div>
+              Operations Profile: <span className="font-mono text-primary select-all">ops@hostelos.com</span> (any 6+ char pw)
+            </div>
+          </div>
+        )}
       </CardContent>
     </Card>
   );

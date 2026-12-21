@@ -31,7 +31,13 @@ export function Dropdown({ children }: { children: React.ReactNode }) {
   );
 }
 
-export function DropdownTrigger({ children, asChild }: { children: React.ReactElement; asChild?: boolean }) {
+export function DropdownTrigger({
+  children,
+  asChild,
+}: {
+  children: React.ReactElement<{ onClick?: (e: React.MouseEvent) => void }>;
+  asChild?: boolean;
+}) {
   const context = useContext(DropdownContext);
   if (!context) throw new Error("DropdownTrigger must be used inside Dropdown");
   const { isOpen, setIsOpen } = context;

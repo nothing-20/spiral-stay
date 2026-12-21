@@ -1,4 +1,4 @@
-import { WorkflowTemplate, WorkflowInstance, TimelineEvent, StepStatus } from "../types/workflow";
+import { WorkflowTemplate, WorkflowInstance, TimelineEvent } from "../types/workflow";
 
 const KEYS = {
   INSTANCES: "hostelos_db_workflow_instances",

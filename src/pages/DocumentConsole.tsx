@@ -18,25 +18,20 @@ import {
   Folder, 
   Search, 
   Plus, 
-  CheckCircle, 
   XCircle, 
   AlertTriangle, 
-  Download, 
   Trash2, 
   History, 
   Eye, 
-  Tag, 
-  Calendar,
   Grid,
   List,
   FolderOpen,
   Archive,
   Upload,
-  User,
   ShieldCheck,
   Settings
 } from "lucide-react";
-import { HostelDocument, DocEntityType, DocCategory } from "../types/document";
+import { HostelDocument, DocEntityType } from "../types/document";
 
 export const DocumentConsole: React.FC = () => {
   const toast = useToast();
@@ -63,7 +58,7 @@ export const DocumentConsole: React.FC = () => {
   const [uploadEntityId, setUploadEntityId] = useState("");
   const [uploadType, setUploadType] = useState("Identity Proof");
   const [uploadFileName, setUploadFileName] = useState("");
-  const [uploadFileSize, setUploadFileSize] = useState("1.8 MB");
+  const [uploadFileSize] = useState("1.8 MB");
   const [uploadExpiry, setUploadExpiry] = useState("");
   const [uploadTags, setUploadTags] = useState("");
   const [uploadNotes, setUploadNotes] = useState("");
@@ -167,7 +162,7 @@ export const DocumentConsole: React.FC = () => {
         type: uploadType,
         fileName: uploadFileName,
         fileSize: uploadFileSize,
-        uploadedBy: currentUser?.name || "Warden Staff",
+        uploadedBy: currentUser?.displayName || "Warden Staff",
         expiryDate: uploadExpiry || undefined,
         tags: uploadTags.split(",").map(t => t.trim()).filter(Boolean),
         notes: uploadNotes || undefined
@@ -196,7 +191,7 @@ export const DocumentConsole: React.FC = () => {
         doc.id, 
         `replaced_${doc.fileName}`, 
         "2.5 MB", 
-        currentUser?.name || "Operations Staff"
+        currentUser?.displayName || "Operations Staff"
       );
       toast.success("Document version replaced successfully. Status reset to Pending.");
       setIsPreviewOpen(false);
@@ -217,7 +212,7 @@ export const DocumentConsole: React.FC = () => {
   // Delete Document checks permissions
   const handleDeleteDoc = async (docId: string, name: string) => {
     // strict check
-    if (currentUser?.role !== "owner") {
+    if (currentUser?.role !== "owner" && currentUser?.role !== "super_admin") {
       toast.error("Unauthorized: Only property Owners can permanently delete audited files.");
       return;
     }
@@ -240,7 +235,7 @@ export const DocumentConsole: React.FC = () => {
   // Verify Document Submit
   const handleVerifySubmit = async () => {
     try {
-      await documentService.verifyDocument(verifyDocId, verifyStatus, verifyNotes, currentUser?.name);
+      await documentService.verifyDocument(verifyDocId, verifyStatus, verifyNotes, currentUser?.displayName);
       toast.success(`Document marked as ${verifyStatus} successfully.`);
       setIsVerifyOpen(false);
       setVerifyNotes("");
@@ -562,7 +557,7 @@ export const DocumentConsole: React.FC = () => {
                 {docTypes.map((type) => (
                   <div key={type} className="border border-border/85 rounded-xl p-3 flex justify-between items-center bg-neutral-50/15">
                     <span className="font-semibold text-neutral-800">{type}</span>
-                    {!DEFAULT_TYPES.includes(type) && (
+                    {!["Photo", "Identity Proof", "Address Proof", "Admission Form", "Agreement", "Receipt", "Invoice", "Warranty", "Certificate", "License", "Other"].includes(type) && (
                       <button onClick={() => handleDeleteType(type)} className="text-muted-foreground hover:text-rose-600 transition-colors">
                         <XCircle className="h-4 w-4" />
                       </button>
