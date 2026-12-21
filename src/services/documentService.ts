@@ -1,4 +1,4 @@
-import { HostelDocument, DocEntityType, DocCategory, DocVersion } from "../types/document";
+import { HostelDocument, DocVersion } from "../types/document";
 import { eventBus } from "./eventBus";
 
 const DOCS_KEY = "hostelos_db_dms_documents";

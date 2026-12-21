@@ -1,8 +1,7 @@
-import { Permission } from "./user";
-
 export interface HostelProfile {
   name: string;
   logo: string;
+  owner?: string;
   address: string;
   contact: string;
   email: string;
@@ -17,6 +16,7 @@ export interface RentPlan {
   id: string;
   name: string; // e.g. "Standard Monthly", "Semester Advanced"
   cycle: "monthly" | "quarterly" | "semester" | "custom";
+  rent?: number;
   deposit: number; // default deposit
   lateFeeDaily: number; // daily penalty
   gracePeriodDays: number;

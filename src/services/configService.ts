@@ -1,4 +1,4 @@
-import { HostelSettings, RentPlan, MealTiming, StaffRoleConfig, DocTemplate, NotificationRule, SystemPreferences } from "../types/config";
+import { HostelSettings, RentPlan, MealTiming, StaffRoleConfig } from "../types/config";
 
 const SETTINGS_KEY = "hostelos_db_settings";
 

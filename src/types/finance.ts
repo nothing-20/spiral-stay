@@ -21,6 +21,7 @@ export interface Transaction {
   type: "Debit" | "Credit"; // Debit increases balance/dues, Credit reduces balance/dues
   category: TransactionType;
   status: PaymentStatus;
+  mode?: string;
   timestamp: string;
   createdBy: string;
   workflowRef?: string;

@@ -38,9 +38,6 @@ function saveConfig(config: CustomizationConfig) {
     entityId: "global",
     payloadSummary: "Customization configuration updated",
     payload: config,
-    timestamp: new Date().toISOString(),
-    status: "Success",
-    id: `EVT-${Math.random().toString(36).substr(2, 9)}`,
   });
 }
 
@@ -61,9 +58,6 @@ export const customizationService = {
       entityId: field.id,
       payloadSummary: `Custom field ${field.label} created for ${field.entity}`,
       payload: field,
-      timestamp: new Date().toISOString(),
-      status: "Success",
-      id: `EVT-${Math.random().toString(36).substr(2, 9)}`,
     });
   },
   updateField: (field: CustomField) => {
@@ -79,9 +73,6 @@ export const customizationService = {
         entityId: field.id,
         payloadSummary: `Custom field ${field.label} updated`,
         payload: field,
-        timestamp: new Date().toISOString(),
-        status: "Success",
-        id: `EVT-${Math.random().toString(36).substr(2, 9)}`,
       });
     }
   },
@@ -96,9 +87,6 @@ export const customizationService = {
       entityId: fieldId,
       payloadSummary: `Custom field ${fieldId} deleted`,
       payload: {},
-      timestamp: new Date().toISOString(),
-      status: "Success",
-      id: `EVT-${Math.random().toString(36).substr(2, 9)}`,
     });
   },
 

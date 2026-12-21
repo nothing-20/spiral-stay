@@ -1,4 +1,4 @@
-import { AutomationRule, RuleExecutionLog, RuleCondition, RuleAction } from "../types/automation";
+import { AutomationRule, RuleExecutionLog } from "../types/automation";
 import { HostelEvent } from "../types/event";
 import { workflowService } from "./workflowService";
 
@@ -113,7 +113,7 @@ export const automationService = {
               };
               localStorage.setItem("hostelos_db_ops_tasks", JSON.stringify([...tasks, newTask]));
               actionLogs.push(`Task created: '${taskTitle}'`);
-            } else if (action.type === "Create Timeline") {
+            } else if (action.type === "Create Timeline Entry") {
               workflowService.addTimelineEvent({
                 user: "Automation Rules Engine",
                 workflowName: "System Automation Run",
