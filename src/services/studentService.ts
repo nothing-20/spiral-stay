@@ -1,6 +1,8 @@
 import { Student } from "../types/student";
 import { propertyService } from "./propertyService";
 import { eventBus } from "./eventBus";
+import { cloudSyncService } from "./cloudSyncService";
+import { auditService } from "./auditService";
 
 const STUDENTS_KEY = "hostelos_db_students";
 
@@ -90,7 +92,8 @@ initializeStudentsLocalStorage();
 export const studentService = {
   getStudents: (): Student[] => {
     const data = localStorage.getItem(STUDENTS_KEY);
-    return data ? JSON.parse(data) : SEED_STUDENTS;
+    if (data) return JSON.parse(data);
+    return cloudSyncService.isCloudEnabled() ? [] : SEED_STUDENTS;
   },
 
   getStudent: (id: string): Student | undefined => {
@@ -114,6 +117,17 @@ export const studentService = {
     };
     
     studentService.saveStudents([...list, newStudent]);
+    void cloudSyncService.persistDoc(
+      "students",
+      newStudent.id,
+      newStudent as unknown as Record<string, unknown>
+    );
+    auditService.recordAudit({
+      action: "StudentAdmitted",
+      module: "student",
+      entityId: newStudent.id,
+      summary: `Resident ${newStudent.name} initialized (Bed ${newStudent.bedId}).`,
+    });
 
     // Force claim bed status in property system
     const beds = propertyService.getBeds();
@@ -129,12 +143,24 @@ export const studentService = {
     const list = studentService.getStudents();
     const updated = list.map((s) => (s.id === student.id ? student : s));
     studentService.saveStudents(updated);
+    void cloudSyncService.persistDoc(
+      "students",
+      student.id,
+      student as unknown as Record<string, unknown>
+    );
   },
 
   deleteStudent: (id: string): void => {
     const list = studentService.getStudents();
     const target = list.find((s) => s.id === id);
     studentService.saveStudents(list.filter((s) => s.id !== id));
+    void cloudSyncService.removeDoc("students", id);
+    auditService.recordAudit({
+      action: "StudentDeleted",
+      module: "student",
+      entityId: id,
+      summary: `Resident record removed (${target?.name || id}).`,
+    });
 
     // Release allocated bed
     if (target) {
@@ -178,6 +204,14 @@ export const studentService = {
       return s;
     });
     studentService.saveStudents(updated);
+    const updatedStudent = updated.find((s) => s.id === studentId);
+    if (updatedStudent) {
+      void cloudSyncService.persistDoc(
+        "students",
+        updatedStudent.id,
+        updatedStudent as unknown as Record<string, unknown>
+      );
+    }
   },
 
   transferRoom: (studentId: string, newBuildingId: string, newRoomId: string, newBedId: string, operator = "Warden Operator"): void => {
@@ -211,6 +245,21 @@ export const studentService = {
     });
 
     studentService.saveStudents(updated);
+    const transferred = updated.find((s) => s.id === studentId);
+    if (transferred) {
+      void cloudSyncService.persistDoc(
+        "students",
+        transferred.id,
+        transferred as unknown as Record<string, unknown>
+      );
+      auditService.recordAudit({
+        action: "StudentTransferred",
+        module: "student",
+        entityId: studentId,
+        summary: `Transferred ${transferred.name} from Bed ${oldBedId} to Bed ${newBedId}.`,
+        actorName: operator,
+      });
+    }
 
     // Sync Bed statuses in property explorer database
     const beds = propertyService.getBeds();
@@ -291,6 +340,13 @@ export const studentService = {
         checkoutDate: new Date().toISOString().split("T")[0],
         alreadyArchived: true,
       },
+    });
+    auditService.recordAudit({
+      action: "StudentArchived",
+      module: "student",
+      entityId: student.id,
+      summary: `Resident ${student.name} checked out and archived.`,
+      actorName: operator,
     });
   },
 };

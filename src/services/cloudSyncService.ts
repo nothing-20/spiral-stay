@@ -1,0 +1,449 @@
+import {
+  collection,
+  doc,
+  onSnapshot,
+  setDoc,
+  deleteDoc,
+  writeBatch,
+  serverTimestamp,
+  Unsubscribe,
+} from "firebase/firestore";
+import { auth, db, isFirebaseConfigured } from "../firebase/config";
+
+export type SyncState = "mock" | "idle" | "syncing" | "synced" | "offline" | "error";
+
+export interface CloudSyncStatus {
+  mode: "mock" | "cloud";
+  hostelId: string | null;
+  syncState: SyncState;
+  pendingWrites: number;
+  lastSyncedAt: string | null;
+  lastError: string | null;
+  activeListeners: number;
+}
+
+export const COLLECTION_CACHE_MAP = {
+  hostels: "hostelos_db_hostels",
+  buildings: "hostelos_db_buildings",
+  floors: "hostelos_db_floors",
+  wings: "hostelos_db_wings",
+  rooms: "hostelos_db_rooms",
+  beds: "hostelos_db_beds",
+  students: "hostelos_db_students",
+  ledgers: "hostelos_db_ledgers",
+  transactions: "hostelos_db_transactions",
+  inventoryItems: "hostelos_db_inventory",
+  suppliers: "hostelos_db_suppliers",
+  consumptionLogs: "hostelos_db_consumption",
+  wasteLogs: "hostelos_db_waste",
+  documents: "hostelos_db_dms_documents",
+  workflowInstances: "hostelos_db_workflow_instances",
+  timelineEvents: "hostelos_db_timeline_events",
+  automationRules: "hostelos_db_automation_rules",
+  automationLogs: "hostelos_db_automation_logs",
+  sopTemplates: "hostelos_db_sop_templates",
+  sopInstances: "hostelos_db_sop_instances",
+  events: "hostelos_db_event_history",
+  opsTasks: "hostelos_db_ops_tasks",
+  auditLogs: "hostelos_db_audit_logs",
+} as const;
+
+export type SyncedCollectionName = keyof typeof COLLECTION_CACHE_MAP;
+
+export const SINGLETON_CACHE_MAP = {
+  settings: "hostelos_db_settings",
+  customizations: "hostelos_customization",
+  docTypes: "hostelos_db_dms_types",
+} as const;
+
+export type SingletonName = keyof typeof SINGLETON_CACHE_MAP;
+
+export function stripUndefinedDeep<T>(value: T): T {
+  if (Array.isArray(value)) {
+    return value.map((item) => stripUndefinedDeep(item)) as unknown as T;
+  }
+  if (value !== null && typeof value === "object") {
+    const out: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
+      if (v !== undefined) {
+        out[k] = stripUndefinedDeep(v);
+      }
+    }
+    return out as T;
+  }
+  return value;
+}
+
+const NOTIFY_MAP: Partial<Record<SyncedCollectionName | SingletonName, string[]>> = {
+  documents: ["hostelos_dms_updated", "hostelos_event_published"],
+  docTypes: ["hostelos_dms_updated"],
+  settings: ["hostelos_settings_updated", "hostelos_event_published"],
+  automationRules: ["hostelos_automation_executed", "hostelos_event_published"],
+  automationLogs: ["hostelos_automation_executed", "hostelos_event_published"],
+};
+
+let activeHostelId: string | null = null;
+let activeActorUid: string | null = null;
+let activeRole: string | null = null;
+let unsubscribers: Unsubscribe[] = [];
+let statusState: CloudSyncStatus = {
+  mode: isFirebaseConfigured ? "cloud" : "mock",
+  hostelId: null,
+  syncState: isFirebaseConfigured ? "idle" : "mock",
+  pendingWrites: 0,
+  lastSyncedAt: null,
+  lastError: null,
+  activeListeners: 0,
+};
+
+function emitSyncStatus(): void {
+  if (typeof window !== "undefined") {
+    window.dispatchEvent(new CustomEvent("hostelos_sync_status", { detail: { ...statusState } }));
+  }
+}
+
+function updateStatus(partial: Partial<CloudSyncStatus>): void {
+  statusState = { ...statusState, ...partial };
+  emitSyncStatus();
+}
+
+function dispatchDomainSignals(key: SyncedCollectionName | SingletonName): void {
+  if (typeof window === "undefined") return;
+  const events = NOTIFY_MAP[key] || ["hostelos_event_published"];
+  for (const evtName of events) {
+    window.dispatchEvent(new Event(evtName));
+  }
+  window.dispatchEvent(new Event("hostelos_cloud_synced"));
+}
+
+function stripCloudMeta<T extends Record<string, unknown>>(docData: T): T {
+  const copy = { ...docData };
+  delete copy.cloudUpdatedAt;
+  delete copy.updatedByUid;
+  return copy;
+}
+
+export const cloudSyncService = {
+  isCloudEnabled(): boolean {
+    return Boolean(isFirebaseConfigured && db && auth?.currentUser && activeHostelId);
+  },
+
+  getActiveHostelId(): string | null {
+    return activeHostelId;
+  },
+
+  getActorUid(): string | null {
+    return activeActorUid || auth?.currentUser?.uid || null;
+  },
+
+  getStatus(): CloudSyncStatus {
+    return { ...statusState };
+  },
+
+  setSessionContext(hostelId: string | null, uid: string | null, role: string | null): void {
+    activeHostelId = hostelId;
+    activeActorUid = uid;
+    activeRole = role;
+    updateStatus({
+      mode: isFirebaseConfigured ? "cloud" : "mock",
+      hostelId,
+      syncState: !isFirebaseConfigured
+        ? "mock"
+        : typeof navigator !== "undefined" && !navigator.onLine
+          ? "offline"
+          : hostelId
+            ? "idle"
+            : "idle",
+      lastError: null,
+    });
+  },
+
+  startRealtimeSync(hostelId: string, uid: string, role: string): void {
+    cloudSyncService.stopRealtimeSync();
+    cloudSyncService.setSessionContext(hostelId, uid, role);
+
+    if (!isFirebaseConfigured || !db) return;
+
+    const firestore = db;
+    const newUnsubs: Unsubscribe[] = [];
+    updateStatus({ syncState: "syncing", lastError: null });
+
+    // 1. Hostel root document listener -> maps to hostelos_db_hostels ([hostel])
+    const hostelRef = doc(firestore, "hostels", hostelId);
+    newUnsubs.push(
+      onSnapshot(
+        hostelRef,
+        (snap) => {
+          if (snap.exists()) {
+            const clean = stripCloudMeta(snap.data() as Record<string, unknown>);
+            localStorage.setItem(COLLECTION_CACHE_MAP.hostels, JSON.stringify([clean]));
+            dispatchDomainSignals("hostels");
+          }
+          updateStatus({
+            syncState: typeof navigator !== "undefined" && !navigator.onLine ? "offline" : "synced",
+            lastSyncedAt: new Date().toISOString(),
+            lastError: null,
+          });
+        },
+        (err) => {
+          console.error("[CLOUD SYNC] Hostel root listener error:", err);
+          updateStatus({ syncState: "error", lastError: err.message });
+        }
+      )
+    );
+
+    // 2. All tenant subcollections
+    const subcollections = (Object.keys(COLLECTION_CACHE_MAP) as SyncedCollectionName[]).filter(
+      (k) => k !== "hostels"
+    );
+
+    for (const colName of subcollections) {
+      const storageKey = COLLECTION_CACHE_MAP[colName];
+      const colRef = collection(firestore, "hostels", hostelId, colName);
+
+      newUnsubs.push(
+        onSnapshot(
+          colRef,
+          (snapshot) => {
+            const docs = snapshot.docs.map((d) =>
+              stripCloudMeta({ id: d.id, ...d.data() } as Record<string, unknown>)
+            );
+            localStorage.setItem(storageKey, JSON.stringify(docs));
+            dispatchDomainSignals(colName);
+            updateStatus({
+              syncState: typeof navigator !== "undefined" && !navigator.onLine ? "offline" : "synced",
+              lastSyncedAt: new Date().toISOString(),
+              lastError: null,
+            });
+          },
+          (err) => {
+            // Operations users do not read owner-only collections like auditLogs/events/automationLogs
+            if (err.code === "permission-denied" && activeRole !== "owner" && activeRole !== "super_admin") {
+              return;
+            }
+            console.error(`[CLOUD SYNC] Listener error for ${colName}:`, err);
+            updateStatus({ syncState: "error", lastError: `${colName}: ${err.message}` });
+          }
+        )
+      );
+    }
+
+    // 3. Singleton documents (settings/main, customizations/main, settings/docTypes)
+    const singletonPaths: Array<{ name: SingletonName; segments: [string, string] }> = [
+      { name: "settings", segments: ["settings", "main"] },
+      { name: "customizations", segments: ["customizations", "main"] },
+      { name: "docTypes", segments: ["settings", "docTypes"] },
+    ];
+
+    for (const s of singletonPaths) {
+      const ref = doc(firestore, "hostels", hostelId, s.segments[0], s.segments[1]);
+      newUnsubs.push(
+        onSnapshot(
+          ref,
+          (snap) => {
+            if (snap.exists()) {
+              const data = stripCloudMeta(snap.data() as Record<string, unknown>);
+              if (s.name === "docTypes" && Array.isArray(data.types)) {
+                localStorage.setItem(SINGLETON_CACHE_MAP[s.name], JSON.stringify(data.types));
+              } else {
+                localStorage.setItem(SINGLETON_CACHE_MAP[s.name], JSON.stringify(data));
+              }
+              dispatchDomainSignals(s.name);
+            }
+            updateStatus({
+              syncState: typeof navigator !== "undefined" && !navigator.onLine ? "offline" : "synced",
+              lastSyncedAt: new Date().toISOString(),
+            });
+          },
+          (err) => {
+            console.error(`[CLOUD SYNC] Singleton listener error for ${s.name}:`, err);
+            updateStatus({ syncState: "error", lastError: `${s.name}: ${err.message}` });
+          }
+        )
+      );
+    }
+
+    unsubscribers = newUnsubs;
+    updateStatus({ activeListeners: newUnsubs.length });
+  },
+
+  stopRealtimeSync(): void {
+    for (const unsub of unsubscribers) {
+      try {
+        unsub();
+      } catch {
+        // ignore unsubscribe errors
+      }
+    }
+    unsubscribers = [];
+    activeHostelId = null;
+    activeActorUid = null;
+    activeRole = null;
+    updateStatus({
+      hostelId: null,
+      activeListeners: 0,
+      syncState: isFirebaseConfigured ? "idle" : "mock",
+    });
+  },
+
+  clearLocalTenantCache(): void {
+    if (typeof localStorage === "undefined") return;
+    for (const key of Object.values(COLLECTION_CACHE_MAP)) {
+      localStorage.removeItem(key);
+    }
+    for (const key of Object.values(SINGLETON_CACHE_MAP)) {
+      localStorage.removeItem(key);
+    }
+  },
+
+  async persistDoc(
+    collectionName: SyncedCollectionName,
+    id: string,
+    data: Record<string, unknown>
+  ): Promise<void> {
+    if (!cloudSyncService.isCloudEnabled() || !db || !activeHostelId) return;
+
+    const targetRef =
+      collectionName === "hostels"
+        ? doc(db, "hostels", activeHostelId)
+        : doc(db, "hostels", activeHostelId, collectionName, id);
+
+    updateStatus({
+      pendingWrites: statusState.pendingWrites + 1,
+      syncState: "syncing",
+    });
+
+    try {
+      const payload = stripUndefinedDeep({
+        ...data,
+        id,
+        cloudUpdatedAt: serverTimestamp(),
+        updatedByUid: cloudSyncService.getActorUid(),
+      });
+      await setDoc(targetRef, payload, { merge: true });
+      updateStatus({
+        pendingWrites: Math.max(0, statusState.pendingWrites - 1),
+        syncState: statusState.pendingWrites - 1 <= 0 ? "synced" : "syncing",
+        lastSyncedAt: new Date().toISOString(),
+        lastError: null,
+      });
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : "Cloud write failed";
+      console.error(`[CLOUD SYNC] Failed writing ${collectionName}/${id}:`, err);
+      updateStatus({
+        pendingWrites: Math.max(0, statusState.pendingWrites - 1),
+        syncState: "error",
+        lastError: msg,
+      });
+    }
+  },
+
+  async removeDoc(collectionName: SyncedCollectionName, id: string): Promise<void> {
+    if (!cloudSyncService.isCloudEnabled() || !db || !activeHostelId) return;
+    if (collectionName === "hostels") return;
+
+    updateStatus({
+      pendingWrites: statusState.pendingWrites + 1,
+      syncState: "syncing",
+    });
+
+    try {
+      await deleteDoc(doc(db, "hostels", activeHostelId, collectionName, id));
+      updateStatus({
+        pendingWrites: Math.max(0, statusState.pendingWrites - 1),
+        syncState: statusState.pendingWrites - 1 <= 0 ? "synced" : "syncing",
+        lastSyncedAt: new Date().toISOString(),
+        lastError: null,
+      });
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : "Cloud delete failed";
+      console.error(`[CLOUD SYNC] Failed deleting ${collectionName}/${id}:`, err);
+      updateStatus({
+        pendingWrites: Math.max(0, statusState.pendingWrites - 1),
+        syncState: "error",
+        lastError: msg,
+      });
+    }
+  },
+
+  async persistSingleton(name: SingletonName, data: Record<string, unknown>): Promise<void> {
+    if (!cloudSyncService.isCloudEnabled() || !db || !activeHostelId) return;
+
+    const segments =
+      name === "settings"
+        ? ["settings", "main"]
+        : name === "customizations"
+          ? ["customizations", "main"]
+          : ["settings", "docTypes"];
+
+    updateStatus({
+      pendingWrites: statusState.pendingWrites + 1,
+      syncState: "syncing",
+    });
+
+    try {
+      const payload = stripUndefinedDeep({
+        ...data,
+        cloudUpdatedAt: serverTimestamp(),
+        updatedByUid: cloudSyncService.getActorUid(),
+      });
+      await setDoc(doc(db, "hostels", activeHostelId, segments[0], segments[1]), payload, {
+        merge: true,
+      });
+      updateStatus({
+        pendingWrites: Math.max(0, statusState.pendingWrites - 1),
+        syncState: statusState.pendingWrites - 1 <= 0 ? "synced" : "syncing",
+        lastSyncedAt: new Date().toISOString(),
+        lastError: null,
+      });
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : "Singleton sync failed";
+      console.error(`[CLOUD SYNC] Failed writing singleton ${name}:`, err);
+      updateStatus({
+        pendingWrites: Math.max(0, statusState.pendingWrites - 1),
+        syncState: "error",
+        lastError: msg,
+      });
+    }
+  },
+
+  async commitChunkedWrites(
+    hostelId: string,
+    operations: Array<{
+      pathSegments: string[];
+      data: Record<string, unknown>;
+      merge?: boolean;
+    }>
+  ): Promise<number> {
+    if (!isFirebaseConfigured || !db || operations.length === 0) return 0;
+    const firestore = db;
+    const CHUNK_SIZE = 400;
+    let committed = 0;
+
+    updateStatus({ syncState: "syncing", lastError: null });
+
+    for (let i = 0; i < operations.length; i += CHUNK_SIZE) {
+      const slice = operations.slice(i, i + CHUNK_SIZE);
+      const batch = writeBatch(firestore);
+      for (const op of slice) {
+        const ref = doc(firestore, "hostels", hostelId, ...op.pathSegments);
+        const cleanData = stripUndefinedDeep({
+          ...op.data,
+          cloudUpdatedAt: serverTimestamp(),
+          updatedByUid: cloudSyncService.getActorUid() || "migration",
+        });
+        batch.set(ref, cleanData, { merge: op.merge ?? true });
+      }
+      await batch.commit();
+      committed += slice.length;
+    }
+
+    updateStatus({
+      syncState: "synced",
+      lastSyncedAt: new Date().toISOString(),
+      lastError: null,
+    });
+
+    return committed;
+  },
+};

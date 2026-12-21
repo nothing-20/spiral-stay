@@ -1,5 +1,8 @@
 import { HostelDocument, DocVersion } from "../types/document";
 import { eventBus } from "./eventBus";
+import { cloudSyncService } from "./cloudSyncService";
+import { storageService } from "./storageService";
+import { auditService } from "./auditService";
 
 const DOCS_KEY = "hostelos_db_dms_documents";
 const TYPES_KEY = "hostelos_db_dms_types";
@@ -118,7 +121,8 @@ initializeDmsStorage();
 export const documentService = {
   getDocuments: (): HostelDocument[] => {
     const data = localStorage.getItem(DOCS_KEY);
-    return data ? JSON.parse(data) : SEED_DOCS;
+    if (data) return JSON.parse(data) as HostelDocument[];
+    return cloudSyncService.isCloudEnabled() ? [] : SEED_DOCS;
   },
 
   getCustomDocTypes: (): string[] => {
@@ -133,6 +137,7 @@ export const documentService = {
 
   saveCustomDocTypes: (types: string[]): void => {
     localStorage.setItem(TYPES_KEY, JSON.stringify(types));
+    void cloudSyncService.persistSingleton("docTypes", { types });
     window.dispatchEvent(new Event("hostelos_dms_updated"));
   },
 
@@ -150,13 +155,24 @@ export const documentService = {
           fileName: doc.fileName,
           fileSize: doc.fileSize,
           uploadedAt: new Date().toISOString(),
-          uploadedBy: doc.uploadedBy
+          uploadedBy: doc.uploadedBy,
+          downloadURL: doc.downloadURL,
+          storagePath: doc.storagePath,
+          mimeType: doc.mimeType,
         }
       ]
     };
 
     docs.unshift(newDoc);
     documentService.saveDocuments(docs);
+    await cloudSyncService.persistDoc("documents", newDoc.id, { ...newDoc });
+    auditService.recordAudit({
+      action: "DocumentUploaded",
+      module: "documents",
+      entityId: newDoc.id,
+      summary: `Uploaded document '${newDoc.name}' (${newDoc.fileName}).`,
+      actorName: doc.uploadedBy,
+    });
 
     // Publish event
     await eventBus.publish({
@@ -171,7 +187,13 @@ export const documentService = {
     return newDoc;
   },
 
-  replaceDocumentVersion: (docId: string, fileName: string, fileSize: string, user: string): void => {
+  replaceDocumentVersion: (
+    docId: string,
+    fileName: string,
+    fileSize: string,
+    user: string,
+    fileMeta?: { downloadURL?: string; storagePath?: string; mimeType?: string }
+  ): void => {
     const docs = documentService.getDocuments();
     const idx = docs.findIndex(d => d.id === docId);
     if (idx === -1) throw new Error("Document not found.");
@@ -183,13 +205,19 @@ export const documentService = {
       fileName,
       fileSize,
       uploadedAt: new Date().toISOString(),
-      uploadedBy: user
+      uploadedBy: user,
+      downloadURL: fileMeta?.downloadURL,
+      storagePath: fileMeta?.storagePath,
+      mimeType: fileMeta?.mimeType,
     };
 
     docs[idx] = {
       ...doc,
       fileName,
       fileSize,
+      downloadURL: fileMeta?.downloadURL ?? doc.downloadURL,
+      storagePath: fileMeta?.storagePath ?? doc.storagePath,
+      mimeType: fileMeta?.mimeType ?? doc.mimeType,
       uploadedAt: new Date().toISOString(),
       uploadedBy: user,
       verificationStatus: "Pending", // reset verification on replace!
@@ -197,6 +225,7 @@ export const documentService = {
     };
 
     documentService.saveDocuments(docs);
+    void cloudSyncService.persistDoc("documents", docs[idx].id, { ...docs[idx] });
   },
 
   verifyDocument: async (docId: string, status: "Verified" | "Rejected", notes?: string, user?: string): Promise<void> => {
@@ -211,6 +240,14 @@ export const documentService = {
     };
 
     documentService.saveDocuments(docs);
+    await cloudSyncService.persistDoc("documents", docs[idx].id, { ...docs[idx] });
+    auditService.recordAudit({
+      action: "DocumentVerified",
+      module: "documents",
+      entityId: docId,
+      summary: `Document '${docs[idx].name}' marked ${status}.`,
+      actorName: user || "Owner",
+    });
 
     // Publish event
     await eventBus.publish({
@@ -225,8 +262,22 @@ export const documentService = {
 
   deleteDocument: (docId: string): void => {
     const docs = documentService.getDocuments();
+    const target = docs.find(d => d.id === docId);
     const filtered = docs.filter(d => d.id !== docId);
     documentService.saveDocuments(filtered);
+    void cloudSyncService.removeDoc("documents", docId);
+    if (target?.storagePath) {
+      void storageService.deleteStorageFile(target.storagePath);
+    }
+    if (target) {
+      auditService.recordAudit({
+        action: "DocumentDeleted",
+        module: "documents",
+        entityId: docId,
+        summary: `Deleted document '${target.name}'.`,
+        actorName: "Owner",
+      });
+    }
   },
 
   archiveDocument: (docId: string): void => {
@@ -235,6 +286,7 @@ export const documentService = {
     if (idx !== -1) {
       docs[idx] = { ...docs[idx], archived: true };
       documentService.saveDocuments(docs);
+      void cloudSyncService.persistDoc("documents", docs[idx].id, { ...docs[idx] });
     }
   },
 

@@ -1,4 +1,5 @@
 import { WorkflowTemplate, WorkflowInstance, TimelineEvent } from "../types/workflow";
+import { cloudSyncService } from "./cloudSyncService";
 
 const KEYS = {
   INSTANCES: "hostelos_db_workflow_instances",
@@ -89,7 +90,8 @@ export const workflowService = {
   // Timeline events getters
   getTimeline: (): TimelineEvent[] => {
     const list = localStorage.getItem(KEYS.TIMELINE);
-    return list ? JSON.parse(list) : SEED_TIMELINE;
+    if (list) return JSON.parse(list) as TimelineEvent[];
+    return cloudSyncService.isCloudEnabled() ? [] : SEED_TIMELINE;
   },
 
   addTimelineEvent: (event: Omit<TimelineEvent, "id" | "timestamp">): TimelineEvent => {
@@ -100,6 +102,7 @@ export const workflowService = {
       timestamp: new Date().toISOString(),
     };
     localStorage.setItem(KEYS.TIMELINE, JSON.stringify([newEvent, ...list]));
+    void cloudSyncService.persistDoc("timelineEvents", newEvent.id, { ...newEvent });
     return newEvent;
   },
 
@@ -112,16 +115,21 @@ export const workflowService = {
   saveInstance: (instance: WorkflowInstance): void => {
     const list = workflowService.getInstances();
     const exists = list.some((i) => i.id === instance.id);
+    const nextInstance: WorkflowInstance = exists
+      ? { ...instance, updatedAt: new Date().toISOString() }
+      : { ...instance, startedAt: new Date().toISOString(), updatedAt: new Date().toISOString() };
     const updated = exists
-      ? list.map((i) => (i.id === instance.id ? { ...instance, updatedAt: new Date().toISOString() } : i))
-      : [...list, { ...instance, startedAt: new Date().toISOString(), updatedAt: new Date().toISOString() }];
-    
+      ? list.map((i) => (i.id === instance.id ? nextInstance : i))
+      : [...list, nextInstance];
+
     localStorage.setItem(KEYS.INSTANCES, JSON.stringify(updated));
+    void cloudSyncService.persistDoc("workflowInstances", nextInstance.id, { ...nextInstance });
   },
 
   deleteInstance: (id: string): void => {
     const list = workflowService.getInstances();
     localStorage.setItem(KEYS.INSTANCES, JSON.stringify(list.filter((i) => i.id !== id)));
+    void cloudSyncService.removeDoc("workflowInstances", id);
   },
 
   createInstanceFromTemplate: (templateId: string, operator: string): WorkflowInstance => {

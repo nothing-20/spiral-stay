@@ -1,5 +1,6 @@
 import { InventoryItem, Supplier, ConsumptionRecord, WasteRecord, StockStatus } from "../types/inventory";
 import { eventBus } from "./eventBus";
+import { cloudSyncService } from "./cloudSyncService";
 
 const INVENTORY_KEY = "hostelos_db_inventory";
 const SUPPLIERS_KEY = "hostelos_db_suppliers";
@@ -110,12 +111,14 @@ const determineStatus = (current: number, min: number): StockStatus => {
 export const inventoryService = {
   getItems: (): InventoryItem[] => {
     const data = localStorage.getItem(INVENTORY_KEY);
-    return data ? JSON.parse(data) : SEED_ITEMS;
+    if (data) return JSON.parse(data) as InventoryItem[];
+    return cloudSyncService.isCloudEnabled() ? [] : SEED_ITEMS;
   },
 
   getSuppliers: (): Supplier[] => {
     const data = localStorage.getItem(SUPPLIERS_KEY);
-    return data ? JSON.parse(data) : SEED_SUPPLIERS;
+    if (data) return JSON.parse(data) as Supplier[];
+    return cloudSyncService.isCloudEnabled() ? [] : SEED_SUPPLIERS;
   },
 
   getConsumptionHistory: (): ConsumptionRecord[] => {
@@ -144,6 +147,7 @@ export const inventoryService = {
       outstandingBalance: 0,
     };
     inventoryService.saveSuppliers([...list, newSup]);
+    void cloudSyncService.persistDoc("suppliers", newSup.id, { ...newSup });
 
     eventBus.publish({
       eventType: "SupplierAdded",
@@ -181,6 +185,10 @@ export const inventoryService = {
       return i;
     });
     inventoryService.saveItems(updated);
+    const updatedItem = updated.find((i) => i.id === itemId);
+    if (updatedItem) {
+      void cloudSyncService.persistDoc("inventoryItems", updatedItem.id, { ...updatedItem });
+    }
 
     // Create consumption record
     const cost = quantity * item.averageCost;
@@ -199,6 +207,7 @@ export const inventoryService = {
 
     const history = inventoryService.getConsumptionHistory();
     localStorage.setItem(CONSUMPTION_KEY, JSON.stringify([record, ...history]));
+    void cloudSyncService.persistDoc("consumptionLogs", record.id, { ...record });
 
     // Publish event
     await eventBus.publish({
@@ -249,6 +258,10 @@ export const inventoryService = {
       return i;
     });
     inventoryService.saveItems(updated);
+    const updatedItem = updated.find((i) => i.id === itemId);
+    if (updatedItem) {
+      void cloudSyncService.persistDoc("inventoryItems", updatedItem.id, { ...updatedItem });
+    }
 
     // Create waste record
     const costImpact = quantity * item.purchaseCost;
@@ -268,6 +281,7 @@ export const inventoryService = {
 
     const history = inventoryService.getWasteHistory();
     localStorage.setItem(WASTE_KEY, JSON.stringify([record, ...history]));
+    void cloudSyncService.persistDoc("wasteLogs", record.id, { ...record });
 
     // Publish event
     await eventBus.publish({
@@ -326,6 +340,7 @@ export const inventoryService = {
     }
 
     inventoryService.saveItems(updatedList);
+    void cloudSyncService.persistDoc("inventoryItems", target.id, { ...target });
 
     // Force dispatch event-driven updates
     await eventBus.publish({
@@ -348,6 +363,7 @@ export const inventoryService = {
       status: determineStatus(item.currentStock, item.minStock),
     };
     inventoryService.saveItems([newItem, ...items]);
+    void cloudSyncService.persistDoc("inventoryItems", newItem.id, { ...newItem });
     return newItem;
   },
 

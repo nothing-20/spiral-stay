@@ -2,6 +2,8 @@ import { StudentLedger, Transaction, TransactionType } from "../types/finance";
 import { studentService } from "./studentService";
 import { eventBus } from "./eventBus";
 import { HostelEventType } from "../types/event";
+import { cloudSyncService } from "./cloudSyncService";
+import { auditService } from "./auditService";
 
 const LEDGERS_KEY = "hostelos_db_ledgers";
 const TRANSACTIONS_KEY = "hostelos_db_transactions";
@@ -166,12 +168,14 @@ export interface ManualAdjustmentInput {
 export const financeService = {
   getLedgers: (): StudentLedger[] => {
     const data = localStorage.getItem(LEDGERS_KEY);
-    return data ? JSON.parse(data) : SEED_LEDGERS;
+    if (data) return JSON.parse(data) as StudentLedger[];
+    return cloudSyncService.isCloudEnabled() ? [] : SEED_LEDGERS;
   },
 
   getTransactions: (): Transaction[] => {
     const data = localStorage.getItem(TRANSACTIONS_KEY);
-    return data ? JSON.parse(data) : SEED_TRANSACTIONS;
+    if (data) return JSON.parse(data) as Transaction[];
+    return cloudSyncService.isCloudEnabled() ? [] : SEED_TRANSACTIONS;
   },
 
   getLedgerByStudent: (studentId: string): StudentLedger | null => {
@@ -195,6 +199,7 @@ export const financeService = {
     };
 
     localStorage.setItem(LEDGERS_KEY, JSON.stringify([...ledgers, newLedger]));
+    void cloudSyncService.persistDoc("ledgers", newLedger.id, { ...newLedger });
 
     void eventBus.publish({
       eventType: "LedgerCreated",
@@ -217,6 +222,7 @@ export const financeService = {
     };
 
     localStorage.setItem(TRANSACTIONS_KEY, JSON.stringify([newTx, ...transactions]));
+    await cloudSyncService.persistDoc("transactions", newTx.id, { ...newTx });
 
     const ledgers = financeService.getLedgers();
     const updatedLedgers = ledgers.map((l) => {
@@ -235,6 +241,7 @@ export const financeService = {
 
     const ledger = updatedLedgers.find((l) => l.id === tx.ledgerId);
     if (ledger) {
+      await cloudSyncService.persistDoc("ledgers", ledger.id, { ...ledger });
       const students = studentService.getStudents();
       const student = students.find((s) => s.id === tx.studentId);
       if (student) {
@@ -243,6 +250,33 @@ export const financeService = {
           outstandingBalance: ledger.currentBalance,
         });
       }
+    }
+
+    if (tx.type === "Credit") {
+      auditService.recordAudit({
+        action: "RentCollected",
+        module: "finance",
+        entityId: newTx.id,
+        summary: `Recorded ${tx.category} credit ₹${tx.amount} for ${tx.studentName} (${tx.mode || "UPI"}).`,
+        actorName: tx.createdBy,
+        metadata: { studentId: tx.studentId, amount: tx.amount, category: tx.category },
+      });
+    } else if (tx.category === "Penalty") {
+      auditService.recordAudit({
+        action: "LateFeeApplied",
+        module: "finance",
+        entityId: newTx.id,
+        summary: `Applied penalty ₹${tx.amount} to ${tx.studentName}.`,
+        actorName: tx.createdBy,
+      });
+    } else if (tx.category === "Manual Adjustment") {
+      auditService.recordAudit({
+        action: "ManualAdjustment",
+        module: "finance",
+        entityId: newTx.id,
+        summary: `Manual ${tx.type} ₹${tx.amount} for ${tx.studentName}.`,
+        actorName: tx.createdBy,
+      });
     }
 
     let eventType: HostelEventType = "RentGenerated";
@@ -330,6 +364,16 @@ export const financeService = {
       count++;
     }
 
+    if (count > 0) {
+      auditService.recordAudit({
+        action: "BillingRun",
+        module: "finance",
+        entityId: `BILL-${Date.now()}`,
+        summary: `Monthly rent billing run posted ${count} debit invoice(s).`,
+        actorName: operator,
+      });
+    }
+
     return count;
   },
 
@@ -356,6 +400,16 @@ export const financeService = {
       count++;
     }
 
+    if (count > 0) {
+      auditService.recordAudit({
+        action: "BillingRun",
+        module: "finance",
+        entityId: `BILL-${Date.now()}`,
+        summary: `Monthly rent billing run posted ${count} debit invoice(s).`,
+        actorName: operator,
+      });
+    }
+
     return count;
   },
 
@@ -368,6 +422,19 @@ export const financeService = {
       l.studentId === studentId ? { ...l, currentBalance: 0, status: "Closed" as const, closedAt: new Date().toISOString() } : l
     );
     localStorage.setItem(LEDGERS_KEY, JSON.stringify(updated));
+    await cloudSyncService.persistDoc("ledgers", ledger.id, {
+      ...ledger,
+      currentBalance: 0,
+      status: "Closed",
+      closedAt: new Date().toISOString(),
+    });
+    auditService.recordAudit({
+      action: "LedgerClosed",
+      module: "finance",
+      entityId: ledger.id,
+      summary: `Closed ledger for vacating resident ${ledger.studentName}.`,
+      actorName: operator,
+    });
 
     await eventBus.publish({
       eventType: "LedgerClosed",
