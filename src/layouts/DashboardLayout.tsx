@@ -4,6 +4,7 @@ import { useAuth } from "../hooks/useAuth";
 import { useTheme } from "../hooks/useTheme";
 import { useMediaQuery } from "../hooks/useMediaQuery";
 import { useNetworkStatus } from "../hooks/useNetworkStatus";
+import { migrationService } from "../services/migrationService";
 import { navigationItems } from "../constants/navigation";
 import { getDashboardRoute } from "../utils/navigation";
 import { cn } from "../utils/cn";
@@ -54,7 +55,16 @@ export const DashboardLayout: React.FC = () => {
   const { theme, setTheme } = useTheme();
   const location = useLocation();
   const navigate = useNavigate();
-  const { isOnline, isSyncing } = useNetworkStatus();
+  const { isOnline, isSyncing, syncMode, syncState, pendingWrites, lastError } = useNetworkStatus();
+  const [hasPendingMigrationReview, setHasPendingMigrationReview] = useState<boolean>(() =>
+    migrationService.hasPendingReview()
+  );
+
+  React.useEffect(() => {
+    const refreshReview = () => setHasPendingMigrationReview(migrationService.hasPendingReview());
+    window.addEventListener("hostelos_sync_status", refreshReview);
+    return () => window.removeEventListener("hostelos_sync_status", refreshReview);
+  }, []);
 
   const isDesktop = useMediaQuery("(min-width: 1024px)");
   const [isSidebarOpen, setIsSidebarOpen] = useState(true);
@@ -248,22 +258,29 @@ export const DashboardLayout: React.FC = () => {
               </div>
             )}
             
-            {/* Network Resilience Status Pill */}
+            {/* Network & Cloud Sync Resilience Status Pill */}
             <div className="flex items-center">
               {!isOnline ? (
                 <div className="flex items-center space-x-1 px-2 py-0.5 rounded-full bg-rose-500/10 text-rose-600 border border-rose-500/20 text-[10px] font-bold">
                   <WifiOff className="h-3 w-3" />
-                  <span>Offline</span>
+                  <span>Offline (Cached)</span>
+                </div>
+              ) : syncState === "error" ? (
+                <div
+                  title={lastError || "Cloud synchronization error"}
+                  className="flex items-center space-x-1 px-2 py-0.5 rounded-full bg-rose-500/10 text-rose-600 border border-rose-500/20 text-[10px] font-bold"
+                >
+                  <span>Sync Error</span>
                 </div>
               ) : isSyncing ? (
                 <div className="flex items-center space-x-1 px-2 py-0.5 rounded-full bg-amber-500/10 text-amber-600 border border-amber-500/20 text-[10px] font-bold animate-pulse">
                   <RefreshCw className="h-3 w-3 animate-spin" />
-                  <span>Syncing</span>
+                  <span>{pendingWrites > 0 ? `Syncing (${pendingWrites})` : "Syncing"}</span>
                 </div>
               ) : (
                 <div className="hidden sm:flex items-center space-x-1 px-2 py-0.5 rounded-full bg-emerald-500/10 text-emerald-600 border border-emerald-500/20 text-[10px] font-semibold">
                   <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
-                  <span>Online</span>
+                  <span>{syncMode === "cloud" ? "Cloud Synced" : "Sandbox Mode"}</span>
                 </div>
               )}
             </div>
@@ -400,6 +417,36 @@ export const DashboardLayout: React.FC = () => {
         {/* Main Work Area Container (Responsive Padding & Scroll) */}
         <main className="flex-1 overflow-y-auto p-3.5 sm:p-6 lg:p-8 pb-24 lg:pb-8 bg-neutral-50/60 dark:bg-neutral-900/20">
           <div className="max-w-7xl mx-auto space-y-6 animate-fade-in">
+            {hasPendingMigrationReview && isOwner && (
+              <div className="rounded-xl border border-amber-500/30 bg-amber-500/10 px-4 py-3 text-xs flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+                <div className="text-amber-900 dark:text-amber-200">
+                  <span className="font-bold">Local data detected alongside cloud records:</span> Review or merge preserved browser data in System Settings before clearing local storage.
+                </div>
+                <div className="flex items-center space-x-2 shrink-0">
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    className="h-7 text-xs"
+                    onClick={() => navigate("/dashboard/settings")}
+                  >
+                    Open Settings
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    className="h-7 text-xs"
+                    onClick={() => {
+                      if (user?.hostelId) {
+                        migrationService.dismissPendingReview(user.hostelId);
+                        setHasPendingMigrationReview(false);
+                      }
+                    }}
+                  >
+                    Dismiss
+                  </Button>
+                </div>
+              </div>
+            )}
             <Outlet />
           </div>
         </main>

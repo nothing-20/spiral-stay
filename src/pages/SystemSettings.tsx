@@ -1,7 +1,13 @@
-import React, { useState, useMemo } from "react";
+import React, { useState, useMemo, useEffect, useCallback } from "react";
 import { configService } from "../services/configService";
+import { cloudSyncService } from "../services/cloudSyncService";
+import { migrationService } from "../services/migrationService";
+import { backupService } from "../services/backupService";
+import { staffService } from "../services/staffService";
+import { auditService, AuditLogEntry } from "../services/auditService";
 import { useToast } from "../hooks/useToast";
 import { useDialog } from "../hooks/useDialog";
+import { useAuth } from "../hooks/useAuth";
 import { HasPermission } from "../components/HasPermission";
 import { Card, CardHeader, CardTitle, CardDescription, CardContent } from "../components/ui/Card";
 import { Button } from "../components/ui/Button";
@@ -26,19 +32,36 @@ import {
   Search, 
   FileText, 
   Globe, 
-  Home
+  Home,
+  Cloud,
+  Download,
+  Upload,
+  Copy,
+  RefreshCw,
+  ShieldCheck,
+  History
 } from "lucide-react";
 import { HostelSettings, RentPlan, MealTiming, StaffRoleConfig } from "../types/config";
+import { StaffInvite, UserProfile } from "../types/user";
 
 type SettingsTab = "profile" | "property" | "billing" | "kitchen" | "staff" | "categories" | "templates" | "system";
 
 export const SystemSettings: React.FC = () => {
   const toast = useToast();
   const dialog = useDialog();
+  const { user: currentUser } = useAuth();
+  const activeHostelId = currentUser?.hostelId || cloudSyncService.getActiveHostelId() || "mock-hostel-1";
+  const actorName = currentUser?.displayName || currentUser?.email || "Owner";
 
   const [settings, setSettings] = useState<HostelSettings | null>(() => configService.getSettings());
   const [activeTab, setActiveTab] = useState<SettingsTab>("profile");
   const [settingsSearch, setSettingsSearch] = useState("");
+  const [invites, setInvites] = useState<StaffInvite[]>([]);
+  const [staffMembers, setStaffMembers] = useState<UserProfile[]>([]);
+  const [inviteEmail, setInviteEmail] = useState("");
+  const [cloudBusy, setCloudBusy] = useState(false);
+  const [auditLogs, setAuditLogs] = useState<AuditLogEntry[]>(() => auditService.getAuditLogs());
+  const [syncStatus, setSyncStatus] = useState(() => cloudSyncService.getStatus());
 
   // CRUD Dialog controllers
   const [dialogTarget, setDialogTarget] = useState<
@@ -92,11 +115,141 @@ export const SystemSettings: React.FC = () => {
     { tab: "property" as SettingsTab, tags: "room types bed types deluxe sharing single bunks dormitory luxury window corner" },
     { tab: "billing" as SettingsTab, tags: "rent plans monthly quarterly semester late fee grace period due date deposit rules" },
     { tab: "kitchen" as SettingsTab, tags: "meals timings breakfast lunch dinner food categories vegetarian non-veg diet plans" },
-    { tab: "staff" as SettingsTab, tags: "staff roles scopes manager warden cleaner security accountant cook permissions matrix" },
+    { tab: "staff" as SettingsTab, tags: "staff roles scopes manager warden cleaner security accountant cook permissions matrix invite team access" },
     { tab: "categories" as SettingsTab, tags: "expense categories inventory categories electricity water grocer internet gas furniture stationery" },
     { tab: "templates" as SettingsTab, tags: "document templates invoice template receipt admission rent agreement html markdown" },
-    { tab: "system" as SettingsTab, tags: "preferences theme date format time language backup options whatsapp reminder alerts" },
+    { tab: "system" as SettingsTab, tags: "preferences theme date format time language backup options whatsapp reminder alerts cloud sync migration restore audit" },
   ];
+
+  const refreshCloudPanels = useCallback(async () => {
+    try {
+      const [invList, members] = await Promise.all([
+        staffService.listInvites(activeHostelId),
+        staffService.listStaffMembers(activeHostelId),
+      ]);
+      setInvites(invList);
+      setStaffMembers(members);
+      setAuditLogs(auditService.getAuditLogs());
+      setSyncStatus(cloudSyncService.getStatus());
+    } catch (err) {
+      console.error("[SETTINGS] Failed refreshing team/cloud panels:", err);
+    }
+  }, [activeHostelId]);
+
+  useEffect(() => {
+    let mounted = true;
+    Promise.all([
+      staffService.listInvites(activeHostelId),
+      staffService.listStaffMembers(activeHostelId),
+    ])
+      .then(([invList, members]) => {
+        if (!mounted) return;
+        setInvites(invList);
+        setStaffMembers(members);
+      })
+      .catch(() => undefined);
+
+    const onSyncUpdate = () => {
+      setSyncStatus(cloudSyncService.getStatus());
+      setAuditLogs(auditService.getAuditLogs());
+      setSettings(configService.getSettings());
+    };
+    window.addEventListener("hostelos_sync_status", onSyncUpdate);
+    window.addEventListener("hostelos_settings_updated", onSyncUpdate);
+    return () => {
+      mounted = false;
+      window.removeEventListener("hostelos_sync_status", onSyncUpdate);
+      window.removeEventListener("hostelos_settings_updated", onSyncUpdate);
+    };
+  }, [activeHostelId]);
+
+  const handleCreateInvite = async () => {
+    setCloudBusy(true);
+    try {
+      const created = await staffService.createInvite(
+        activeHostelId,
+        inviteEmail,
+        actorName,
+        currentUser?.uid || "owner"
+      );
+      setInviteEmail("");
+      toast.success(`Invite ${created.id} created. Share Hostel ID + Invite Code with your staff.`);
+      await refreshCloudPanels();
+    } catch (err: unknown) {
+      toast.error(err instanceof Error ? err.message : "Failed to create invite.");
+    } finally {
+      setCloudBusy(false);
+    }
+  };
+
+  const handleRevokeInvite = async (inviteCode: string) => {
+    try {
+      await staffService.revokeInvite(activeHostelId, inviteCode, actorName);
+      toast.info(`Invite ${inviteCode} revoked.`);
+      await refreshCloudPanels();
+    } catch (err: unknown) {
+      toast.error(err instanceof Error ? err.message : "Failed to revoke invite.");
+    }
+  };
+
+  const handleToggleMemberStatus = async (member: UserProfile) => {
+    const nextStatus = member.status === "disabled" ? "active" : "disabled";
+    try {
+      await staffService.updateStaffMember(member.uid, { status: nextStatus }, actorName);
+      toast.success(`Updated ${member.displayName || member.email} to ${nextStatus}.`);
+      await refreshCloudPanels();
+    } catch (err: unknown) {
+      toast.error(err instanceof Error ? err.message : "Failed to update operator status.");
+    }
+  };
+
+  const handleRunMigration = async (mode: "if-empty" | "merge") => {
+    setCloudBusy(true);
+    try {
+      const report = await migrationService.migrateLocalToCloud(activeHostelId, actorName, mode);
+      toast.success(`Migration status: ${report.status} (${report.recordsWritten} records synced).`);
+      await refreshCloudPanels();
+    } catch (err: unknown) {
+      toast.error(err instanceof Error ? err.message : "Migration failed.");
+    } finally {
+      setCloudBusy(false);
+    }
+  };
+
+  const handleExportBackup = () => {
+    const bundle = backupService.exportBackup(activeHostelId, actorName);
+    const blob = new Blob([JSON.stringify(bundle, null, 2)], { type: "application/json" });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = `hostelos-backup-${activeHostelId}-${new Date().toISOString().split("T")[0]}.json`;
+    link.click();
+    URL.revokeObjectURL(url);
+    toast.success("Backup archive downloaded.");
+    setAuditLogs(auditService.getAuditLogs());
+  };
+
+  const handleImportBackup = async (file: File) => {
+    const confirmed = await dialog.confirm({
+      title: "Restore Cloud & Local Backup",
+      message: `Restore records from '${file.name}' into Hostel ${activeHostelId}? Existing matching document IDs will be merged/updated.`,
+      confirmLabel: "Restore Backup",
+    });
+    if (!confirmed) return;
+
+    setCloudBusy(true);
+    try {
+      const text = await file.text();
+      const parsed = JSON.parse(text) as unknown;
+      const result = await backupService.restoreBackup(activeHostelId, parsed, actorName);
+      toast.success(`Restored ${result.restoredRecords} records from backup.`);
+      await refreshCloudPanels();
+    } catch (err: unknown) {
+      toast.error(err instanceof Error ? err.message : "Invalid backup file.");
+    } finally {
+      setCloudBusy(false);
+    }
+  };
 
   // Dynamic search handler matching tags to tabs
   const filteredTabs = useMemo(() => {
@@ -744,19 +897,145 @@ export const SystemSettings: React.FC = () => {
 
           {/* TAB 5: STAFF SCOPES */}
           {activeTab === "staff" && (
-            <Card className="border-border/60">
-              <CardHeader className="flex flex-row items-center justify-between pb-3">
-                <div>
-                  <CardTitle>Staff Roles & Permission Matrix</CardTitle>
-                  <CardDescription>Provision custom roles mapping them to workspace permissions.</CardDescription>
-                </div>
-                <HasPermission permission="manage:system">
-                  <Button size="sm" className="space-x-1.5 h-8" onClick={triggerAddStaffRole}>
-                    <Plus className="h-3.5 w-3.5" /> <span>Add Role</span>
-                  </Button>
-                </HasPermission>
-              </CardHeader>
-              <CardContent className="p-0">
+            <div className="space-y-6">
+              <Card className="border-border/60">
+                <CardHeader className="flex flex-row items-center justify-between pb-3">
+                  <div>
+                    <CardTitle>Staff Onboarding & Multi-Device Invites</CardTitle>
+                    <CardDescription>
+                      Issue single-use invite codes for receptionists/wardens to link their devices to this hostel.
+                    </CardDescription>
+                  </div>
+                  <div className="flex items-center gap-2 text-xs">
+                    <span className="font-mono px-2.5 py-1 rounded-md bg-neutral-100 dark:bg-neutral-800 border border-border">
+                      Hostel ID: <strong>{activeHostelId}</strong>
+                    </span>
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      className="h-7 px-2"
+                      onClick={() => {
+                        void navigator.clipboard?.writeText(activeHostelId);
+                        toast.info("Hostel ID copied.");
+                      }}
+                    >
+                      <Copy className="h-3 w-3" />
+                    </Button>
+                  </div>
+                </CardHeader>
+                <CardContent className="space-y-4">
+                  <HasPermission permission="manage:system">
+                    <div className="flex flex-col sm:flex-row gap-2 items-end">
+                      <div className="flex-1 w-full space-y-1">
+                        <Label htmlFor="invite-email">Authorized Staff Email (Optional restriction)</Label>
+                        <Input
+                          id="invite-email"
+                          type="email"
+                          placeholder="receptionist@hostel.com (leave blank for any email)"
+                          value={inviteEmail}
+                          onChange={(e) => setInviteEmail(e.target.value)}
+                        />
+                      </div>
+                      <Button size="sm" onClick={() => void handleCreateInvite()} isLoading={cloudBusy}>
+                        <Plus className="h-3.5 w-3.5 mr-1.5" /> Generate Invite Code
+                      </Button>
+                    </div>
+                  </HasPermission>
+
+                  <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 pt-2">
+                    <div className="border rounded-xl p-3 space-y-2">
+                      <div className="text-xs font-bold uppercase tracking-wider text-muted-foreground">
+                        Active & Past Invites ({invites.length})
+                      </div>
+                      {invites.length === 0 ? (
+                        <p className="text-xs text-muted-foreground py-2">No staff invites created yet.</p>
+                      ) : (
+                        <div className="space-y-2 max-h-56 overflow-y-auto">
+                          {invites.map((inv) => (
+                            <div key={inv.id} className="flex items-center justify-between p-2 rounded-lg bg-neutral-50 dark:bg-neutral-900/20 border border-border/50 text-xs">
+                              <div>
+                                <div className="font-mono font-bold text-primary">{inv.id}</div>
+                                <div className="text-[11px] text-muted-foreground">
+                                  {inv.email || "Any staff email"} • <span className="uppercase font-semibold">{inv.status}</span>
+                                </div>
+                              </div>
+                              <div className="flex items-center gap-1">
+                                <Button
+                                  size="sm"
+                                  variant="ghost"
+                                  className="h-7 px-2"
+                                  onClick={() => {
+                                    void navigator.clipboard?.writeText(`Hostel ID: ${activeHostelId}\nInvite Code: ${inv.id}`);
+                                    toast.info("Invite details copied.");
+                                  }}
+                                >
+                                  <Copy className="h-3 w-3" />
+                                </Button>
+                                {inv.status === "active" && (
+                                  <Button
+                                    size="sm"
+                                    variant="ghost"
+                                    className="h-7 text-destructive px-2"
+                                    onClick={() => void handleRevokeInvite(inv.id)}
+                                  >
+                                    Revoke
+                                  </Button>
+                                )}
+                              </div>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+
+                    <div className="border rounded-xl p-3 space-y-2">
+                      <div className="text-xs font-bold uppercase tracking-wider text-muted-foreground">
+                        Provisioned Operator Accounts ({staffMembers.length})
+                      </div>
+                      {staffMembers.length === 0 ? (
+                        <p className="text-xs text-muted-foreground py-2">Only current operator loaded.</p>
+                      ) : (
+                        <div className="space-y-2 max-h-56 overflow-y-auto">
+                          {staffMembers.map((member) => (
+                            <div key={member.uid} className="flex items-center justify-between p-2 rounded-lg bg-neutral-50 dark:bg-neutral-900/20 border border-border/50 text-xs">
+                              <div>
+                                <div className="font-semibold">{member.displayName || member.email}</div>
+                                <div className="text-[11px] text-muted-foreground">
+                                  {member.email} • {member.role} • {member.status || "active"}
+                                </div>
+                              </div>
+                              {member.uid !== currentUser?.uid && (
+                                <Button
+                                  size="sm"
+                                  variant="outline"
+                                  className="h-7 text-[11px]"
+                                  onClick={() => void handleToggleMemberStatus(member)}
+                                >
+                                  {member.status === "disabled" ? "Enable" : "Disable"}
+                                </Button>
+                              )}
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                </CardContent>
+              </Card>
+
+              <Card className="border-border/60">
+                <CardHeader className="flex flex-row items-center justify-between pb-3">
+                  <div>
+                    <CardTitle>Staff Roles & Permission Matrix</CardTitle>
+                    <CardDescription>Provision custom roles mapping them to workspace permissions.</CardDescription>
+                  </div>
+                  <HasPermission permission="manage:system">
+                    <Button size="sm" className="space-x-1.5 h-8" onClick={triggerAddStaffRole}>
+                      <Plus className="h-3.5 w-3.5" /> <span>Add Role</span>
+                    </Button>
+                  </HasPermission>
+                </CardHeader>
+                <CardContent className="p-0">
                 <Table>
                   <TableHeader>
                     <TableRow>
@@ -796,6 +1075,7 @@ export const SystemSettings: React.FC = () => {
                 </Table>
               </CardContent>
             </Card>
+            </div>
           )}
 
           {/* TAB 6: CATEGORIES */}
@@ -897,6 +1177,103 @@ export const SystemSettings: React.FC = () => {
           {/* TAB 8: ALERTS & PREFERENCES */}
           {activeTab === "system" && (
             <div className="space-y-6">
+              {/* Cloud Sync, Migration & Backup Card */}
+              <Card className="border-border/60">
+                <CardHeader className="flex flex-row items-center justify-between pb-3">
+                  <div>
+                    <CardTitle className="flex items-center gap-2">
+                      <Cloud className="h-4 w-4 text-primary" />
+                      <span>Cloud Sync, Migration & Backup Vault</span>
+                    </CardTitle>
+                    <CardDescription>
+                      Manage Firestore synchronization, migrate browser data safely, or export/restore full JSON snapshots.
+                    </CardDescription>
+                  </div>
+                  <Button size="sm" variant="outline" className="h-8" onClick={() => void refreshCloudPanels()}>
+                    <RefreshCw className="h-3.5 w-3.5 mr-1.5" /> Refresh
+                  </Button>
+                </CardHeader>
+                <CardContent className="space-y-4 text-xs">
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                    <div className="p-3 rounded-lg border bg-neutral-50/40 dark:bg-neutral-900/20">
+                      <div className="text-[10px] text-muted-foreground uppercase font-bold">Backend Mode</div>
+                      <div className="font-semibold mt-0.5 uppercase">{syncStatus.mode}</div>
+                    </div>
+                    <div className="p-3 rounded-lg border bg-neutral-50/40 dark:bg-neutral-900/20">
+                      <div className="text-[10px] text-muted-foreground uppercase font-bold">Sync State</div>
+                      <div className="font-semibold mt-0.5 uppercase">{syncStatus.syncState}</div>
+                    </div>
+                    <div className="p-3 rounded-lg border bg-neutral-50/40 dark:bg-neutral-900/20">
+                      <div className="text-[10px] text-muted-foreground uppercase font-bold">Local Records</div>
+                      <div className="font-semibold mt-0.5">{migrationService.getLocalRecordCount()}</div>
+                    </div>
+                    <div className="p-3 rounded-lg border bg-neutral-50/40 dark:bg-neutral-900/20">
+                      <div className="text-[10px] text-muted-foreground uppercase font-bold">Active Listeners</div>
+                      <div className="font-semibold mt-0.5">{syncStatus.activeListeners}</div>
+                    </div>
+                  </div>
+
+                  <div className="flex flex-wrap gap-2 pt-1">
+                    <Button size="sm" variant="outline" onClick={handleExportBackup}>
+                      <Download className="h-3.5 w-3.5 mr-1.5" /> Export Full JSON Backup
+                    </Button>
+                    <HasPermission permission="manage:system">
+                      <label className="inline-flex items-center h-8 px-3 rounded-md border border-border bg-background text-xs font-semibold cursor-pointer hover:bg-neutral-50">
+                        <Upload className="h-3.5 w-3.5 mr-1.5" /> Restore JSON Backup
+                        <input
+                          type="file"
+                          accept=".json,application/json"
+                          className="hidden"
+                          onChange={(e) => {
+                            const f = e.target.files?.[0];
+                            if (f) void handleImportBackup(f);
+                            e.target.value = "";
+                          }}
+                        />
+                      </label>
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        disabled={cloudBusy}
+                        onClick={() => void handleRunMigration("merge")}
+                      >
+                        <ShieldCheck className="h-3.5 w-3.5 mr-1.5" /> Merge Local Records to Cloud
+                      </Button>
+                    </HasPermission>
+                  </div>
+                </CardContent>
+              </Card>
+
+              {/* Audit Trail Viewer */}
+              <Card className="border-border/60">
+                <CardHeader>
+                  <CardTitle className="flex items-center gap-2">
+                    <History className="h-4 w-4 text-primary" />
+                    <span>Financial & Admin Audit Log ({auditLogs.length})</span>
+                  </CardTitle>
+                  <CardDescription>Immutable server-synced history of sensitive financial, document, and access changes.</CardDescription>
+                </CardHeader>
+                <CardContent>
+                  {auditLogs.length === 0 ? (
+                    <p className="text-xs text-muted-foreground">No audit entries recorded yet.</p>
+                  ) : (
+                    <div className="max-h-60 overflow-y-auto divide-y border rounded-xl">
+                      {auditLogs.slice(0, 25).map((entry) => (
+                        <div key={entry.id} className="p-2.5 text-xs flex flex-col sm:flex-row sm:items-center sm:justify-between gap-1">
+                          <div>
+                            <span className="font-bold text-primary mr-2">{entry.action}</span>
+                            <span className="text-foreground">{entry.summary}</span>
+                          </div>
+                          <span className="text-[11px] font-mono text-muted-foreground shrink-0">
+                            {entry.actorName} • {new Date(entry.timestamp).toLocaleString()}
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </CardContent>
+              </Card>
+
               {/* Preferences Card */}
               <Card className="border-border/60">
                 <CardHeader>

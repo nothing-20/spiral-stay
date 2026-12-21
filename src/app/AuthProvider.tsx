@@ -1,11 +1,14 @@
 import React, { createContext, useContext, useEffect, useState } from 'react';
 import { onAuthStateChanged, signOut, User as FirebaseUser } from 'firebase/auth';
-import { doc, getDoc, setDoc } from 'firebase/firestore';
+import { doc, getDoc, updateDoc } from 'firebase/firestore';
 import { auth, db, isFirebaseConfigured } from '../firebase/config';
 import { UserProfile, UserRole } from '../types/user';
+import { cloudSyncService } from '../services/cloudSyncService';
+import { migrationService } from '../services/migrationService';
 
 const MOCK_USER_KEY = 'hostelos_mock_user';
 const MOCK_ACCOUNTS_KEY = 'hostelos_mock_accounts';
+export const REGISTRATION_LOCK_KEY = 'hostelos_registration_in_progress';
 
 export interface MockAccountRecord {
   uid: string;
@@ -111,6 +114,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     setUser(profile);
     if (isMockMode) {
       localStorage.setItem(MOCK_USER_KEY, JSON.stringify(profile));
+    } else if (profile.hostelId && cloudSyncService.getActiveHostelId() !== profile.hostelId) {
+      cloudSyncService.startRealtimeSync(profile.hostelId, profile.uid, profile.role);
     }
   };
 
@@ -129,8 +134,13 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   const logout = async () => {
     try {
+      cloudSyncService.stopRealtimeSync();
+      if (!isMockMode) {
+        cloudSyncService.clearLocalTenantCache();
+      }
       localStorage.removeItem(MOCK_USER_KEY);
       localStorage.removeItem('pending_registration_role');
+      localStorage.removeItem(REGISTRATION_LOCK_KEY);
       Object.keys(localStorage).forEach((key) => {
         if (key.startsWith('role_')) {
           localStorage.removeItem(key);
@@ -153,35 +163,68 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }
 
     const firestore = db;
-    const unsubscribe = onAuthStateChanged(auth, async (firebaseUser: FirebaseUser | null) => {
+    const firebaseAuth = auth;
+    const unsubscribe = onAuthStateChanged(firebaseAuth, async (firebaseUser: FirebaseUser | null) => {
       setAuthError(null);
       if (firebaseUser) {
         setProfileLoading(true);
         try {
           const userDocRef = doc(firestore, 'users', firebaseUser.uid);
-          const userDoc = await getDoc(userDocRef);
+          let userDoc = await getDoc(userDocRef);
 
-          if (userDoc.exists()) {
-            const profileData = userDoc.data() as Omit<UserProfile, 'uid'>;
-            const role = normalizeRole(profileData.role);
-            setUser({
-              uid: firebaseUser.uid,
-              ...profileData,
-              role,
-            });
-          } else {
-            const pendingRole = localStorage.getItem('pending_registration_role');
-            const initialRole = normalizeRole(pendingRole);
-            const newProfile: UserProfile = {
-              uid: firebaseUser.uid,
-              email: firebaseUser.email || '',
-              role: initialRole,
-              displayName: firebaseUser.displayName || firebaseUser.email?.split('@')[0] || 'Staff Member',
-              createdAt: new Date().toISOString(),
-            };
-            await setDoc(userDocRef, newProfile, { merge: true });
-            setUser(newProfile);
+          // If registration batch is actively committing, wait briefly for users/{uid}
+          if (!userDoc.exists() && localStorage.getItem(REGISTRATION_LOCK_KEY) === '1') {
+            for (let attempt = 0; attempt < 8; attempt += 1) {
+              await new Promise((resolve) => setTimeout(resolve, 250));
+              userDoc = await getDoc(userDocRef);
+              if (userDoc.exists()) break;
+            }
           }
+
+          if (!userDoc.exists()) {
+            cloudSyncService.stopRealtimeSync();
+            await signOut(firebaseAuth);
+            setAuthError(
+              'No hostel membership profile was found for this account. Please register a new Hostel/PG or sign up with a staff invite code.'
+            );
+            setUser(null);
+            return;
+          }
+
+          const profileData = userDoc.data() as Omit<UserProfile, 'uid'>;
+          if (profileData.status === 'disabled') {
+            cloudSyncService.stopRealtimeSync();
+            await signOut(firebaseAuth);
+            setAuthError('This operator account has been disabled by the hostel owner.');
+            setUser(null);
+            return;
+          }
+
+          const role = normalizeRole(profileData.role);
+          const resolvedProfile: UserProfile = {
+            uid: firebaseUser.uid,
+            ...profileData,
+            role,
+          };
+
+          if (resolvedProfile.hostelId) {
+            await migrationService.inspectAndAutoMigrate(
+              resolvedProfile.hostelId,
+              resolvedProfile.displayName || resolvedProfile.email,
+              resolvedProfile.role
+            );
+            cloudSyncService.startRealtimeSync(
+              resolvedProfile.hostelId,
+              resolvedProfile.uid,
+              resolvedProfile.role
+            );
+          }
+
+          updateDoc(userDocRef, { lastLogin: new Date().toISOString() }).catch(() => {
+            // Non-critical login timestamp update
+          });
+
+          setUser(resolvedProfile);
           localStorage.removeItem('pending_registration_role');
         } catch (err) {
           console.error('[AUTH] Error loading profile from Firestore:', err);
@@ -194,6 +237,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
           setLoading(false);
         }
       } else {
+        cloudSyncService.stopRealtimeSync();
         setUser(null);
         setLoading(false);
         setProfileLoading(false);

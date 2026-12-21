@@ -4,6 +4,7 @@ import { studentService } from "../services/studentService";
 import { financeService } from "../services/financeService";
 import { inventoryService } from "../services/inventoryService";
 import { eventBus } from "../services/eventBus";
+import { opsTaskService, OpsTaskItem } from "../services/opsTaskService";
 import { useToast } from "../hooks/useToast";
 import { HasPermission } from "../components/HasPermission";
 import { Card, CardHeader, CardTitle, CardDescription, CardContent } from "../components/ui/Card";
@@ -29,36 +30,12 @@ import {
 import { Student } from "../types/student";
 import { InventoryItem } from "../types/inventory";
 
-interface TaskItem {
-  id: string;
-  title: string;
-  dueDate: string;
-  priority: "High" | "Medium" | "Low";
-  completed: boolean;
-  notes?: string;
-}
-
-const TASKS_KEY = "hostelos_db_ops_tasks";
-
-const SEED_TASKS: TaskItem[] = [
-  { id: "TSK-01", title: "Collect pending Aadhaar docs from Arun Singh", dueDate: "2026-07-17", priority: "High", completed: false, notes: "Contact via WhatsApp." },
-  { id: "TSK-02", title: "Verify kitchen detergent stock levels", dueDate: "2026-07-16", priority: "Medium", completed: false },
-  { id: "TSK-03", title: "Audit Room 102 water taps", dueDate: "2026-07-18", priority: "Low", completed: false }
-];
-
 export const OperationsDashboard: React.FC = () => {
   const toast = useToast();
 
   const [students, setStudents] = useState<Student[]>(() => studentService.getStudents());
   const [inventoryItems, setInventoryItems] = useState<InventoryItem[]>(() => inventoryService.getItems());
-  const [tasks, setTasks] = useState<TaskItem[]>(() => {
-    const stored = localStorage.getItem(TASKS_KEY);
-    if (stored) {
-      return JSON.parse(stored) as TaskItem[];
-    }
-    localStorage.setItem(TASKS_KEY, JSON.stringify(SEED_TASKS));
-    return SEED_TASKS;
-  });
+  const [tasks, setTasks] = useState<OpsTaskItem[]>(() => opsTaskService.getTasks());
   
   // Work queue selector state
   const [activeQueueTab, setActiveQueueTab] = useState<"admissions" | "docs" | "dues" | "stocks">("admissions");
@@ -78,15 +55,7 @@ export const OperationsDashboard: React.FC = () => {
   const loadData = () => {
     setStudents(studentService.getStudents());
     setInventoryItems(inventoryService.getItems());
-    
-    // load tasks
-    const stored = localStorage.getItem(TASKS_KEY);
-    if (stored) {
-      setTasks(JSON.parse(stored));
-    } else {
-      localStorage.setItem(TASKS_KEY, JSON.stringify(SEED_TASKS));
-      setTasks(SEED_TASKS);
-    }
+    setTasks(opsTaskService.getTasks());
   };
 
   useEffect(() => {
@@ -138,31 +107,24 @@ export const OperationsDashboard: React.FC = () => {
 
   // Handle task complete checkoff
   const toggleTask = (taskId: string) => {
-    const updated = tasks.map((t) => (t.id === taskId ? { ...t, completed: !t.completed } : t));
-    setTasks(updated);
-    localStorage.setItem(TASKS_KEY, JSON.stringify(updated));
+    setTasks(opsTaskService.toggleTask(taskId));
     toast.success("Task status updated.");
   };
 
   const handleDeleteTask = (taskId: string) => {
-    const updated = tasks.filter(t => t.id !== taskId);
-    setTasks(updated);
-    localStorage.setItem(TASKS_KEY, JSON.stringify(updated));
+    setTasks(opsTaskService.deleteTask(taskId));
     toast.success("Task deleted.");
   };
 
   const handleAddTask = () => {
     if (!taskTitle) return;
-    const newTask: TaskItem = {
-      id: `TSK-${Math.floor(Math.random() * 900) + 100}`,
+    opsTaskService.addTask({
       title: taskTitle,
       dueDate: taskDueDate,
       priority: taskPriority,
       completed: false,
-    };
-    const updated = [...tasks, newTask];
-    setTasks(updated);
-    localStorage.setItem(TASKS_KEY, JSON.stringify(updated));
+    });
+    setTasks(opsTaskService.getTasks());
     setIsTaskModalOpen(false);
     setTaskTitle("");
     toast.success("Operational task created.");
