@@ -1,0 +1,320 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function userDocPath(uid) {
+      return /databases/$(database)/documents/users/$(uid);
+    }
+
+    function hasProfile() {
+      return isSignedIn() && exists(userDocPath(request.auth.uid));
+    }
+
+    function currentUser() {
+      return get(userDocPath(request.auth.uid)).data;
+    }
+
+    function isActiveMember(hostelId) {
+      return hasProfile()
+        && currentUser().hostelId == hostelId
+        && (!('status' in currentUser()) || currentUser().status == 'active');
+    }
+
+    function isOwner(hostelId) {
+      return isActiveMember(hostelId)
+        && (currentUser().role == 'owner' || currentUser().role == 'super_admin');
+    }
+
+    function isOpsOrOwner(hostelId) {
+      return isActiveMember(hostelId)
+        && (currentUser().role in ['owner', 'super_admin', 'operations']);
+    }
+
+    function validInvite(hostelId, inviteCode) {
+      let invitePath = /databases/$(database)/documents/hostels/$(hostelId)/invites/$(inviteCode);
+      return exists(invitePath)
+        && get(invitePath).data.status == 'active'
+        && (!('email' in get(invitePath).data)
+            || get(invitePath).data.email == ''
+            || (request.auth.token.email is string
+                && get(invitePath).data.email.lower() == request.auth.token.email.lower()));
+    }
+
+    // =========================================================
+    // USER PROFILES (users/{uid})
+    // =========================================================
+    match /users/{uid} {
+      allow get: if isSignedIn() && (
+        request.auth.uid == uid
+        || (hasProfile() && isOwner(resource.data.hostelId))
+      );
+
+      allow list: if isSignedIn() && hasProfile() && isOwner(resource.data.hostelId);
+
+      // Account creation:
+      // 1) Owner atomically creating a brand-new hostel in the same batch
+      // 2) Staff joining an existing hostel while atomically redeeming an active invite
+      allow create: if isSignedIn()
+        && request.auth.uid == uid
+        && request.resource.data.uid == uid
+        && request.resource.data.hostelId is string
+        && request.resource.data.hostelId.size() > 0
+        && (
+          (
+            request.resource.data.role == 'owner'
+            && !exists(/databases/$(database)/documents/hostels/$(request.resource.data.hostelId))
+            && existsAfter(/databases/$(database)/documents/hostels/$(request.resource.data.hostelId))
+            && getAfter(/databases/$(database)/documents/hostels/$(request.resource.data.hostelId)).data.ownerUid == request.auth.uid
+          )
+          || (
+            request.resource.data.role == 'operations'
+            && 'inviteCode' in request.resource.data
+            && request.resource.data.inviteCode is string
+            && validInvite(request.resource.data.hostelId, request.resource.data.inviteCode)
+            && getAfter(/databases/$(database)/documents/hostels/$(request.resource.data.hostelId)/invites/$(request.resource.data.inviteCode)).data.status == 'redeemed'
+          )
+        );
+
+      // Self-updates CANNOT change role, hostelId, uid, or status.
+      // Only the hostel owner can update staff roles/status within the same hostel.
+      allow update: if isSignedIn() && (
+        (
+          request.auth.uid == uid
+          && request.resource.data.uid == resource.data.uid
+          && request.resource.data.role == resource.data.role
+          && request.resource.data.hostelId == resource.data.hostelId
+          && (!('status' in resource.data) || request.resource.data.status == resource.data.status)
+        )
+        || (
+          isOwner(resource.data.hostelId)
+          && request.resource.data.hostelId == resource.data.hostelId
+          && request.resource.data.uid == resource.data.uid
+          && request.resource.data.role in ['owner', 'operations', 'kitchen', 'waiter']
+        )
+      );
+
+      allow delete: if false;
+    }
+
+    // =========================================================
+    // MULTI-TENANT HOSTEL ROOT (hostels/{hostelId})
+    // =========================================================
+    match /hostels/{hostelId} {
+      allow get: if isActiveMember(hostelId);
+      allow list: if false;
+
+      // Only authenticated owner creating a new hostel root
+      allow create: if isSignedIn()
+        && request.resource.data.ownerUid == request.auth.uid
+        && request.resource.data.id == hostelId;
+
+      allow update: if isOwner(hostelId)
+        && request.resource.data.id == resource.data.id
+        && request.resource.data.ownerUid == resource.data.ownerUid;
+
+      allow delete: if false;
+
+      // -------------------------------------------------------
+      // STAFF INVITES (hostels/{hostelId}/invites/{inviteCode})
+      // -------------------------------------------------------
+      match /invites/{inviteCode} {
+        allow get: if isSignedIn() && (
+          isOwner(hostelId)
+          || (
+            resource.data.status == 'active'
+            && (!('email' in resource.data)
+                || resource.data.email == ''
+                || (request.auth.token.email is string
+                    && resource.data.email.lower() == request.auth.token.email.lower()))
+          )
+        );
+        allow list: if isOwner(hostelId);
+        allow create, delete: if isOwner(hostelId);
+        allow update: if isOwner(hostelId)
+          || (
+            isSignedIn()
+            && resource.data.status == 'active'
+            && request.resource.data.status == 'redeemed'
+            && request.resource.data.redeemedByUid == request.auth.uid
+            && (!('email' in resource.data)
+                || resource.data.email == ''
+                || (request.auth.token.email is string
+                    && resource.data.email.lower() == request.auth.token.email.lower()))
+          );
+      }
+
+      // -------------------------------------------------------
+      // FINANCIAL TRANSACTIONS (APPEND-ONLY & ROLE-RESTRICTED)
+      // -------------------------------------------------------
+      match /transactions/{txnId} {
+        allow read: if isOpsOrOwner(hostelId);
+
+        // Owner can post any valid transaction (credits, debits, adjustments, refunds, billing).
+        // Operations/Receptionist can ONLY post positive payment Credits (Monthly Rent / Security Deposit).
+        allow create: if isOpsOrOwner(hostelId)
+          && request.resource.data.amount is number
+          && request.resource.data.amount > 0
+          && (
+            isOwner(hostelId)
+            || (
+              request.resource.data.type == 'Credit'
+              && request.resource.data.category in ['Monthly Rent', 'Security Deposit']
+            )
+          );
+
+        // Financial transactions are immutable audit records
+        allow update, delete: if false;
+      }
+
+      // -------------------------------------------------------
+      // RESIDENT LEDGERS
+      // -------------------------------------------------------
+      match /ledgers/{ledgerId} {
+        allow read: if isOpsOrOwner(hostelId);
+        allow create, update: if isOpsOrOwner(hostelId)
+          && request.resource.data.currentBalance is number
+          && request.resource.data.currentBalance >= 0;
+        allow delete: if false;
+      }
+
+      // -------------------------------------------------------
+      // IMMUTABLE AUDIT LOGS
+      // -------------------------------------------------------
+      match /auditLogs/{auditId} {
+        allow read: if isOwner(hostelId);
+        allow create: if isOpsOrOwner(hostelId)
+          && request.resource.data.actorUid == request.auth.uid;
+        allow update, delete: if false;
+      }
+
+      // -------------------------------------------------------
+      // OWNER-ONLY CONFIGURATION, AUTOMATION, EVENTS & BACKUPS
+      // -------------------------------------------------------
+      match /settings/{docId} {
+        // Ops needs read access to rent plans, room types, meal timings for admissions/kitchen
+        allow read: if isOpsOrOwner(hostelId);
+        allow write: if isOwner(hostelId);
+      }
+
+      match /customizations/{docId} {
+        allow read: if isOpsOrOwner(hostelId);
+        allow write: if isOwner(hostelId);
+      }
+
+      match /automationRules/{ruleId} {
+        allow read: if isOpsOrOwner(hostelId);
+        allow write: if isOwner(hostelId);
+      }
+
+      match /automationLogs/{logId} {
+        allow read: if isOwner(hostelId);
+        allow create: if isOpsOrOwner(hostelId);
+        allow update, delete: if false;
+      }
+
+      match /events/{eventId} {
+        allow read: if isOwner(hostelId);
+        allow create: if isOpsOrOwner(hostelId);
+        allow update, delete: if false;
+      }
+
+      match /backups/{backupId} {
+        allow read, write: if isOwner(hostelId);
+      }
+
+      // -------------------------------------------------------
+      // DOCUMENTS VAULT (Verification & Delete are Owner-Only)
+      // -------------------------------------------------------
+      match /documents/{docId} {
+        allow read, create: if isOpsOrOwner(hostelId);
+        allow update: if isOwner(hostelId)
+          || (
+            isOpsOrOwner(hostelId)
+            && request.resource.data.verificationStatus == 'Pending'
+          );
+        allow delete: if isOwner(hostelId);
+      }
+
+      // -------------------------------------------------------
+      // DAILY OPERATIONS COLLECTIONS (Residents, Property, Kitchen, Workflows)
+      // -------------------------------------------------------
+      match /students/{studentId} {
+        allow read, create, update: if isOpsOrOwner(hostelId);
+        allow delete: if isOwner(hostelId);
+      }
+
+      match /buildings/{buildingId} {
+        allow read, create, update: if isOpsOrOwner(hostelId);
+        allow delete: if isOwner(hostelId);
+      }
+
+      match /floors/{floorId} {
+        allow read, create, update: if isOpsOrOwner(hostelId);
+        allow delete: if isOwner(hostelId);
+      }
+
+      match /wings/{wingId} {
+        allow read, create, update: if isOpsOrOwner(hostelId);
+        allow delete: if isOwner(hostelId);
+      }
+
+      match /rooms/{roomId} {
+        allow read, create, update: if isOpsOrOwner(hostelId);
+        allow delete: if isOwner(hostelId);
+      }
+
+      match /beds/{bedId} {
+        allow read, create, update: if isOpsOrOwner(hostelId);
+        allow delete: if isOwner(hostelId);
+      }
+
+      match /inventoryItems/{itemId} {
+        allow read, create, update: if isOpsOrOwner(hostelId);
+        allow delete: if isOwner(hostelId);
+      }
+
+      match /suppliers/{supplierId} {
+        allow read, create, update: if isOpsOrOwner(hostelId);
+        allow delete: if isOwner(hostelId);
+      }
+
+      match /consumptionLogs/{recordId} {
+        allow read, create: if isOpsOrOwner(hostelId);
+        allow update, delete: if isOwner(hostelId);
+      }
+
+      match /wasteLogs/{recordId} {
+        allow read, create: if isOpsOrOwner(hostelId);
+        allow update, delete: if isOwner(hostelId);
+      }
+
+      match /workflowInstances/{instanceId} {
+        allow read, create, update, delete: if isOpsOrOwner(hostelId);
+      }
+
+      match /timelineEvents/{eventId} {
+        allow read, create: if isOpsOrOwner(hostelId);
+        allow update, delete: if isOwner(hostelId);
+      }
+
+      match /opsTasks/{taskId} {
+        allow read, create, update, delete: if isOpsOrOwner(hostelId);
+      }
+
+      match /sopTemplates/{tplId} {
+        allow read: if isOpsOrOwner(hostelId);
+        allow write: if isOwner(hostelId);
+      }
+
+      match /sopInstances/{instId} {
+        allow read, create, update: if isOpsOrOwner(hostelId);
+        allow delete: if isOwner(hostelId);
+      }
+    }
+  }
+}

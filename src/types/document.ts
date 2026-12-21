@@ -32,6 +32,9 @@ export interface DocVersion {
   fileSize: string;
   uploadedAt: string;
   uploadedBy: string;
+  downloadURL?: string;
+  storagePath?: string;
+  mimeType?: string;
 }
 
 export interface HostelDocument {
@@ -43,6 +46,9 @@ export interface HostelDocument {
   type: DocCategory | string; // support custom types
   fileName: string;
   fileSize: string;
+  downloadURL?: string;
+  storagePath?: string;
+  mimeType?: string;
   uploadedAt: string;
   uploadedBy: string;
   verificationStatus: "Pending" | "Verified" | "Rejected";
