@@ -22,7 +22,7 @@ export interface WorkflowInstance {
   name: string;
   currentStepIndex: number;
   status: WorkflowStatus;
-  data: Record<string, any>; // Persistent form storage for resuming
+  data: Record<string, unknown>; // Persistent form storage for resuming
   startedAt: string;
   updatedAt: string;
   operator: string;

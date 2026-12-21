@@ -89,12 +89,22 @@ const normalizeRole = (role: unknown): UserRole => {
 };
 
 export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
-  const [user, setUser] = useState<UserProfile | null>(null);
-  const [loading, setLoading] = useState<boolean>(true);
+  const isMockMode = !isFirebaseConfigured;
+
+  const [user, setUser] = useState<UserProfile | null>(() => {
+    if (!isMockMode) return null;
+    try {
+      const stored = localStorage.getItem(MOCK_USER_KEY);
+      if (!stored) return null;
+      const parsed = JSON.parse(stored) as UserProfile;
+      return { ...parsed, role: normalizeRole(parsed.role) };
+    } catch {
+      return null;
+    }
+  });
+  const [loading, setLoading] = useState<boolean>(() => !isMockMode);
   const [profileLoading, setProfileLoading] = useState<boolean>(false);
   const [authError, setAuthError] = useState<string | null>(null);
-
-  const isMockMode = !isFirebaseConfigured;
 
   const setSessionUser = (profile: UserProfile) => {
     setAuthError(null);
@@ -139,18 +149,6 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   useEffect(() => {
     if (isMockMode || !auth || !db) {
-      try {
-        const stored = localStorage.getItem(MOCK_USER_KEY);
-        if (stored) {
-          const parsed = JSON.parse(stored) as UserProfile;
-          setUser({ ...parsed, role: normalizeRole(parsed.role) });
-        } else {
-          setUser(null);
-        }
-      } catch {
-        setUser(null);
-      }
-      setLoading(false);
       return;
     }
 

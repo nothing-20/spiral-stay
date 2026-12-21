@@ -25,7 +25,7 @@ import { HostelEvent, HostelEventType } from "../types/event";
 export const EventConsole: React.FC = () => {
   const toast = useToast();
 
-  const [history, setHistory] = useState<HostelEvent[]>([]);
+  const [history, setHistory] = useState<HostelEvent[]>(() => eventBus.getEventHistory());
   const [selectedEventId, setSelectedEventId] = useState<string | null>(null);
 
   // Filters
@@ -47,7 +47,6 @@ export const EventConsole: React.FC = () => {
   };
 
   useEffect(() => {
-    loadHistory();
     // Add custom listener for live updates
     const handleEventUpdate = () => {
       loadHistory();
@@ -96,10 +95,10 @@ export const EventConsole: React.FC = () => {
       toast.warning("Summary and Entity ID are required.");
       return;
     }
-    let parsedPayload = {};
+    let parsedPayload: Record<string, unknown>;
     try {
-      parsedPayload = JSON.parse(pubPayload);
-    } catch (e) {
+      parsedPayload = JSON.parse(pubPayload) as Record<string, unknown>;
+    } catch {
       toast.error("Invalid JSON formatted payload text.");
       return;
     }
@@ -120,7 +119,7 @@ export const EventConsole: React.FC = () => {
       setPubEntityId("");
       setPubPayload('{\n  "demo": true,\n  "notes": "Simulated event payload"\n}');
       loadHistory();
-    } catch (err) {
+    } catch {
       toast.error("Failed to publish event onto system bus.");
     }
   };

@@ -19,24 +19,25 @@ import {
   Wrench, 
   ArrowRight
 } from "lucide-react";
-import { Room, Bed as PropertyBed, BedStatus } from "../types/property";
+import { Building, Floor, Room, Bed as PropertyBed, BedStatus } from "../types/property";
 import { Student } from "../types/student";
+import { TimelineEvent } from "../types/workflow";
 
 export const DigitalTwin: React.FC = () => {
   const navigate = useNavigate();
 
   // Active Building Selection
-  const [selectedBldId, setSelectedBldId] = useState("");
+  const [selectedBldId, setSelectedBldId] = useState(() => propertyService.getBuildings()[0]?.id ?? "");
   const [activeRoomId, setActiveRoomId] = useState<string | null>(null);
   const [selectedBedId, setSelectedBedId] = useState<string | null>(null);
 
   // Storage data state
-  const [buildings, setBuildings] = useState<any[]>([]);
-  const [floors, setFloors] = useState<any[]>([]);
-  const [rooms, setRooms] = useState<Room[]>([]);
-  const [beds, setBeds] = useState<PropertyBed[]>([]);
-  const [students, setStudents] = useState<Student[]>([]);
-  const [timeline, setTimeline] = useState<any[]>([]);
+  const [buildings, setBuildings] = useState<Building[]>(() => propertyService.getBuildings());
+  const [floors, setFloors] = useState<Floor[]>(() => propertyService.getFloors());
+  const [rooms, setRooms] = useState<Room[]>(() => propertyService.getRooms());
+  const [beds, setBeds] = useState<PropertyBed[]>(() => propertyService.getBeds());
+  const [students, setStudents] = useState<Student[]>(() => studentService.getStudents());
+  const [timeline, setTimeline] = useState<TimelineEvent[]>(() => workflowService.getTimeline());
 
   const loadData = () => {
     const bldList = propertyService.getBuildings();
@@ -53,7 +54,6 @@ export const DigitalTwin: React.FC = () => {
   };
 
   useEffect(() => {
-    loadData();
     const handleEventUpdate = () => {
       loadData();
     };

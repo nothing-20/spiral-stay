@@ -6,14 +6,14 @@ import { Button } from "../../ui/Button";
 export interface TableWidgetColumn {
   key: string;
   header: string;
-  render?: (row: any) => React.ReactNode;
+  render?: (row: Record<string, unknown>) => React.ReactNode;
 }
 
 export interface TableWidgetProps {
   title: string;
   description?: string;
   columns: TableWidgetColumn[];
-  data: any[];
+  data: Record<string, unknown>[];
   actionLabel?: string;
   onAction?: () => void;
 }
@@ -63,7 +63,7 @@ export const TableWidget: React.FC<TableWidgetProps> = ({
                   <tr key={rowIdx} className="hover:bg-neutral-50/30 dark:hover:bg-neutral-900/10 transition-colors">
                     {columns.map((col, colIdx) => (
                       <td key={colIdx} className="py-3.5 px-6 first:pl-6 last:pr-6 text-xs font-medium">
-                        {col.render ? col.render(row) : row[col.key]}
+                        {col.render ? col.render(row) : String(row[col.key] ?? "")}
                       </td>
                     ))}
                   </tr>

@@ -34,7 +34,7 @@ export const OwnerDashboard: React.FC = () => {
 
   // State buffers
   const [renderCount, setRenderCount] = useState(0);
-  const [liveEvents, setLiveEvents] = useState<HostelEvent[]>([]);
+  const [liveEvents, setLiveEvents] = useState<HostelEvent[]>(() => eventBus.getEventHistory().slice(0, 8));
   const [activeTab, setActiveTab] = useState<"overview" | "alerts" | "activity">("overview");
 
   // Drill-down bottom sheets
@@ -51,7 +51,6 @@ export const OwnerDashboard: React.FC = () => {
   };
 
   useEffect(() => {
-    loadDashboard();
     const handleEventUpdate = () => {
       loadDashboard();
       setRenderCount(c => c + 1);
@@ -240,8 +239,8 @@ export const OwnerDashboard: React.FC = () => {
       setCollectAmount(0);
       setCollectNotes("");
       setRenderCount(c => c + 1);
-    } catch (err: any) {
-      toast.error(err.message || "Failed to record payment.");
+    } catch (err: unknown) {
+      toast.error(err instanceof Error ? err.message : "Failed to record payment.");
     }
   };
 

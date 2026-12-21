@@ -49,9 +49,16 @@ const SEED_TASKS: TaskItem[] = [
 export const OperationsDashboard: React.FC = () => {
   const toast = useToast();
 
-  const [students, setStudents] = useState<Student[]>([]);
-  const [inventoryItems, setInventoryItems] = useState<InventoryItem[]>([]);
-  const [tasks, setTasks] = useState<TaskItem[]>([]);
+  const [students, setStudents] = useState<Student[]>(() => studentService.getStudents());
+  const [inventoryItems, setInventoryItems] = useState<InventoryItem[]>(() => inventoryService.getItems());
+  const [tasks, setTasks] = useState<TaskItem[]>(() => {
+    const stored = localStorage.getItem(TASKS_KEY);
+    if (stored) {
+      return JSON.parse(stored) as TaskItem[];
+    }
+    localStorage.setItem(TASKS_KEY, JSON.stringify(SEED_TASKS));
+    return SEED_TASKS;
+  });
   
   // Work queue selector state
   const [activeQueueTab, setActiveQueueTab] = useState<"admissions" | "docs" | "dues" | "stocks">("admissions");
@@ -83,7 +90,6 @@ export const OperationsDashboard: React.FC = () => {
   };
 
   useEffect(() => {
-    loadData();
     const handleEventUpdate = () => {
       loadData();
     };
@@ -186,7 +192,7 @@ export const OperationsDashboard: React.FC = () => {
       toast.success("Dues payment collected.");
       setIsPayModalOpen(false);
       loadData();
-    } catch (err) {
+    } catch {
       toast.error("Payment posting failed.");
     }
   };
@@ -538,7 +544,7 @@ export const OperationsDashboard: React.FC = () => {
               <select
                 id="tsk-priority"
                 value={taskPriority}
-                onChange={(e) => setTaskPriority(e.target.value as any)}
+                onChange={(e) => setTaskPriority(e.target.value as "High" | "Medium" | "Low")}
                 className="flex h-9 w-full rounded-md border border-input bg-transparent px-3 py-1 text-sm shadow-sm transition-colors focus-visible:outline-none"
               >
                 <option value="High">High Priority</option>

@@ -47,7 +47,7 @@ export interface HostelEvent {
   module: string; // e.g. "student", "finance", "property", "inventory", "sop"
   entityId: string; // e.g. tenant ID, room ID, bed ID, txn ID, sopInstance ID
   payloadSummary: string; // descriptive summaries
-  payload: Record<string, any>; // raw data dict
+  payload: Record<string, unknown>; // raw data dict
   status: "Success" | "Failed";
 }
 

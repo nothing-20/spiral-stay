@@ -24,6 +24,7 @@ import {
   Pin,
   FolderOpen,
   Sparkles,
+  LucideIcon,
 } from "lucide-react";
 
 export interface UniversalSearchItem {
@@ -31,9 +32,9 @@ export interface UniversalSearchItem {
   category: "Actions" | "Students" | "Accommodation" | "Billing" | "Inventory" | "Compliance Vault" | "Timeline Logs" | "Recents";
   title: string;
   subtitle?: string;
-  icon: any;
+  icon: LucideIcon;
   status?: string;
-  previewData: Record<string, any>;
+  previewData: Record<string, unknown>;
   action: () => void;
 }
 
@@ -55,28 +56,42 @@ export const CommandPalette: React.FC = () => {
   const inputRef = useRef<HTMLInputElement>(null);
 
   // States for pinned & recents
-  const [recents, setRecents] = useState<any[]>([]);
-  const [pinnedIds, setPinnedIds] = useState<string[]>([]);
-
-  const loadMemory = () => {
-    const storedRec = localStorage.getItem(RECENTS_KEY);
-    if (storedRec) setRecents(JSON.parse(storedRec));
-    const storedPin = localStorage.getItem(PINNED_KEY);
-    if (storedPin) setPinnedIds(JSON.parse(storedPin));
-  };
-
-  useEffect(() => {
-    if (isOpen) {
-      loadMemory();
+  const [recents, setRecents] = useState<string[]>(() => {
+    try {
+      const storedRec = localStorage.getItem(RECENTS_KEY);
+      return storedRec ? (JSON.parse(storedRec) as string[]) : [];
+    } catch {
+      return [];
     }
-  }, [isOpen]);
+  });
+  const [pinnedIds, setPinnedIds] = useState<string[]>(() => {
+    try {
+      const storedPin = localStorage.getItem(PINNED_KEY);
+      return storedPin ? (JSON.parse(storedPin) as string[]) : [];
+    } catch {
+      return [];
+    }
+  });
 
   // Monitor hotkeys (Ctrl+K or Cmd+K)
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
       if ((e.ctrlKey || e.metaKey) && e.key === "k") {
         e.preventDefault();
-        setIsOpen((prev) => !prev);
+        setIsOpen((prev) => {
+          const next = !prev;
+          if (next) {
+            try {
+              const storedRec = localStorage.getItem(RECENTS_KEY);
+              if (storedRec) setRecents(JSON.parse(storedRec) as string[]);
+              const storedPin = localStorage.getItem(PINNED_KEY);
+              if (storedPin) setPinnedIds(JSON.parse(storedPin) as string[]);
+            } catch {
+              // ignore storage errors
+            }
+          }
+          return next;
+        });
       }
     };
     window.addEventListener("keydown", handleKeyDown);
@@ -92,16 +107,10 @@ export const CommandPalette: React.FC = () => {
     }
     if (isOpen) {
       document.addEventListener("mousedown", handleClickOutside);
-      // Auto focus input on open
       setTimeout(() => inputRef.current?.focus(), 50);
     }
     return () => document.removeEventListener("mousedown", handleClickOutside);
   }, [isOpen]);
-
-  // Auto reset active selection index on query changes
-  useEffect(() => {
-    setActiveIndex(0);
-  }, [search]);
 
   // Build the Universal search index dynamically
   const searchIndex = useMemo(() => {
@@ -318,32 +327,27 @@ export const CommandPalette: React.FC = () => {
 
   // Filter and Rank search results
   const filteredIndex = useMemo(() => {
-    let result = searchIndex;
-
     if (search) {
-      result = searchIndex.filter((item) =>
+      return searchIndex.filter((item) =>
         item.title.toLowerCase().includes(search.toLowerCase()) ||
         (item.subtitle && item.subtitle.toLowerCase().includes(search.toLowerCase())) ||
         item.category.toLowerCase().includes(search.toLowerCase())
       );
-    } else {
-      // If empty query, show Pinned items + Recents + Actions
-      const pinned = searchIndex.filter(item => pinnedIds.includes(item.id));
-      const recentItems = searchIndex.filter(item => recents.includes(item.id));
-      const actions = searchIndex.filter(item => item.category === "Actions");
-
-      const emptyIndex: UniversalSearchItem[] = [];
-      if (pinned.length > 0) {
-        emptyIndex.push(...pinned.map(p => ({ ...p, category: "Recents" as const, title: `📌 [Pinned] ${p.title}` })));
-      }
-      if (recentItems.length > 0) {
-        emptyIndex.push(...recentItems.map(r => ({ ...r, category: "Recents" as const, title: `🕒 [Recent] ${r.title}` })));
-      }
-      emptyIndex.push(...actions);
-      return emptyIndex;
     }
+    // If empty query, show Pinned items + Recents + Actions
+    const pinned = searchIndex.filter(item => pinnedIds.includes(item.id));
+    const recentItems = searchIndex.filter(item => recents.includes(item.id));
+    const actions = searchIndex.filter(item => item.category === "Actions");
 
-    return result;
+    const emptyIndex: UniversalSearchItem[] = [];
+    if (pinned.length > 0) {
+      emptyIndex.push(...pinned.map(p => ({ ...p, category: "Recents" as const, title: `📌 [Pinned] ${p.title}` })));
+    }
+    if (recentItems.length > 0) {
+      emptyIndex.push(...recentItems.map(r => ({ ...r, category: "Recents" as const, title: `🕒 [Recent] ${r.title}` })));
+    }
+    emptyIndex.push(...actions);
+    return emptyIndex;
   }, [search, searchIndex, recents, pinnedIds]);
 
   const activeItem = filteredIndex[activeIndex] || null;
@@ -433,7 +437,10 @@ export const CommandPalette: React.FC = () => {
             type="text"
             placeholder="Search students, rooms, transactions, stock or type a shortcut command..."
             value={search}
-            onChange={(e) => setSearch(e.target.value)}
+            onChange={(e) => {
+              setSearch(e.target.value);
+              setActiveIndex(0);
+            }}
             className="flex-1 bg-transparent border-0 text-sm focus:outline-none placeholder:text-muted-foreground/50 w-full h-8 font-semibold text-neutral-800"
           />
           <kbd className="hidden sm:inline-flex h-5 select-none items-center gap-0.5 rounded border border-border bg-background px-1.5 font-mono text-[9px] font-medium text-muted-foreground shadow-sm mr-2">

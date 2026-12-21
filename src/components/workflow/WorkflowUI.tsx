@@ -104,7 +104,7 @@ export const ValidationSummary: React.FC<ValidationSummaryProps> = ({ errors }) 
 // 4. REVIEW SCREEN
 interface ReviewScreenProps {
   title: string;
-  data: Record<string, any>;
+  data: Record<string, unknown>;
   labelsMap: Record<string, string>;
 }
 

@@ -36,7 +36,7 @@ export interface CustomField {
   type: CustomFieldType;
   required: boolean;
   // optional default value
-  defaultValue?: any;
+  defaultValue?: unknown;
   // for dropdown, multiSelect, radio, checkbox
   options?: CustomFieldOption[];
   // ordering in the form
@@ -107,7 +107,7 @@ export interface DashboardWidget {
   y: number;
   w: number;
   h: number;
-  props?: Record<string, any>;
+  props?: Record<string, unknown>;
 }
 
 export interface DashboardLayout {
@@ -123,7 +123,7 @@ export interface DashboardLayout {
 export interface ValidationRule {
   fieldId: string; // references CustomField.id
   type: "required" | "min" | "max" | "pattern" | "custom";
-  value?: any; // e.g., min number, regex pattern
+  value?: unknown; // e.g., min number, regex pattern
   message?: string;
   // conditional validation can be expressed via a simple expression
   condition?: string; // e.g., "otherField == 'Yes'"
@@ -144,7 +144,7 @@ export interface CustomAction {
   // a simple description of the action; actual execution is handled by the workflow engine
   description: string;
   // optional preset parameters
-  parameters?: Record<string, any>;
+  parameters?: Record<string, unknown>;
 }
 
 export interface CustomizationConfig {

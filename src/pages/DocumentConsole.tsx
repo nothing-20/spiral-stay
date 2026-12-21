@@ -38,8 +38,8 @@ export const DocumentConsole: React.FC = () => {
   const dialog = useDialog();
   const { user: currentUser } = useAuth();
 
-  const [documents, setDocuments] = useState<HostelDocument[]>([]);
-  const [docTypes, setDocTypes] = useState<string[]>([]);
+  const [documents, setDocuments] = useState<HostelDocument[]>(() => documentService.getDocuments());
+  const [docTypes, setDocTypes] = useState<string[]>(() => documentService.getCustomDocTypes());
   
   // Tab states
   const [activeTab, setActiveTab] = useState<"folders" | "all" | "verification" | "expiry" | "types">("folders");
@@ -82,7 +82,6 @@ export const DocumentConsole: React.FC = () => {
   };
 
   useEffect(() => {
-    loadData();
     const handleEventUpdate = () => {
       loadData();
     };
@@ -109,7 +108,7 @@ export const DocumentConsole: React.FC = () => {
 
   // Compute folders grouping
   const folders = useMemo(() => {
-    const map: Record<DocEntityType, number> = {} as any;
+    const map: Partial<Record<DocEntityType, number>> = {};
     documents.forEach(d => {
       map[d.entityType] = (map[d.entityType] || 0) + 1;
     });
@@ -179,7 +178,7 @@ export const DocumentConsole: React.FC = () => {
       setUploadTags("");
       setUploadNotes("");
       loadData();
-    } catch (err) {
+    } catch {
       toast.error("Upload process failed.");
     }
   };
@@ -196,7 +195,7 @@ export const DocumentConsole: React.FC = () => {
       toast.success("Document version replaced successfully. Status reset to Pending.");
       setIsPreviewOpen(false);
       loadData();
-    } catch (err) {
+    } catch {
       toast.error("Replace version failed.");
     }
   };
@@ -240,7 +239,7 @@ export const DocumentConsole: React.FC = () => {
       setIsVerifyOpen(false);
       setVerifyNotes("");
       loadData();
-    } catch (err) {
+    } catch {
       toast.error("Verification posting failed.");
     }
   };

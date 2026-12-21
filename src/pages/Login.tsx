@@ -107,9 +107,9 @@ export const Login: React.FC = () => {
       }
 
       navigate(getDashboardRoute(finalRole), { replace: true });
-    } catch (err: any) {
+    } catch (err: unknown) {
       console.error(err);
-      setErrorMsg(err.message || "Invalid credentials. Please verify your email and password.");
+      setErrorMsg(err instanceof Error ? err.message : "Invalid credentials. Please verify your email and password.");
     } finally {
       setLoading(false);
     }

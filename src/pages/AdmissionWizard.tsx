@@ -63,7 +63,7 @@ export const AdmissionWizard: React.FC = () => {
   const [selectedBed, setSelectedBed] = useState("");
 
   // Step 4: Financial Setup
-  const [selectedPlanId, setSelectedPlanId] = useState("");
+  const [selectedPlanId, setSelectedPlanId] = useState(() => configService.getRentPlans()[0]?.id ?? "");
   const [discountAmount, setDiscountAmount] = useState<number>(0);
   const [additionalMealCharges, setAdditionalMealCharges] = useState(false);
 
@@ -72,7 +72,9 @@ export const AdmissionWizard: React.FC = () => {
   const [typedSignature, setTypedSignature] = useState("");
 
   // Step 6: Payment
-  const [depositAmountCollected, setDepositAmountCollected] = useState<number>(0);
+  const [depositAmountCollected, setDepositAmountCollected] = useState<number>(
+    () => configService.getRentPlans()[0]?.deposit ?? 0
+  );
   const [paymentMethod, setPaymentMethod] = useState("UPI");
   const [paymentRef, setPaymentRef] = useState("");
 
@@ -90,9 +92,9 @@ export const AdmissionWizard: React.FC = () => {
       });
       streamRef.current = stream;
       setIsCameraActive(true);
-    } catch (err: any) {
+    } catch (err: unknown) {
       console.error("Camera access error:", err);
-      setCameraError(err.message || "Permission to access camera was denied. Please allow camera permissions or upload an image.");
+      setCameraError(err instanceof Error ? err.message : "Permission to access camera was denied. Please allow camera permissions or upload an image.");
       setIsCameraActive(false);
     }
   };
@@ -161,14 +163,6 @@ export const AdmissionWizard: React.FC = () => {
   const rooms = useMemo(() => propertyService.getRooms(), []);
   const rentPlans = useMemo(() => configService.getRentPlans(), []);
   const existingStudents = useMemo(() => studentService.getStudents(), []);
-
-  // Set default plan
-  useEffect(() => {
-    if (rentPlans.length > 0 && !selectedPlanId) {
-      setSelectedPlanId(rentPlans[0].id);
-      setDepositAmountCollected(rentPlans[0].deposit);
-    }
-  }, [rentPlans, selectedPlanId]);
 
   // Sync deposit values when plan updates
   const handlePlanChange = (planId: string) => {
@@ -320,8 +314,8 @@ export const AdmissionWizard: React.FC = () => {
 
       toast.success("Hostel admission authorized successfully!");
       setCurrentStep(8); // completed
-    } catch (err: any) {
-      toast.error(err.message || "Failed processing admission.");
+    } catch (err: unknown) {
+      toast.error(err instanceof Error ? err.message : "Failed processing admission.");
     }
   };
 
