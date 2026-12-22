@@ -389,6 +389,79 @@ async function run() {
   await deleteDoc(doc(ownerA.db, "hostels", hostelA, "documents", "DOC-1"));
   console.log("✔ Server-enforced Finance, Gateway-Spoof, Document, Storage & Audit immutability verified");
 
+  // 7B. Phase 3 Operations: Expenses, Maintenance Complaints, Staff Roster & Negative Stock Guards
+  await setDoc(doc(opsA.db, "hostels", hostelA, "expenses", "EXP-E2E-1"), {
+    id: "EXP-E2E-1",
+    title: "Emergency Water Tanker",
+    category: "Water & Utilities",
+    amount: 1800,
+    paymentMode: "Cash",
+    recordedByUid: opsAUid,
+    hostelId: hostelA,
+  });
+  await expectDenied(
+    "ops delete expense denied",
+    deleteDoc(doc(opsA.db, "hostels", hostelA, "expenses", "EXP-E2E-1"))
+  );
+  await expectDenied(
+    "ops negative expense denied",
+    setDoc(doc(opsA.db, "hostels", hostelA, "expenses", "EXP-BAD"), {
+      id: "EXP-BAD",
+      title: "Bad Expense",
+      category: "Utilities",
+      amount: -50,
+    })
+  );
+
+  // Complaint created by ops, live updated to Resolved, delete restricted to owner
+  await setDoc(doc(opsA.db, "hostels", hostelA, "complaints", "CMP-E2E-1"), {
+    id: "CMP-E2E-1",
+    title: "Room 101 Tap Leak",
+    category: "Plumbing",
+    priority: "High",
+    status: "Open",
+    roomNumber: "101",
+    hostelId: hostelA,
+  });
+  await updateDoc(doc(opsA.db, "hostels", hostelA, "complaints", "CMP-E2E-1"), {
+    status: "Resolved",
+    resolutionNotes: "Replaced washer",
+  });
+  await expectDenied(
+    "ops delete complaint denied",
+    deleteDoc(doc(opsA.db, "hostels", hostelA, "complaints", "CMP-E2E-1"))
+  );
+
+  // Staff roster profile creation is Owner-only; ops cannot escalate or create others
+  await setDoc(doc(ownerA.db, "hostels", hostelA, "staffProfiles", "STF-E2E-1"), {
+    id: "STF-E2E-1",
+    uid: opsAUid,
+    displayName: "Ops Receptionist",
+    role: "operations",
+    status: "active",
+    phone: "+91 98000 00001",
+  });
+  await expectDenied(
+    "ops create staffProfile denied",
+    setDoc(doc(opsA.db, "hostels", hostelA, "staffProfiles", "STF-ROGUE"), {
+      id: "STF-ROGUE",
+      role: "owner",
+    })
+  );
+  await expectDenied(
+    "ops negative inventory stock denied",
+    setDoc(doc(opsA.db, "hostels", hostelA, "inventoryItems", "INV-BAD"), {
+      id: "INV-BAD",
+      name: "Bad Rice",
+      currentStock: -3,
+    })
+  );
+
+  await deleteDoc(doc(ownerA.db, "hostels", hostelA, "expenses", "EXP-E2E-1"));
+  await deleteDoc(doc(ownerA.db, "hostels", hostelA, "complaints", "CMP-E2E-1"));
+  await deleteDoc(doc(ownerA.db, "hostels", hostelA, "staffProfiles", "STF-E2E-1"));
+  console.log("✔ Phase 3 Expenses, Maintenance, Staff Profiles & Inventory server rules verified");
+
   // 8. Live disabled-account enforcement & cross-account logout isolation
   await updateDoc(doc(ownerA.db, "users", opsAUid), { status: "disabled" });
   await expectDenied(
