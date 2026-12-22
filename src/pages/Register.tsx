@@ -3,24 +3,26 @@ import { Link, useNavigate } from "react-router-dom";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import * as zod from "zod";
-import { createUserWithEmailAndPassword, updateProfile } from "firebase/auth";
+import { createUserWithEmailAndPassword, deleteUser, updateProfile } from "firebase/auth";
 import { auth, db } from "../firebase/config";
-import { doc, setDoc } from "firebase/firestore";
+import { doc, getDoc, writeBatch } from "firebase/firestore";
 import { Button } from "../components/ui/Button";
 import { Input } from "../components/ui/Input";
 import { Label } from "../components/ui/Label";
 import { Card, CardHeader, CardTitle, CardDescription, CardContent } from "../components/ui/Card";
 import { UserProfile } from "../types/user";
-import { Mail, KeyRound, Building, User, ShieldAlert } from "lucide-react";
+import { Mail, KeyRound, Building, User, ShieldAlert, Ticket } from "lucide-react";
 import { cn } from "../utils/cn";
 import { useAuth } from "../hooks/useAuth";
-import { saveMockAccount } from "../app/AuthProvider";
+import { REGISTRATION_LOCK_KEY, saveMockAccount } from "../app/AuthProvider";
 import { getDashboardRoute } from "../utils/navigation";
 
 const registerSchema = zod.object({
   name: zod.string().min(2, "Full name must be at least 2 characters"),
   email: zod.string().min(1, "Email is required").email("Please enter a valid email address"),
-  hostelName: zod.string().min(3, "Hostel/PG name must be at least 3 characters"),
+  hostelName: zod.string().optional(),
+  hostelId: zod.string().optional(),
+  inviteCode: zod.string().optional(),
   password: zod.string().min(6, "Password must be at least 6 characters"),
   role: zod.enum(["owner", "operations"]),
 });
@@ -45,6 +47,8 @@ export const Register: React.FC = () => {
       name: "",
       email: "",
       hostelName: "",
+      hostelId: "",
+      inviteCode: "",
       password: "",
       role: "owner",
     },
@@ -59,6 +63,10 @@ export const Register: React.FC = () => {
       const cleanEmail = data.email.trim().toLowerCase();
 
       if (isMockMode || !auth || !db) {
+        if (data.role === "owner" && (!data.hostelName || data.hostelName.trim().length < 3)) {
+          setErrorMsg("Hostel/PG name must be at least 3 characters.");
+          return;
+        }
         const mockUid = `mock-uid-${Date.now()}`;
         const now = new Date().toISOString();
         const mockUser: UserProfile = {
@@ -66,6 +74,9 @@ export const Register: React.FC = () => {
           email: cleanEmail,
           role: data.role,
           displayName: data.name,
+          hostelId: data.hostelId?.trim() || "mock-hostel-1",
+          hostelName: data.hostelName?.trim() || "HostelOS Sandbox Residency",
+          status: "active",
           createdAt: now,
         };
         saveMockAccount({
@@ -80,40 +91,115 @@ export const Register: React.FC = () => {
         return;
       }
 
+      const cleanHostelName = (data.hostelName || "").trim();
+      const cleanHostelId = (data.hostelId || "").trim();
+      const cleanInviteCode = (data.inviteCode || "").trim().toUpperCase();
+
+      if (data.role === "owner" && cleanHostelName.length < 3) {
+        setErrorMsg("Hostel/PG brand name must be at least 3 characters.");
+        return;
+      }
+      if (data.role === "operations" && (!cleanHostelId || !cleanInviteCode)) {
+        setErrorMsg("Operations staff registration requires a Hostel ID and Invite Code issued by the property owner.");
+        return;
+      }
+
+      localStorage.setItem(REGISTRATION_LOCK_KEY, "1");
       localStorage.setItem("pending_registration_role", data.role);
 
       // 1. Create account with Firebase Auth
-      const userCredential = await createUserWithEmailAndPassword(auth, data.email, data.password);
+      const userCredential = await createUserWithEmailAndPassword(auth, cleanEmail, data.password);
       const firebaseUser = userCredential.user;
 
-      // 2. Set user displayName
-      await updateProfile(firebaseUser, {
-        displayName: data.name,
-      });
+      try {
+        await updateProfile(firebaseUser, {
+          displayName: data.name.trim(),
+        });
 
-      // 3. Write User Profile & Role to Firestore
-      const now = new Date().toISOString();
-      const profilePayload: UserProfile & { hostelName: string; lastLogin: string } = {
-        uid: firebaseUser.uid,
-        email: cleanEmail,
-        displayName: data.name,
-        role: data.role,
-        hostelName: data.hostelName,
-        createdAt: now,
-        lastLogin: now,
-      };
+        const now = new Date().toISOString();
 
-      await setDoc(doc(db, "users", firebaseUser.uid), profilePayload, { merge: true });
-      setSessionUser({
-        uid: firebaseUser.uid,
-        email: cleanEmail,
-        displayName: data.name,
-        role: data.role,
-        createdAt: now,
-      });
+        if (data.role === "owner") {
+          const generatedHostelId = `HST-${Date.now().toString(36).toUpperCase()}-${Math.random()
+            .toString(36)
+            .slice(2, 6)
+            .toUpperCase()}`;
+
+          const batch = writeBatch(db);
+          batch.set(doc(db, "hostels", generatedHostelId), {
+            id: generatedHostelId,
+            name: cleanHostelName,
+            ownerUid: firebaseUser.uid,
+            ownerEmail: cleanEmail,
+            createdAt: now,
+            updatedAt: now,
+          });
+
+          const ownerProfile: UserProfile = {
+            uid: firebaseUser.uid,
+            email: cleanEmail,
+            displayName: data.name.trim(),
+            role: "owner",
+            hostelId: generatedHostelId,
+            hostelName: cleanHostelName,
+            status: "active",
+            createdAt: now,
+            lastLogin: now,
+          };
+          batch.set(doc(db, "users", firebaseUser.uid), ownerProfile);
+          await batch.commit();
+          setSessionUser(ownerProfile);
+        } else {
+          const inviteRef = doc(db, "hostels", cleanHostelId, "invites", cleanInviteCode);
+          const inviteSnap = await getDoc(inviteRef);
+          if (!inviteSnap.exists()) {
+            throw new Error("Invalid invite code or Hostel ID.");
+          }
+          const inviteData = inviteSnap.data() as {
+            status?: string;
+            email?: string;
+            hostelName?: string;
+          };
+          if (inviteData.status !== "active") {
+            throw new Error("This invite code has already been redeemed or revoked.");
+          }
+          if (inviteData.email && inviteData.email.toLowerCase() !== cleanEmail) {
+            throw new Error("This invite code is restricted to a different email address.");
+          }
+
+          const batch = writeBatch(db);
+          const staffProfile: UserProfile = {
+            uid: firebaseUser.uid,
+            email: cleanEmail,
+            displayName: data.name.trim(),
+            role: "operations",
+            hostelId: cleanHostelId,
+            hostelName: inviteData.hostelName || cleanHostelId,
+            inviteCode: cleanInviteCode,
+            status: "active",
+            createdAt: now,
+            lastLogin: now,
+          };
+          batch.set(doc(db, "users", firebaseUser.uid), staffProfile);
+          batch.update(inviteRef, {
+            status: "redeemed",
+            redeemedByUid: firebaseUser.uid,
+            redeemedByEmail: cleanEmail,
+            redeemedAt: now,
+          });
+          await batch.commit();
+          setSessionUser(staffProfile);
+        }
+      } catch (innerErr) {
+        // Roll back Auth user if atomic Firestore provisioning failed
+        await deleteUser(firebaseUser).catch(() => undefined);
+        throw innerErr;
+      } finally {
+        localStorage.removeItem(REGISTRATION_LOCK_KEY);
+      }
 
       navigate(getDashboardRoute(data.role), { replace: true });
     } catch (err: unknown) {
+      localStorage.removeItem(REGISTRATION_LOCK_KEY);
       console.error(err);
       setErrorMsg(err instanceof Error ? err.message : "Failed to register property operator. Please check inputs.");
     } finally {
@@ -205,22 +291,56 @@ export const Register: React.FC = () => {
             )}
           </div>
 
-          <div className="space-y-1.5">
-            <Label htmlFor="hostelName">Hostel / PG Brand Name</Label>
-            <div className="relative">
-              <Building className="absolute left-3 top-2.5 h-4 w-4 text-muted-foreground/60" />
-              <Input
-                id="hostelName"
-                placeholder="HostelOS Premium Residency"
-                className="pl-9"
-                error={!!errors.hostelName}
-                {...register("hostelName")}
-              />
+          {selectedRole === "owner" ? (
+            <div className="space-y-1.5">
+              <Label htmlFor="hostelName">Hostel / PG Brand Name</Label>
+              <div className="relative">
+                <Building className="absolute left-3 top-2.5 h-4 w-4 text-muted-foreground/60" />
+                <Input
+                  id="hostelName"
+                  placeholder="HostelOS Premium Residency"
+                  className="pl-9"
+                  error={!!errors.hostelName}
+                  {...register("hostelName")}
+                />
+              </div>
+              {errors.hostelName && (
+                <p className="text-xs text-destructive mt-1 font-medium">{errors.hostelName.message}</p>
+              )}
             </div>
-            {errors.hostelName && (
-              <p className="text-xs text-destructive mt-1 font-medium">{errors.hostelName.message}</p>
-            )}
-          </div>
+          ) : (
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div className="space-y-1.5">
+                <Label htmlFor="hostelId">Hostel ID</Label>
+                <div className="relative">
+                  <Building className="absolute left-3 top-2.5 h-4 w-4 text-muted-foreground/60" />
+                  <Input
+                    id="hostelId"
+                    placeholder="HST-..."
+                    className="pl-9"
+                    {...register("hostelId")}
+                  />
+                </div>
+              </div>
+              <div className="space-y-1.5">
+                <Label htmlFor="inviteCode">Owner Invite Code</Label>
+                <div className="relative">
+                  <Ticket className="absolute left-3 top-2.5 h-4 w-4 text-muted-foreground/60" />
+                  <Input
+                    id="inviteCode"
+                    placeholder="INV-..."
+                    className="pl-9 uppercase"
+                    {...register("inviteCode")}
+                  />
+                </div>
+              </div>
+              {isMockMode && (
+                <p className="sm:col-span-2 text-[11px] text-muted-foreground">
+                  Sandbox mode: invite code is optional locally. In live Firebase mode, obtain both from your property owner.
+                </p>
+              )}
+            </div>
+          )}
 
           <div className="space-y-1.5">
             <Label htmlFor="password">Security Password</Label>

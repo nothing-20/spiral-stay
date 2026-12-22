@@ -1,4 +1,5 @@
 import { HostelEvent, HostelEventType, EventCallback } from "../types/event";
+import { cloudSyncService } from "./cloudSyncService";
 
 const HISTORY_KEY = "hostelos_db_event_history";
 
@@ -76,7 +77,12 @@ export const eventBus = {
 
     // Save to Event History List
     const history = eventBus.getEventHistory();
-    localStorage.setItem(HISTORY_KEY, JSON.stringify([newEvent, ...history]));
+    localStorage.setItem(HISTORY_KEY, JSON.stringify([newEvent, ...history].slice(0, 200)));
+    void cloudSyncService.persistDoc(
+      "events",
+      newEvent.id,
+      newEvent as unknown as Record<string, unknown>
+    );
 
     // Dispatch Event callbacks asynchronously
     const callbacks = subscriptions[newEvent.eventType] || [];
@@ -98,6 +104,7 @@ export const eventBus = {
   // Fetch Event History logs
   getEventHistory: (): HostelEvent[] => {
     const data = localStorage.getItem(HISTORY_KEY);
-    return data ? JSON.parse(data) : SEED_HISTORY;
+    if (data) return JSON.parse(data);
+    return cloudSyncService.isCloudEnabled() ? [] : SEED_HISTORY;
   },
 };

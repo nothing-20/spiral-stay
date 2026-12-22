@@ -1,44 +1,58 @@
 import { useState, useEffect } from "react";
+import { cloudSyncService, SyncState } from "../services/cloudSyncService";
 
 export interface NetworkStatus {
   isOnline: boolean;
   isSyncing: boolean;
   lastSyncedAt: Date | null;
+  syncMode: "mock" | "cloud";
+  syncState: SyncState;
+  pendingWrites: number;
+  lastError: string | null;
 }
 
-export function useNetworkStatus() {
+export function useNetworkStatus(): NetworkStatus {
   const [isOnline, setIsOnline] = useState<boolean>(
     typeof navigator !== "undefined" ? navigator.onLine : true
   );
-  const [isSyncing, setIsSyncing] = useState<boolean>(false);
-  const [lastSyncedAt, setLastSyncedAt] = useState<Date | null>(new Date());
+  const [cloudStatus, setCloudStatus] = useState(() => cloudSyncService.getStatus());
 
   useEffect(() => {
+    const syncListener = () => {
+      setCloudStatus(cloudSyncService.getStatus());
+    };
+
     const handleOnline = () => {
       setIsOnline(true);
-      setIsSyncing(true);
-      setTimeout(() => {
-        setIsSyncing(false);
-        setLastSyncedAt(new Date());
-      }, 1500);
+      syncListener();
     };
 
     const handleOffline = () => {
       setIsOnline(false);
+      syncListener();
     };
 
     window.addEventListener("online", handleOnline);
     window.addEventListener("offline", handleOffline);
+    window.addEventListener("hostelos_sync_status", syncListener);
 
     return () => {
       window.removeEventListener("online", handleOnline);
       window.removeEventListener("offline", handleOffline);
+      window.removeEventListener("hostelos_sync_status", syncListener);
     };
   }, []);
+
+  const isSyncing = cloudStatus.syncState === "syncing" || cloudStatus.pendingWrites > 0;
+  const lastSyncedAt = cloudStatus.lastSyncedAt ? new Date(cloudStatus.lastSyncedAt) : null;
 
   return {
     isOnline,
     isSyncing,
     lastSyncedAt,
+    syncMode: cloudStatus.mode,
+    syncState: cloudStatus.syncState,
+    pendingWrites: cloudStatus.pendingWrites,
+    lastError: cloudStatus.lastError,
   };
 }

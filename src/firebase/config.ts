@@ -1,7 +1,16 @@
-import { initializeApp, getApps, getApp, FirebaseApp } from 'firebase/app';
-import { getAuth, Auth } from 'firebase/auth';
-import { getFirestore, Firestore } from 'firebase/firestore';
-import { getStorage, FirebaseStorage } from 'firebase/storage';
+import { initializeApp, getApps, getApp, deleteApp, FirebaseApp } from 'firebase/app';
+import { getAuth, connectAuthEmulator, Auth } from 'firebase/auth';
+import {
+  getFirestore,
+  initializeFirestore,
+  persistentLocalCache,
+  persistentMultipleTabManager,
+  connectFirestoreEmulator,
+  terminate,
+  clearIndexedDbPersistence,
+  Firestore,
+} from 'firebase/firestore';
+import { getStorage, connectStorageEmulator, FirebaseStorage } from 'firebase/storage';
 import { getAnalytics, isSupported, Analytics } from 'firebase/analytics';
 
 const PLACEHOLDER_VALUES = new Set([
@@ -24,14 +33,17 @@ const storageBucket = readEnv(import.meta.env.VITE_FIREBASE_STORAGE_BUCKET);
 const messagingSenderId = readEnv(import.meta.env.VITE_FIREBASE_MESSAGING_SENDER_ID);
 const appId = readEnv(import.meta.env.VITE_FIREBASE_APP_ID);
 const measurementId = readEnv(import.meta.env.VITE_FIREBASE_MEASUREMENT_ID);
+export const useFirebaseEmulators: boolean =
+  readEnv(import.meta.env.VITE_USE_FIREBASE_EMULATORS) === 'true';
 
 const hasRealValue = (val: string): boolean => val.length > 0 && !PLACEHOLDER_VALUES.has(val);
 
 export const isFirebaseConfigured: boolean =
-  hasRealValue(apiKey) &&
-  hasRealValue(authDomain) &&
-  hasRealValue(projectId) &&
-  hasRealValue(appId);
+  (hasRealValue(apiKey) &&
+    hasRealValue(authDomain) &&
+    hasRealValue(projectId) &&
+    hasRealValue(appId)) ||
+  useFirebaseEmulators;
 
 let app: FirebaseApp | null = null;
 let auth: Auth | null = null;
@@ -39,23 +51,58 @@ let db: Firestore | null = null;
 let storage: FirebaseStorage | null = null;
 export let analytics: Analytics | null = null;
 
-if (isFirebaseConfigured) {
-  const firebaseConfig = {
-    apiKey,
-    authDomain,
-    projectId,
-    ...(hasRealValue(storageBucket) ? { storageBucket } : {}),
-    ...(hasRealValue(messagingSenderId) ? { messagingSenderId } : {}),
-    appId,
-    ...(hasRealValue(measurementId) ? { measurementId } : {}),
-  };
+function buildFirebaseOptions() {
+  return useFirebaseEmulators && !hasRealValue(projectId)
+    ? {
+        apiKey: 'demo-emulator-api-key',
+        authDomain: 'localhost',
+        projectId: 'demo-spiral-stay',
+        storageBucket: 'demo-spiral-stay.appspot.com',
+        appId: '1:000000000000:web:demo',
+      }
+    : {
+        apiKey,
+        authDomain,
+        projectId,
+        ...(hasRealValue(storageBucket) ? { storageBucket } : {}),
+        ...(hasRealValue(messagingSenderId) ? { messagingSenderId } : {}),
+        appId,
+        ...(hasRealValue(measurementId) ? { measurementId } : {}),
+      };
+}
 
-  app = getApps().length === 0 ? initializeApp(firebaseConfig) : getApp();
+function initializeFirebaseInstances(): void {
+  if (!isFirebaseConfigured) return;
+
+  const firebaseConfig = buildFirebaseOptions();
+  const isFirstInit = getApps().length === 0;
+  app = isFirstInit ? initializeApp(firebaseConfig) : getApp();
   auth = getAuth(app);
-  db = getFirestore(app);
+
+  // Enable multi-tab offline IndexedDB persistence when in browser
+  if (isFirstInit && typeof window !== 'undefined' && typeof indexedDB !== 'undefined') {
+    try {
+      db = initializeFirestore(app, {
+        localCache: persistentLocalCache({
+          tabManager: persistentMultipleTabManager(),
+        }),
+      });
+    } catch {
+      db = getFirestore(app);
+    }
+  } else {
+    db = getFirestore(app);
+  }
+
   storage = getStorage(app);
 
-  if (typeof window !== 'undefined') {
+  if (useFirebaseEmulators && isFirstInit) {
+    connectAuthEmulator(auth, 'http://127.0.0.1:9099', { disableWarnings: true });
+    connectFirestoreEmulator(db, '127.0.0.1', 8080);
+    connectStorageEmulator(storage, '127.0.0.1', 9199);
+  }
+
+  if (typeof window !== 'undefined' && !useFirebaseEmulators) {
     isSupported()
       .then((supported) => {
         if (supported && app) {
@@ -65,6 +112,84 @@ if (isFirebaseConfigured) {
       .catch(() => {
         analytics = null;
       });
+  }
+}
+
+initializeFirebaseInstances();
+
+async function wipeFirestoreIndexedDbFallbacks(): Promise<void> {
+  if (typeof indexedDB === 'undefined' || typeof indexedDB.databases !== 'function') return;
+  try {
+    const databases = await indexedDB.databases();
+    for (const entry of databases) {
+      if (entry.name && entry.name.startsWith('firestore')) {
+        await new Promise<void>((resolve) => {
+          const req = indexedDB.deleteDatabase(entry.name!);
+          req.onsuccess = () => resolve();
+          req.onerror = () => resolve();
+          req.onblocked = () => resolve();
+        });
+      }
+    }
+  } catch {
+    // Browser blocked indexedDB enumeration; clearIndexedDbPersistence handled primary cleanup
+  }
+}
+
+export async function terminateFirestoreInstance(): Promise<void> {
+  if (!db) return;
+  try {
+    await terminate(db);
+  } catch {
+    // Ignore if already terminated
+  }
+}
+
+export async function purgeFirestorePersistenceAndReset(options?: {
+  reinitialize?: boolean;
+}): Promise<void> {
+  if (!isFirebaseConfigured) return;
+
+  const currentDb = db;
+  const currentApp = app;
+
+  if (currentDb) {
+    try {
+      await terminate(currentDb);
+    } catch {
+      // Ignore already-terminated errors
+    }
+    try {
+      await clearIndexedDbPersistence(currentDb);
+    } catch {
+      // Fallback deletion below handles multi-tab or locked scenarios when possible
+    }
+  }
+
+  await wipeFirestoreIndexedDbFallbacks();
+
+  if (currentApp) {
+    try {
+      await deleteApp(currentApp);
+    } catch {
+      // Ignore deleteApp error
+    }
+  }
+
+  app = null;
+  auth = null;
+  db = null;
+  storage = null;
+
+  if (options?.reinitialize !== false) {
+    initializeFirebaseInstances();
+    const restoredAuth = auth as Auth | null;
+    if (restoredAuth && typeof restoredAuth.authStateReady === 'function') {
+      await restoredAuth.authStateReady().catch(() => undefined);
+    }
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new Event('hostelos_firebase_reinit'));
+    }
   }
 }
 

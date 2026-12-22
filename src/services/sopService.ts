@@ -2,6 +2,7 @@
 import { eventBus } from "./eventBus";
 import { HostelEventType } from "../types/event";
 import { SOPTemplate, SOPInstance, SOPInstanceStep } from "../types/sop";
+import { cloudSyncService } from "./cloudSyncService";
 
 // Local storage keys
 const SOP_TEMPLATES_KEY = "hostelos_db_sop_templates";
@@ -19,10 +20,38 @@ const loadInstances = (): SOPInstance[] => {
 
 // Persist helpers
 const saveTemplates = (templates: SOPTemplate[]) => {
+  const prev = loadTemplates();
   localStorage.setItem(SOP_TEMPLATES_KEY, JSON.stringify(templates));
+  const ids = new Set(templates.map((t) => t.id));
+  for (const tpl of templates) {
+    void cloudSyncService.persistDoc(
+      "sopTemplates",
+      tpl.id,
+      tpl as unknown as Record<string, unknown>
+    );
+  }
+  for (const old of prev) {
+    if (!ids.has(old.id)) {
+      void cloudSyncService.removeDoc("sopTemplates", old.id);
+    }
+  }
 };
 const saveInstances = (instances: SOPInstance[]) => {
+  const prev = loadInstances();
   localStorage.setItem(SOP_INSTANCES_KEY, JSON.stringify(instances));
+  const ids = new Set(instances.map((i) => i.id));
+  for (const inst of instances) {
+    void cloudSyncService.persistDoc(
+      "sopInstances",
+      inst.id,
+      inst as unknown as Record<string, unknown>
+    );
+  }
+  for (const old of prev) {
+    if (!ids.has(old.id)) {
+      void cloudSyncService.removeDoc("sopInstances", old.id);
+    }
+  }
 };
 
 export const sopService = {

@@ -1,4 +1,5 @@
 import { Hostel, Building, Floor, Wing, Room, Bed, BedStatus } from "../types/property";
+import { cloudSyncService } from "./cloudSyncService";
 
 // LocalStorage Keys
 const KEYS = {
@@ -105,6 +106,7 @@ export const propertyService = {
     const hostels = getCollection<Hostel>(KEYS.HOSTELS);
     const updated = hostels.map((h) => (h.id === hostel.id ? hostel : h));
     setCollection(KEYS.HOSTELS, updated);
+    void cloudSyncService.persistDoc("hostels", hostel.id, { ...hostel });
   },
 
   // BUILDING CRUD
@@ -113,15 +115,18 @@ export const propertyService = {
     const list = getCollection<Building>(KEYS.BUILDINGS);
     const newB: Building = { ...b, id: `BLD-${Math.random().toString(36).substring(2, 9).toUpperCase()}` };
     setCollection(KEYS.BUILDINGS, [...list, newB]);
+    void cloudSyncService.persistDoc("buildings", newB.id, { ...newB });
     return newB;
   },
   updateBuilding: (b: Building): void => {
     const list = getCollection<Building>(KEYS.BUILDINGS);
     setCollection(KEYS.BUILDINGS, list.map((item) => (item.id === b.id ? b : item)));
+    void cloudSyncService.persistDoc("buildings", b.id, { ...b });
   },
   deleteBuilding: (id: string): void => {
     const list = getCollection<Building>(KEYS.BUILDINGS);
     setCollection(KEYS.BUILDINGS, list.filter((item) => item.id !== id));
+    void cloudSyncService.removeDoc("buildings", id);
     
     // Cascade delete Floors
     const floors = getCollection<Floor>(KEYS.FLOORS).filter((f) => f.buildingId === id);
@@ -134,15 +139,18 @@ export const propertyService = {
     const list = getCollection<Floor>(KEYS.FLOORS);
     const newF: Floor = { ...f, id: `FLR-${Math.random().toString(36).substring(2, 9).toUpperCase()}` };
     setCollection(KEYS.FLOORS, [...list, newF]);
+    void cloudSyncService.persistDoc("floors", newF.id, { ...newF });
     return newF;
   },
   updateFloor: (f: Floor): void => {
     const list = getCollection<Floor>(KEYS.FLOORS);
     setCollection(KEYS.FLOORS, list.map((item) => (item.id === f.id ? f : item)));
+    void cloudSyncService.persistDoc("floors", f.id, { ...f });
   },
   deleteFloor: (id: string): void => {
     const list = getCollection<Floor>(KEYS.FLOORS);
     setCollection(KEYS.FLOORS, list.filter((item) => item.id !== id));
+    void cloudSyncService.removeDoc("floors", id);
 
     // Cascade delete Wings & Rooms
     const wings = getCollection<Wing>(KEYS.WINGS).filter((w) => w.floorId === id);
@@ -158,19 +166,29 @@ export const propertyService = {
     const list = getCollection<Wing>(KEYS.WINGS);
     const newW: Wing = { ...w, id: `WNG-${Math.random().toString(36).substring(2, 9).toUpperCase()}` };
     setCollection(KEYS.WINGS, [...list, newW]);
+    void cloudSyncService.persistDoc("wings", newW.id, { ...newW });
     return newW;
   },
   updateWing: (w: Wing): void => {
     const list = getCollection<Wing>(KEYS.WINGS);
     setCollection(KEYS.WINGS, list.map((item) => (item.id === w.id ? w : item)));
+    void cloudSyncService.persistDoc("wings", w.id, { ...w });
   },
   deleteWing: (id: string): void => {
     const list = getCollection<Wing>(KEYS.WINGS);
     setCollection(KEYS.WINGS, list.filter((item) => item.id !== id));
+    void cloudSyncService.removeDoc("wings", id);
 
     // Set affected rooms wingId to undefined
     const rooms = getCollection<Room>(KEYS.ROOMS);
-    const updatedRooms = rooms.map((r) => (r.wingId === id ? { ...r, wingId: undefined } : r));
+    const updatedRooms = rooms.map((r) => {
+      if (r.wingId === id) {
+        const nextRoom = { ...r, wingId: undefined };
+        void cloudSyncService.persistDoc("rooms", nextRoom.id, { ...nextRoom });
+        return nextRoom;
+      }
+      return r;
+    });
     setCollection(KEYS.ROOMS, updatedRooms);
   },
 
@@ -180,6 +198,7 @@ export const propertyService = {
     const list = getCollection<Room>(KEYS.ROOMS);
     const newR: Room = { ...r, id: `RM-${Math.random().toString(36).substring(2, 9).toUpperCase()}` };
     setCollection(KEYS.ROOMS, [...list, newR]);
+    void cloudSyncService.persistDoc("rooms", newR.id, { ...newR });
     
     // Auto-create beds based on capacity
     for (let i = 0; i < r.capacity; i++) {
@@ -196,10 +215,12 @@ export const propertyService = {
   updateRoom: (r: Room): void => {
     const list = getCollection<Room>(KEYS.ROOMS);
     setCollection(KEYS.ROOMS, list.map((item) => (item.id === r.id ? r : item)));
+    void cloudSyncService.persistDoc("rooms", r.id, { ...r });
   },
   deleteRoom: (id: string): void => {
     const list = getCollection<Room>(KEYS.ROOMS);
     setCollection(KEYS.ROOMS, list.filter((item) => item.id !== id));
+    void cloudSyncService.removeDoc("rooms", id);
 
     // Cascade delete Beds
     const beds = getCollection<Bed>(KEYS.BEDS).filter((b) => b.roomId === id);
@@ -212,11 +233,13 @@ export const propertyService = {
     const list = getCollection<Bed>(KEYS.BEDS);
     const newB: Bed = { ...b, id: `BD-${Math.random().toString(36).substring(2, 9).toUpperCase()}` };
     setCollection(KEYS.BEDS, [...list, newB]);
+    void cloudSyncService.persistDoc("beds", newB.id, { ...newB });
     return newB;
   },
   updateBed: (b: Bed): void => {
     const list = getCollection<Bed>(KEYS.BEDS);
     setCollection(KEYS.BEDS, list.map((item) => (item.id === b.id ? b : item)));
+    void cloudSyncService.persistDoc("beds", b.id, { ...b });
   },
   updateBedStatus: (bedId: string, status: BedStatus): void => {
     const beds = getCollection<Bed>(KEYS.BEDS);
@@ -227,5 +250,6 @@ export const propertyService = {
   deleteBed: (id: string): void => {
     const list = getCollection<Bed>(KEYS.BEDS);
     setCollection(KEYS.BEDS, list.filter((item) => item.id !== id));
+    void cloudSyncService.removeDoc("beds", id);
   },
 };

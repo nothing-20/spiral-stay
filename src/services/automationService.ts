@@ -1,6 +1,8 @@
 import { AutomationRule, RuleExecutionLog } from "../types/automation";
 import { HostelEvent } from "../types/event";
 import { workflowService } from "./workflowService";
+import { cloudSyncService } from "./cloudSyncService";
+import { opsTaskService } from "./opsTaskService";
 
 const RULES_KEY = "hostelos_db_automation_rules";
 const LOGS_KEY = "hostelos_db_automation_logs";
@@ -51,7 +53,8 @@ initializeAutomationStorage();
 export const automationService = {
   getRules: (): AutomationRule[] => {
     const data = localStorage.getItem(RULES_KEY);
-    return data ? JSON.parse(data) : SEED_RULES;
+    if (data) return JSON.parse(data);
+    return cloudSyncService.isCloudEnabled() ? [] : SEED_RULES;
   },
 
   getLogs: (): RuleExecutionLog[] => {
@@ -60,11 +63,32 @@ export const automationService = {
   },
 
   saveRules: (rules: AutomationRule[]): void => {
+    const previous = automationService.getRules();
     localStorage.setItem(RULES_KEY, JSON.stringify(rules));
+    const currentIds = new Set(rules.map((r) => r.id));
+    for (const rule of rules) {
+      void cloudSyncService.persistDoc(
+        "automationRules",
+        rule.id,
+        rule as unknown as Record<string, unknown>
+      );
+    }
+    for (const prev of previous) {
+      if (!currentIds.has(prev.id)) {
+        void cloudSyncService.removeDoc("automationRules", prev.id);
+      }
+    }
   },
 
   saveLogs: (logs: RuleExecutionLog[]): void => {
     localStorage.setItem(LOGS_KEY, JSON.stringify(logs));
+    if (logs[0]) {
+      void cloudSyncService.persistDoc(
+        "automationLogs",
+        logs[0].id,
+        logs[0] as unknown as Record<string, unknown>
+      );
+    }
   },
 
   evaluateAndExecute: async (event: HostelEvent): Promise<void> => {
@@ -102,16 +126,15 @@ export const automationService = {
           for (const action of rule.actions) {
             if (action.type === "Create Task") {
               const taskTitle = `${action.payload.title} (Target: ${event.entityId})`;
-              const storedTasks = localStorage.getItem("hostelos_db_ops_tasks");
-              const tasks = storedTasks ? JSON.parse(storedTasks) : [];
-              const newTask = {
-                id: `TSK-${Math.floor(Math.random() * 900) + 100}`,
+              const prioRaw = String(action.payload.priority || "Medium");
+              const priority: "High" | "Medium" | "Low" =
+                prioRaw === "High" || prioRaw === "Low" ? prioRaw : "Medium";
+              opsTaskService.addTask({
                 title: taskTitle,
                 dueDate: new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString().split("T")[0],
-                priority: action.payload.priority || "Medium",
-                completed: false
-              };
-              localStorage.setItem("hostelos_db_ops_tasks", JSON.stringify([...tasks, newTask]));
+                priority,
+                completed: false,
+              });
               actionLogs.push(`Task created: '${taskTitle}'`);
             } else if (action.type === "Create Timeline Entry") {
               const titleText =

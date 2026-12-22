@@ -3,9 +3,9 @@ import { Link, useNavigate } from "react-router-dom";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import * as zod from "zod";
-import { signInWithEmailAndPassword } from "firebase/auth";
+import { signInWithEmailAndPassword, signOut } from "firebase/auth";
 import { auth, db } from "../firebase/config";
-import { doc, getDoc, setDoc } from "firebase/firestore";
+import { doc, getDoc, updateDoc } from "firebase/firestore";
 import { Button } from "../components/ui/Button";
 import { Input } from "../components/ui/Input";
 import { Label } from "../components/ui/Label";
@@ -79,32 +79,33 @@ export const Login: React.FC = () => {
       const userDoc = await getDoc(userDocRef);
       const now = new Date().toISOString();
 
-      let finalRole: UserRole = "operations";
-
-      if (userDoc.exists()) {
-        const profile = userDoc.data();
-        if (profile.role) {
-          finalRole = profile.role as UserRole;
-        }
-
-        await setDoc(
-          userDocRef,
-          {
-            lastLogin: now,
-            email: firebaseUser.email || data.email,
-          },
-          { merge: true }
+      if (!userDoc.exists()) {
+        await signOut(auth);
+        setErrorMsg(
+          "No hostel profile found for this account. Please register a new hostel or use a staff invite."
         );
-      } else {
-        const newProfile: UserProfile = {
-          uid: firebaseUser.uid,
-          email: firebaseUser.email || data.email,
-          displayName: firebaseUser.displayName || data.email.split("@")[0],
-          role: finalRole,
-          createdAt: now,
-        };
-        await setDoc(userDocRef, { ...newProfile, lastLogin: now }, { merge: true });
+        return;
       }
+
+      const profileData = userDoc.data() as Omit<UserProfile, "uid">;
+      if (profileData.status === "disabled") {
+        await signOut(auth);
+        setErrorMsg("Your operator account has been disabled by the property owner.");
+        return;
+      }
+
+      const finalRole: UserRole = (profileData.role as UserRole) || "operations";
+      await updateDoc(userDocRef, { lastLogin: now }).catch(() => {
+        // Non-critical login timestamp update
+      });
+
+      setSessionUser({
+        uid: firebaseUser.uid,
+        ...profileData,
+        email: firebaseUser.email || profileData.email || cleanEmail,
+        role: finalRole,
+        lastLogin: now,
+      });
 
       navigate(getDashboardRoute(finalRole), { replace: true });
     } catch (err: unknown) {

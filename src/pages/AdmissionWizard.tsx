@@ -4,6 +4,7 @@ import { propertyService } from "../services/propertyService";
 import { studentService } from "../services/studentService";
 import { configService } from "../services/configService";
 import { eventBus } from "../services/eventBus";
+import { storageService } from "../services/storageService";
 import { useToast } from "../hooks/useToast";
 import { Card, CardContent } from "../components/ui/Card";
 import { Button } from "../components/ui/Button";
@@ -260,10 +261,18 @@ export const AdmissionWizard: React.FC = () => {
       gender === "Female" || gender === "Other" ? gender : "Male";
 
     try {
+      let resolvedPhotoUrl = photoData || undefined;
+      if (photoData && photoData.startsWith("data:image/")) {
+        resolvedPhotoUrl = await storageService.uploadResidentPhoto(
+          email || studentName || "resident",
+          photoData
+        );
+      }
+
       // 1. Create Student Directory Profile (single source of truth)
       const createdStudent = studentService.addStudent({
         name: studentName || "Resident Tenant",
-        photo: photoData || undefined,
+        photo: resolvedPhotoUrl,
         email: email || "resident@hostelos.com",
         phone: phone || "+91 99000 00000",
         dob: dob || "2003-08-15",

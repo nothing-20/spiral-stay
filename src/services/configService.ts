@@ -1,4 +1,6 @@
 import { HostelSettings, RentPlan, MealTiming, StaffRoleConfig } from "../types/config";
+import { cloudSyncService } from "./cloudSyncService";
+import { auditService } from "./auditService";
 
 const SETTINGS_KEY = "hostelos_db_settings";
 
@@ -89,7 +91,17 @@ export const configService = {
   // Save all settings
   saveSettings: (settings: HostelSettings): void => {
     localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings));
-    
+    void cloudSyncService.persistSingleton(
+      "settings",
+      settings as unknown as Record<string, unknown>
+    );
+    auditService.recordAudit({
+      action: "SettingsUpdated",
+      module: "settings",
+      entityId: "settings",
+      summary: `System settings updated for ${settings.profile.name}`,
+    });
+
     // Trigger window event to notify other listeners (e.g. state observers)
     window.dispatchEvent(new Event("hostelos_settings_updated"));
   },

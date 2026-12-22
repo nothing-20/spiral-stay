@@ -2,6 +2,7 @@ import React, { useState, useEffect, useMemo } from "react";
 import { documentService } from "../services/documentService";
 import { studentService } from "../services/studentService";
 import { propertyService } from "../services/propertyService";
+import { storageService } from "../services/storageService";
 import { useToast } from "../hooks/useToast";
 import { useDialog } from "../hooks/useDialog";
 import { useAuth } from "../hooks/useAuth";
@@ -58,7 +59,9 @@ export const DocumentConsole: React.FC = () => {
   const [uploadEntityId, setUploadEntityId] = useState("");
   const [uploadType, setUploadType] = useState("Identity Proof");
   const [uploadFileName, setUploadFileName] = useState("");
-  const [uploadFileSize] = useState("1.8 MB");
+  const [uploadFileSize, setUploadFileSize] = useState("1.8 MB");
+  const [selectedUploadFile, setSelectedUploadFile] = useState<File | null>(null);
+  const [isUploadingFile, setIsUploadingFile] = useState(false);
   const [uploadExpiry, setUploadExpiry] = useState("");
   const [uploadTags, setUploadTags] = useState("");
   const [uploadNotes, setUploadNotes] = useState("");
@@ -138,8 +141,9 @@ export const DocumentConsole: React.FC = () => {
 
   // Upload Document Handle
   const handleUploadSubmit = async () => {
-    if (!uploadName || !uploadEntityId || !uploadFileName) {
-      toast.warning("Complete document name, entity ID, and file name parameters.");
+    const effectiveFileName = selectedUploadFile?.name || uploadFileName;
+    if (!uploadName || !uploadEntityId || !effectiveFileName) {
+      toast.warning("Complete document name, entity ID, and file selection or name.");
       return;
     }
 
@@ -152,15 +156,39 @@ export const DocumentConsole: React.FC = () => {
       if (rm) entityName = `Room ${rm.roomNumber}`;
     }
 
+    setIsUploadingFile(true);
     try {
+      let fileMeta: {
+        fileName: string;
+        fileSize: string;
+        mimeType?: string;
+        downloadURL?: string;
+        storagePath?: string;
+      } = {
+        fileName: effectiveFileName,
+        fileSize: uploadFileSize,
+      };
+
+      if (selectedUploadFile) {
+        fileMeta = await storageService.uploadDocumentFile(
+          uploadEntityType,
+          uploadEntityId,
+          `DOC-${Date.now()}`,
+          selectedUploadFile
+        );
+      }
+
       await documentService.addDocument({
         name: uploadName,
         entityType: uploadEntityType,
         entityId: uploadEntityId,
         entityName,
         type: uploadType,
-        fileName: uploadFileName,
-        fileSize: uploadFileSize,
+        fileName: fileMeta.fileName,
+        fileSize: fileMeta.fileSize,
+        downloadURL: fileMeta.downloadURL,
+        storagePath: fileMeta.storagePath,
+        mimeType: fileMeta.mimeType,
         uploadedBy: currentUser?.displayName || "Warden Staff",
         expiryDate: uploadExpiry || undefined,
         tags: uploadTags.split(",").map(t => t.trim()).filter(Boolean),
@@ -174,29 +202,54 @@ export const DocumentConsole: React.FC = () => {
       setUploadName("");
       setUploadEntityId("");
       setUploadFileName("");
+      setUploadFileSize("1.8 MB");
+      setSelectedUploadFile(null);
       setUploadExpiry("");
       setUploadTags("");
       setUploadNotes("");
       loadData();
-    } catch {
-      toast.error("Upload process failed.");
+    } catch (err: unknown) {
+      toast.error(err instanceof Error ? err.message : "Upload process failed.");
+    } finally {
+      setIsUploadingFile(false);
     }
   };
 
   // Replace document version
-  const handleReplaceVersion = (doc: HostelDocument) => {
+  const handleReplaceVersion = async (doc: HostelDocument, file?: File) => {
     try {
+      let fileName = `replaced_${doc.fileName}`;
+      let fileSize = "2.5 MB";
+      let fileMeta: { downloadURL?: string; storagePath?: string; mimeType?: string } | undefined;
+
+      if (file) {
+        const uploaded = await storageService.uploadDocumentFile(
+          doc.entityType,
+          doc.entityId,
+          doc.id,
+          file
+        );
+        fileName = uploaded.fileName;
+        fileSize = uploaded.fileSize;
+        fileMeta = {
+          downloadURL: uploaded.downloadURL,
+          storagePath: uploaded.storagePath,
+          mimeType: uploaded.mimeType,
+        };
+      }
+
       documentService.replaceDocumentVersion(
-        doc.id, 
-        `replaced_${doc.fileName}`, 
-        "2.5 MB", 
-        currentUser?.displayName || "Operations Staff"
+        doc.id,
+        fileName,
+        fileSize,
+        currentUser?.displayName || "Operations Staff",
+        fileMeta
       );
       toast.success("Document version replaced successfully. Status reset to Pending.");
       setIsPreviewOpen(false);
       loadData();
-    } catch {
-      toast.error("Replace version failed.");
+    } catch (err: unknown) {
+      toast.error(err instanceof Error ? err.message : "Replace version failed.");
     }
   };
 
@@ -611,9 +664,30 @@ export const DocumentConsole: React.FC = () => {
             </div>
           </div>
 
+          <div className="space-y-1.5">
+            <Label htmlFor="upl-real-file">Attach PDF or Image File (Max 10 MB)</Label>
+            <Input
+              id="upl-real-file"
+              type="file"
+              accept=".pdf,image/*"
+              onChange={(e) => {
+                const file = e.target.files?.[0] || null;
+                setSelectedUploadFile(file);
+                if (file) {
+                  setUploadFileName(file.name);
+                  setUploadFileSize(
+                    file.size < 1024 * 1024
+                      ? `${Math.max(1, Math.round(file.size / 1024))} KB`
+                      : `${(file.size / (1024 * 1024)).toFixed(2)} MB`
+                  );
+                }
+              }}
+            />
+          </div>
+
           <div className="grid grid-cols-2 gap-4">
             <div className="space-y-1.5">
-              <Label htmlFor="upl-file">Mock File Name</Label>
+              <Label htmlFor="upl-file">File Name</Label>
               <Input id="upl-file" placeholder="id_proof_scan.pdf" value={uploadFileName} onChange={(e) => setUploadFileName(e.target.value)} />
             </div>
 
@@ -636,7 +710,7 @@ export const DocumentConsole: React.FC = () => {
         </div>
         <DialogFooter>
           <Button variant="outline" size="sm" onClick={() => setIsUploadOpen(false)}>Cancel</Button>
-          <Button size="sm" onClick={handleUploadSubmit}>Upload Document</Button>
+          <Button size="sm" onClick={handleUploadSubmit} isLoading={isUploadingFile}>Upload Document</Button>
         </DialogFooter>
       </Dialog>
 
@@ -650,11 +724,29 @@ export const DocumentConsole: React.FC = () => {
             </DialogHeader>
             <div className="space-y-4 pt-2 text-xs font-semibold">
               
-              {/* Mock visual preview */}
-              <div className="border rounded-xl p-4 bg-neutral-100 flex flex-col justify-center items-center text-center h-40">
-                <FileText className="h-10 w-10 text-neutral-400 mb-2" />
+              <div className="border rounded-xl p-4 bg-neutral-100 flex flex-col justify-center items-center text-center min-h-[10rem] gap-2">
+                {previewDoc.downloadURL && previewDoc.mimeType?.startsWith("image/") ? (
+                  <img
+                    src={previewDoc.downloadURL}
+                    alt={previewDoc.name}
+                    className="max-h-36 rounded-lg object-contain border border-border/40"
+                  />
+                ) : (
+                  <FileText className="h-10 w-10 text-neutral-400" />
+                )}
                 <span className="font-semibold text-neutral-800 text-[11px] block">{previewDoc.fileName}</span>
                 <span className="text-[10px] text-muted-foreground font-mono font-normal">Vault Size: {previewDoc.fileSize} • Uploaded: {new Date(previewDoc.uploadedAt).toLocaleDateString()}</span>
+                {previewDoc.downloadURL && (
+                  <a
+                    href={previewDoc.downloadURL}
+                    target="_blank"
+                    rel="noreferrer"
+                    download={previewDoc.fileName}
+                    className="text-[11px] font-bold text-primary hover:underline"
+                  >
+                    Open / Download Attachment
+                  </a>
+                )}
               </div>
 
               {previewDoc.notes && (
@@ -684,9 +776,23 @@ export const DocumentConsole: React.FC = () => {
 
             </div>
             <DialogFooter className="flex justify-between items-center">
-              <div className="space-x-1">
-                <Button size="sm" variant="outline" className="h-8 border-border/80 text-neutral-800 font-bold" onClick={() => handleReplaceVersion(previewDoc)}>
-                  Replace Version
+              <div className="flex items-center gap-1.5 flex-wrap">
+                <label className="inline-flex items-center h-8 px-3 rounded-md border border-border/80 text-neutral-800 font-bold text-xs cursor-pointer hover:bg-neutral-50">
+                  Upload New Version
+                  <input
+                    type="file"
+                    accept=".pdf,image/*"
+                    className="hidden"
+                    onChange={(e) => {
+                      const file = e.target.files?.[0];
+                      if (file) {
+                        void handleReplaceVersion(previewDoc, file);
+                      }
+                    }}
+                  />
+                </label>
+                <Button size="sm" variant="outline" className="h-8 border-border/80 text-neutral-800 font-bold" onClick={() => void handleReplaceVersion(previewDoc)}>
+                  Quick Replace
                 </Button>
                 <Button size="sm" variant="outline" className="h-8 text-neutral-600 hover:text-neutral-700 border-border/80 font-bold" onClick={() => handleArchiveDoc(previewDoc.id)}>
                   <Archive className="h-3.5 w-3.5 mr-1" /> Archive

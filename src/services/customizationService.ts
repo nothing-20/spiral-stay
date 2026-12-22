@@ -3,6 +3,7 @@
 import { CustomizationConfig, CustomField, CustomForm, CustomStatus, CustomLabel, CustomMenuItem, DashboardLayout, CustomValidation, CustomAction } from "../types/customization";
 import { eventBus } from "./eventBus";
 import { HostelEventType } from "../types/event";
+import { cloudSyncService } from "./cloudSyncService";
 
 const CONFIG_KEY = "hostelos_customization";
 
@@ -30,6 +31,10 @@ function loadConfig(): CustomizationConfig {
 
 function saveConfig(config: CustomizationConfig) {
   localStorage.setItem(CONFIG_KEY, JSON.stringify(config));
+  void cloudSyncService.persistSingleton(
+    "customizations",
+    config as unknown as Record<string, unknown>
+  );
   // publish generic update event for any change
   eventBus.publish({
     eventType: "CustomizationUpdated" as HostelEventType,

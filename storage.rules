@@ -1,0 +1,49 @@
+rules_version = '2';
+
+service firebase.storage {
+  match /b/{bucket}/o {
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function userDoc() {
+      return firestore.get(/databases/(default)/documents/users/$(request.auth.uid)).data;
+    }
+
+    function hasProfile() {
+      return isSignedIn()
+        && firestore.exists(/databases/(default)/documents/users/$(request.auth.uid));
+    }
+
+    function isActiveMember(hostelId) {
+      return hasProfile()
+        && userDoc().hostelId == hostelId
+        && (!('status' in userDoc()) || userDoc().status == 'active');
+    }
+
+    function isOwner(hostelId) {
+      return isActiveMember(hostelId)
+        && (userDoc().role == 'owner' || userDoc().role == 'super_admin');
+    }
+
+    function isAllowedFile() {
+      return request.resource.size <= 10 * 1024 * 1024
+        && (
+          request.resource.contentType.matches('image/.*')
+          || request.resource.contentType == 'application/pdf'
+        );
+    }
+
+    // Multi-tenant isolated hostel file storage
+    match /hostels/{hostelId}/{allPaths=**} {
+      allow read: if isActiveMember(hostelId);
+      allow create, update: if isActiveMember(hostelId) && isAllowedFile();
+      allow delete: if isOwner(hostelId);
+    }
+
+    match /{allOtherPaths=**} {
+      allow read, write: if false;
+    }
+  }
+}
