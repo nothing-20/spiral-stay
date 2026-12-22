@@ -224,24 +224,28 @@ export const PropertyManagement: React.FC = () => {
     setActiveModal("room-add");
   };
 
-  const saveNewRoom = () => {
+  const saveNewRoom = async () => {
     if (!roomForm.roomNumber) {
       toast.warning("Room number is required.");
       return;
     }
-    propertyService.addRoom({
-      floorId: roomForm.floorId,
-      roomNumber: roomForm.roomNumber,
-      roomType: roomForm.roomType,
-      capacity: Number(roomForm.capacity),
-      rent: Number(roomForm.rent),
-      attachedBathroom: roomForm.attachedBathroom,
-      ac: roomForm.ac,
-      status: roomForm.status,
-    });
-    toast.success("Room registered and vacant beds generated.");
-    setActiveModal(null);
-    reload();
+    try {
+      await propertyService.addRoomAtomic({
+        floorId: roomForm.floorId,
+        roomNumber: roomForm.roomNumber,
+        roomType: roomForm.roomType,
+        capacity: Number(roomForm.capacity),
+        rent: Number(roomForm.rent),
+        attachedBathroom: roomForm.attachedBathroom,
+        ac: roomForm.ac,
+        status: roomForm.status,
+      });
+      toast.success("Room registered and vacant beds generated.");
+      setActiveModal(null);
+      reload();
+    } catch (err: unknown) {
+      toast.error(err instanceof Error ? err.message : "Failed to register room.");
+    }
   };
 
   const handleEditRoom = (r: Room) => {
@@ -249,11 +253,15 @@ export const PropertyManagement: React.FC = () => {
     setActiveModal("room-edit");
   };
 
-  const saveEditRoom = () => {
-    propertyService.updateRoom(roomForm);
-    toast.success("Room configurations updated.");
-    setActiveModal(null);
-    reload();
+  const saveEditRoom = async () => {
+    try {
+      await propertyService.updateRoomAtomic(roomForm);
+      toast.success("Room configurations updated.");
+      setActiveModal(null);
+      reload();
+    } catch (err: unknown) {
+      toast.error(err instanceof Error ? err.message : "Failed to update room.");
+    }
   };
 
   const handleDeleteRoom = async (id: string, number: string) => {
@@ -264,16 +272,49 @@ export const PropertyManagement: React.FC = () => {
       variant: "destructive",
     });
     if (confirmed) {
-      propertyService.deleteRoom(id);
-      toast.success(`Room ${number} and its beds retired.`);
-      setActiveRoomId(null);
-      reload();
+      try {
+        await propertyService.deleteRoomAtomic(id);
+        toast.success(`Room ${number} and its beds retired.`);
+        setActiveRoomId(null);
+        reload();
+      } catch (err: unknown) {
+        toast.error(err instanceof Error ? err.message : "Cannot retire occupied room.");
+      }
     }
   };
 
-  // Bed Status Switch Action
+  const handleAddBedToRoom = async (room: Room, currentBedsCount: number) => {
+    try {
+      const nextChar = String.fromCharCode(65 + currentBedsCount);
+      await propertyService.addBedAtomic({
+        roomId: room.id,
+        bedNumber: `Bed ${nextChar}`,
+        status: "Available",
+      });
+      toast.success(`Added Bed ${nextChar} to Room ${room.roomNumber}.`);
+      reload();
+    } catch (err: unknown) {
+      toast.error(err instanceof Error ? err.message : "Failed to add bed.");
+    }
+  };
+
+  const handleDeleteBedFromRoom = async (bed: BedModel) => {
+    try {
+      await propertyService.deleteBedAtomic(bed.id);
+      toast.success(`Removed ${bed.bedNumber}.`);
+      reload();
+    } catch (err: unknown) {
+      toast.error(err instanceof Error ? err.message : "Cannot remove bed.");
+    }
+  };
+
+  // Bed Status Switch Action (Blocks manually overriding occupied beds without resident transfer/checkout)
   const toggleBedStatus = (bed: BedModel) => {
-    const statuses: BedStatus[] = ["Available", "Occupied", "Reserved", "Maintenance", "Blocked"];
+    if (bed.status === "Occupied") {
+      toast.warning("Bed is Occupied by an active resident. Process Transfer or Checkout from Residents page.");
+      return;
+    }
+    const statuses: BedStatus[] = ["Available", "Reserved", "Maintenance", "Cleaning", "Blocked"];
     const currentIdx = statuses.indexOf(bed.status);
     const nextStatus = statuses[(currentIdx + 1) % statuses.length];
     
@@ -812,7 +853,24 @@ export const PropertyManagement: React.FC = () => {
               </div>
 
               <div className="space-y-2">
-                <Label className="text-[10px] tracking-wider font-bold">Beds Grid</Label>
+                <div className="flex items-center justify-between">
+                  <Label className="text-[10px] tracking-wider font-bold">
+                    Beds Grid ({activeRoomBeds.length}/{activeRoom.capacity})
+                  </Label>
+                  {activeRoomBeds.length < activeRoom.capacity && (
+                    <HasPermission permission="write:operations">
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        className="h-6 text-[10px]"
+                        onClick={() => void handleAddBedToRoom(activeRoom, activeRoomBeds.length)}
+                      >
+                        <Plus className="h-3 w-3 mr-1" />
+                        Add Bed
+                      </Button>
+                    </HasPermission>
+                  )}
+                </div>
                 <div className="divide-y divide-border/40 border border-border/60 rounded-xl bg-card overflow-hidden">
                   {activeRoomBeds.map((bed) => (
                     <div key={bed.id} className="flex items-center justify-between p-3 text-xs">
@@ -833,6 +891,19 @@ export const PropertyManagement: React.FC = () => {
                         >
                           Change
                         </Button>
+                        {bed.status !== "Occupied" && (
+                          <HasPermission role="owner">
+                            <Button
+                              variant="ghost"
+                              size="icon"
+                              className="h-6 w-6 text-destructive hover:text-destructive"
+                              onClick={() => void handleDeleteBedFromRoom(bed)}
+                              title="Remove Vacant Bed"
+                            >
+                              <Trash2 className="h-3 w-3" />
+                            </Button>
+                          </HasPermission>
+                        )}
                       </div>
                     </div>
                   ))}

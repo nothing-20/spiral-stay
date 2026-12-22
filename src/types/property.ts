@@ -44,6 +44,8 @@ export interface Room {
   roomNumber: string;
   roomType: string; // e.g. "Single", "Double Sharing", "Triple Sharing"
   capacity: number;
+  bedCount?: number;
+  lastBedOpId?: string;
   rent: number; // Monthly default rent
   attachedBathroom: boolean;
   ac: boolean;
@@ -55,6 +57,7 @@ export interface Bed {
   roomId: string;
   bedNumber: string;
   status: BedStatus;
+  occupiedByStudentId?: string | null;
 }
 
 export interface PropertyDashboardMetrics {

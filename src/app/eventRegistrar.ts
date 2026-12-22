@@ -83,6 +83,7 @@ export function initEventSubscriptions() {
         mode: asStr(p.paymentMethod, "UPI"),
         createdBy: event.user,
         notes: "Security deposit received during admission check-in.",
+        clientRequestId: `ADM-DEP-${student.id}`,
       });
     }
 
@@ -129,7 +130,7 @@ export function initEventSubscriptions() {
         const beds = propertyService.getBeds();
         const bed = beds.find((b) => b.id === student.bedId);
         if (bed) {
-          propertyService.updateBed({ ...bed, status: "Available" });
+          propertyService.updateBed({ ...bed, status: "Available", occupiedByStudentId: null });
         }
       }
 
@@ -146,6 +147,7 @@ export function initEventSubscriptions() {
             status: "Cleared",
             createdBy: event.user,
             notes: `Security deposit refund disbursed on vacating.`,
+            clientRequestId: `CHK-REF-${student.id}`,
           });
         }
       }

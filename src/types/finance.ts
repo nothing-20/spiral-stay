@@ -25,6 +25,7 @@ export interface Transaction {
   timestamp: string;
   createdBy: string;
   createdByUid?: string;
+  clientRequestId?: string;
   verificationSource?: "manual";
   gatewayVerified?: false;
   workflowRef?: string;
@@ -39,6 +40,7 @@ export interface StudentLedger {
   openingBalance: number;
   currentBalance: number; // running dues outstanding (Debit total - Credit total)
   status: "Active" | "Closed";
+  lastTransactionId?: string;
   createdAt: string;
   closedAt?: string;
 }
@@ -52,6 +54,21 @@ export interface Receipt {
   paymentMethod: string; // "Cash", "UPI", "Bank Transfer"
   timestamp: string;
   operator: string;
+}
+
+export interface HostelExpense {
+  id: string; // e.g. "EXP-83921"
+  title: string;
+  category: string;
+  amount: number;
+  paymentMode: "Cash" | "UPI" | "Bank Transfer" | "Card";
+  vendorName?: string;
+  notes?: string;
+  expenseDate: string; // YYYY-MM-DD
+  recordedBy: string;
+  recordedByUid?: string;
+  receiptRef?: string;
+  createdAt: string;
 }
 
 export interface FinanceDashboardMetrics {

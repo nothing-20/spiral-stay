@@ -162,6 +162,9 @@ export const inventoryService = {
   },
 
   consumeItem: async (itemId: string, quantity: number, user: string, notes?: string): Promise<ConsumptionRecord | null> => {
+    if (!Number.isFinite(quantity) || quantity <= 0) {
+      throw new Error("Consumption quantity must be greater than zero.");
+    }
     const items = inventoryService.getItems();
     const item = items.find((i) => i.id === itemId);
     if (!item) return null;
@@ -235,6 +238,9 @@ export const inventoryService = {
   },
 
   recordWaste: async (itemId: string, quantity: number, reason: "Expired" | "Damaged" | "Spoiled" | "Other", user: string, notes?: string): Promise<WasteRecord | null> => {
+    if (!Number.isFinite(quantity) || quantity <= 0) {
+      throw new Error("Wastage quantity must be greater than zero.");
+    }
     const items = inventoryService.getItems();
     const item = items.find((i) => i.id === itemId);
     if (!item) return null;
@@ -297,6 +303,15 @@ export const inventoryService = {
   },
 
   receivePurchasedItem: async (itemName: string, category: string, quantity: number, unitCost: number, supplierName: string, operator: string): Promise<InventoryItem> => {
+    if (!itemName.trim()) {
+      throw new Error("Item name is required for stock purchase.");
+    }
+    if (!Number.isFinite(quantity) || quantity <= 0) {
+      throw new Error("Purchase quantity must be greater than zero.");
+    }
+    if (!Number.isFinite(unitCost) || unitCost < 0) {
+      throw new Error("Unit cost cannot be negative.");
+    }
     const items = inventoryService.getItems();
     let target = items.find((i) => i.name.toLowerCase() === itemName.toLowerCase());
 
@@ -356,6 +371,15 @@ export const inventoryService = {
   },
 
   addItem: (item: Omit<InventoryItem, "id" | "status">): InventoryItem => {
+    if (!item.name.trim()) {
+      throw new Error("Inventory item name is required.");
+    }
+    if (!Number.isFinite(item.currentStock) || item.currentStock < 0) {
+      throw new Error("Initial stock quantity cannot be negative.");
+    }
+    if (!Number.isFinite(item.averageCost) || item.averageCost < 0) {
+      throw new Error("Unit cost cannot be negative.");
+    }
     const items = inventoryService.getItems();
     const newItem: InventoryItem = {
       ...item,

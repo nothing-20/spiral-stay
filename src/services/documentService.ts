@@ -226,6 +226,13 @@ export const documentService = {
 
     documentService.saveDocuments(docs);
     void cloudSyncService.persistDoc("documents", docs[idx].id, { ...docs[idx] });
+    auditService.recordAudit({
+      action: "DocumentVersionReplaced",
+      module: "documents",
+      entityId: docId,
+      summary: `Uploaded version ${newVersionNum} (${fileName}) for '${docs[idx].name}'.`,
+      actorName: user,
+    });
   },
 
   verifyDocument: async (docId: string, status: "Verified" | "Rejected", notes?: string, user?: string): Promise<void> => {
@@ -260,7 +267,7 @@ export const documentService = {
     });
   },
 
-  deleteDocument: (docId: string): void => {
+  deleteDocument: (docId: string, actorName = "Owner"): void => {
     const docs = documentService.getDocuments();
     const target = docs.find(d => d.id === docId);
     const filtered = docs.filter(d => d.id !== docId);
@@ -275,18 +282,25 @@ export const documentService = {
         module: "documents",
         entityId: docId,
         summary: `Deleted document '${target.name}'.`,
-        actorName: "Owner",
+        actorName,
       });
     }
   },
 
-  archiveDocument: (docId: string): void => {
+  archiveDocument: (docId: string, actorName = "Operator"): void => {
     const docs = documentService.getDocuments();
     const idx = docs.findIndex(d => d.id === docId);
     if (idx !== -1) {
       docs[idx] = { ...docs[idx], archived: true };
       documentService.saveDocuments(docs);
       void cloudSyncService.persistDoc("documents", docs[idx].id, { ...docs[idx] });
+      auditService.recordAudit({
+        action: "DocumentArchived",
+        module: "documents",
+        entityId: docId,
+        summary: `Archived document '${docs[idx].name}'.`,
+        actorName,
+      });
     }
   },
 

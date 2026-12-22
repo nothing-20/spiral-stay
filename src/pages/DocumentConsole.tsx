@@ -255,7 +255,7 @@ export const DocumentConsole: React.FC = () => {
 
   // Archive document
   const handleArchiveDoc = (docId: string) => {
-    documentService.archiveDocument(docId);
+    documentService.archiveDocument(docId, currentUser?.displayName || currentUser?.email || "Operator");
     toast.success("Document moved to archive logs.");
     setIsPreviewOpen(false);
     loadData();
@@ -277,7 +277,7 @@ export const DocumentConsole: React.FC = () => {
     });
 
     if (confirmed) {
-      documentService.deleteDocument(docId);
+      documentService.deleteDocument(docId, currentUser?.displayName || currentUser?.email || "Owner");
       toast.success("Document deleted permanently.");
       setIsPreviewOpen(false);
       loadData();
@@ -542,12 +542,20 @@ export const DocumentConsole: React.FC = () => {
                       <TableCell>{doc.uploadedBy}</TableCell>
                       <TableCell className="font-mono">{doc.fileSize}</TableCell>
                       <TableCell className="text-right space-x-1.5">
-                        <Button size="sm" className="h-7 bg-emerald-600 hover:bg-emerald-700 text-white border-0" onClick={() => openVerifyDialog(doc.id, "Verified")}>
-                          Verify Approve
-                        </Button>
-                        <Button size="sm" variant="ghost" className="h-7 text-rose-600 hover:text-rose-700" onClick={() => openVerifyDialog(doc.id, "Rejected")}>
-                          Reject Audit
-                        </Button>
+                        {currentUser?.role === "owner" || currentUser?.role === "super_admin" ? (
+                          <>
+                            <Button size="sm" className="h-7 bg-emerald-600 hover:bg-emerald-700 text-white border-0" onClick={() => openVerifyDialog(doc.id, "Verified")}>
+                              Verify Approve
+                            </Button>
+                            <Button size="sm" variant="ghost" className="h-7 text-rose-600 hover:text-rose-700" onClick={() => openVerifyDialog(doc.id, "Rejected")}>
+                              Reject Audit
+                            </Button>
+                          </>
+                        ) : (
+                          <span className="text-[11px] text-muted-foreground font-medium">
+                            Owner Verification Required
+                          </span>
+                        )}
                       </TableCell>
                     </TableRow>
                   ))}

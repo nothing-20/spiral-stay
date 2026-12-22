@@ -112,6 +112,28 @@ export function sanitizeMigrationRecord(
     if (typeof item.name !== "string" || !item.name.trim()) {
       item.name = `Resident ${id}`;
     }
+  } else if (colName === "expenses") {
+    const numAmount = typeof item.amount === "string" ? Number(item.amount) : item.amount;
+    if (typeof numAmount !== "number" || !Number.isFinite(numAmount) || numAmount <= 0) {
+      return { valid: false, reason: `expenses[${id}] has invalid non-positive amount` };
+    }
+    item.amount = numAmount;
+    if (typeof item.title !== "string" || !item.title.trim()) {
+      item.title = `Expense ${id}`;
+    }
+    if (typeof item.category !== "string" || !item.category.trim()) {
+      item.category = "Miscellaneous";
+    }
+  } else if (colName === "complaints") {
+    if (typeof item.title !== "string" || !item.title.trim()) {
+      return { valid: false, reason: `complaints[${id}] missing title` };
+    }
+    if (!["Open", "In Progress", "Resolved", "Closed"].includes(String(item.status))) {
+      item.status = "Open";
+    }
+    if (!["Low", "Medium", "High", "Urgent"].includes(String(item.priority))) {
+      item.priority = "Medium";
+    }
   }
 
   return { valid: true, id, data: item };

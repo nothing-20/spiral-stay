@@ -4,8 +4,10 @@ import { propertyService } from "../services/propertyService";
 import { financeService } from "../services/financeService";
 import { inventoryService } from "../services/inventoryService";
 import { studentService } from "../services/studentService";
+import { maintenanceService, isComplaintOverdue } from "../services/maintenanceService";
 import { eventBus } from "../services/eventBus";
 import { useToast } from "../hooks/useToast";
+import { usePaymentSubmissionKey } from "../utils/paymentRequestKey";
 import { Card, CardHeader, CardTitle, CardContent } from "../components/ui/Card";
 import { Button } from "../components/ui/Button";
 import { BottomSheet } from "../components/ui/BottomSheet";
@@ -45,6 +47,11 @@ export const OwnerDashboard: React.FC = () => {
   const [collectAmount, setCollectAmount] = useState<number>(0);
   const [collectMode, setCollectMode] = useState("UPI");
   const [collectNotes, setCollectNotes] = useState("");
+  const fastCollectSubmit = usePaymentSubmissionKey(
+    drillDownType === "collect-rent",
+    collectStudentId,
+    "PAY"
+  );
 
   const loadDashboard = () => {
     setLiveEvents(eventBus.getEventHistory().slice(0, 8));
@@ -105,6 +112,16 @@ export const OwnerDashboard: React.FC = () => {
       .filter((t) => t.type === "Credit" && t.status === "Cleared")
       .reduce((acc, t) => acc + t.amount, 0);
 
+    const expensesTotal = financeService.getExpenses().reduce((acc, e) => acc + e.amount, 0);
+
+    const rooms = propertyService.getRooms();
+    const expectedMonthlyRent = students
+      .filter((s) => s.status === "Active" && s.stage !== "Archived")
+      .reduce((sum, s) => {
+        const rm = rooms.find((r) => r.id === s.roomId);
+        return sum + (rm?.rent || 9500);
+      }, 0);
+
     const outstandingRent = ledgers
       .filter((l) => l.status === "Active")
       .reduce((acc, l) => acc + l.currentBalance, 0);
@@ -127,6 +144,8 @@ export const OwnerDashboard: React.FC = () => {
     return {
       todayCollections,
       monthlyRevenue,
+      expensesTotal,
+      expectedMonthlyRent,
       outstandingRent,
       overdueResidents,
     };
@@ -201,6 +220,21 @@ export const OwnerDashboard: React.FC = () => {
       });
     }
 
+    // Maintenance & Overdue Complaints Alert
+    const complaints = maintenanceService.getComplaints();
+    const openComplaints = complaints.filter((c) => c.status === "Open" || c.status === "In Progress");
+    const overdueComplaints = openComplaints.filter((c) => isComplaintOverdue(c));
+    if (openComplaints.length > 0) {
+      alerts.push({
+        id: "ALT-MAINT",
+        severity: overdueComplaints.length > 0 ? "critical" : "warning",
+        title: `${openComplaints.length} Open Complaint(s)${overdueComplaints.length > 0 ? ` (${overdueComplaints.length} Overdue)` : ""}`,
+        message: openComplaints[0].title,
+        actionText: "Open Maintenance",
+        onAction: () => navigate("/dashboard/operations/maintenance"),
+      });
+    }
+
     // Occupancy Tip
     if (propertyStats.availableBeds > 0) {
       alerts.push({
@@ -223,6 +257,9 @@ export const OwnerDashboard: React.FC = () => {
       return;
     }
 
+    const clientRequestId = fastCollectSubmit.tryBeginSubmit();
+    if (!clientRequestId) return;
+
     try {
       await financeService.recordPayment({
         studentId: collectStudentId,
@@ -231,8 +268,10 @@ export const OwnerDashboard: React.FC = () => {
         category: "Monthly Rent",
         notes: collectNotes || "Collected via Mobile Quick Collect",
         createdBy: "Owner Mobile",
+        clientRequestId,
       });
 
+      fastCollectSubmit.markSucceeded();
       toast.success(`Payment of ₹${collectAmount.toLocaleString()} recorded successfully!`);
       setDrillDownType(null);
       setCollectStudentId("");
@@ -240,6 +279,7 @@ export const OwnerDashboard: React.FC = () => {
       setCollectNotes("");
       setRenderCount(c => c + 1);
     } catch (err: unknown) {
+      fastCollectSubmit.markFailed();
       toast.error(err instanceof Error ? err.message : "Failed to record payment.");
     }
   };
@@ -474,21 +514,39 @@ export const OwnerDashboard: React.FC = () => {
               </CardHeader>
               <CardContent className="p-4 space-y-3">
                 <div className="flex items-center justify-between text-xs">
-                  <span className="text-muted-foreground">Monthly Total Inflow:</span>
-                  <span className="font-bold font-mono text-foreground">₹{financialStats.monthlyRevenue.toLocaleString()}</span>
+                  <span className="text-muted-foreground">Expected Monthly Rent:</span>
+                  <span className="font-bold font-mono text-foreground">₹{financialStats.expectedMonthlyRent.toLocaleString()}</span>
+                </div>
+                <div className="flex items-center justify-between text-xs">
+                  <span className="text-muted-foreground">Collected Inflow:</span>
+                  <span className="font-bold font-mono text-emerald-600">₹{financialStats.monthlyRevenue.toLocaleString()}</span>
+                </div>
+                <div className="flex items-center justify-between text-xs">
+                  <span className="text-muted-foreground">Recorded Expenses:</span>
+                  <span className="font-bold font-mono text-amber-600">₹{financialStats.expensesTotal.toLocaleString()}</span>
                 </div>
                 <div className="flex items-center justify-between text-xs">
                   <span className="text-muted-foreground">Pending Rent Balance:</span>
                   <span className="font-bold font-mono text-rose-600">₹{financialStats.outstandingRent.toLocaleString()}</span>
                 </div>
-                <Button
-                  size="sm"
-                  onClick={() => setDrillDownType("pending-rent")}
-                  className="w-full text-xs font-semibold h-9 mt-1"
-                  variant="outline"
-                >
-                  View {financialStats.overdueResidents.length} Unpaid Residents
-                </Button>
+                <div className="grid grid-cols-2 gap-2 pt-1">
+                  <Button
+                    size="sm"
+                    onClick={() => setDrillDownType("pending-rent")}
+                    className="w-full text-xs font-semibold h-9"
+                    variant="outline"
+                  >
+                    Dues ({financialStats.overdueResidents.length})
+                  </Button>
+                  <Button
+                    size="sm"
+                    onClick={() => navigate("/dashboard/owner/reports")}
+                    className="w-full text-xs font-semibold h-9"
+                    variant="outline"
+                  >
+                    Full Reports
+                  </Button>
+                </div>
               </CardContent>
             </Card>
 
@@ -741,9 +799,10 @@ export const OwnerDashboard: React.FC = () => {
             </Button>
             <Button
               onClick={handleFastCollectSubmit}
+              disabled={fastCollectSubmit.isSubmitting}
               className="flex-1 text-xs font-bold h-11 shadow-md"
             >
-              Confirm Collection
+              {fastCollectSubmit.isSubmitting ? "Processing..." : "Confirm Collection"}
             </Button>
           </div>
         }

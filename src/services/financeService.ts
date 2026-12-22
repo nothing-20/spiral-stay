@@ -1,12 +1,41 @@
-import { StudentLedger, Transaction, TransactionType } from "../types/finance";
+import { doc, runTransaction, serverTimestamp } from "firebase/firestore";
+import { db } from "../firebase/config";
+import { HostelExpense, StudentLedger, Transaction, TransactionType } from "../types/finance";
 import { studentService } from "./studentService";
 import { eventBus } from "./eventBus";
 import { HostelEventType } from "../types/event";
-import { cloudSyncService } from "./cloudSyncService";
+import { cloudSyncService, COLLECTION_CACHE_MAP, stripUndefinedDeep } from "./cloudSyncService";
 import { auditService } from "./auditService";
 
 const LEDGERS_KEY = "hostelos_db_ledgers";
 const TRANSACTIONS_KEY = "hostelos_db_transactions";
+const EXPENSES_KEY = COLLECTION_CACHE_MAP.expenses;
+
+const SEED_EXPENSES: HostelExpense[] = [
+  {
+    id: "EXP-501",
+    title: "Monthly Electricity Utility Bill (BESCOM)",
+    category: "Electricity",
+    amount: 14800,
+    paymentMode: "UPI",
+    vendorName: "BESCOM Utility Board",
+    notes: "June meter reading cycle",
+    expenseDate: "2026-07-10",
+    recordedBy: "Geetha Krishna (Owner)",
+    createdAt: "2026-07-10T11:00:00Z",
+  },
+  {
+    id: "EXP-502",
+    title: "Water Tanker & RO Filter Service",
+    category: "Water & Utilities",
+    amount: 3200,
+    paymentMode: "Cash",
+    vendorName: "Sri Sai Water Supply",
+    expenseDate: "2026-07-14",
+    recordedBy: "Operations Staff",
+    createdAt: "2026-07-14T15:30:00Z",
+  },
+];
 
 // Pre-seeded Ledgers
 const SEED_LEDGERS: StudentLedger[] = [
@@ -143,6 +172,9 @@ const initializeFinanceLocalStorage = () => {
     localStorage.setItem(LEDGERS_KEY, JSON.stringify(SEED_LEDGERS));
     localStorage.setItem(TRANSACTIONS_KEY, JSON.stringify(SEED_TRANSACTIONS));
   }
+  if (!localStorage.getItem(EXPENSES_KEY)) {
+    localStorage.setItem(EXPENSES_KEY, JSON.stringify(SEED_EXPENSES));
+  }
 };
 
 initializeFinanceLocalStorage();
@@ -154,6 +186,7 @@ export interface RecordPaymentInput {
   category?: TransactionType;
   notes?: string;
   createdBy?: string;
+  clientRequestId?: string;
 }
 
 export interface ManualAdjustmentInput {
@@ -163,6 +196,7 @@ export interface ManualAdjustmentInput {
   category: TransactionType;
   notes?: string;
   createdBy?: string;
+  clientRequestId?: string;
 }
 
 export const financeService = {
@@ -230,44 +264,162 @@ export const financeService = {
       throw new Error("Payment records cannot be marked as gateway-verified by client applications.");
     }
 
+    const safeReqId = tx.clientRequestId
+      ? tx.clientRequestId.replace(/[^a-zA-Z0-9_-]/g, "").slice(0, 64)
+      : "";
     const transactions = financeService.getTransactions();
+    if (safeReqId) {
+      const existingTx = transactions.find(
+        (existing) => existing.clientRequestId === tx.clientRequestId || existing.id === `TXN-${safeReqId}`
+      );
+      if (existingTx) {
+        return existingTx;
+      }
+    }
+
+    const txId = safeReqId ? `TXN-${safeReqId}` : `TXN-${Date.now()}-${Math.floor(Math.random() * 9000) + 1000}`;
     const newTx: Transaction = {
       ...tx,
-      id: `TXN-${Math.floor(Math.random() * 90000) + 10000}`,
+      id: txId,
       timestamp: new Date().toISOString(),
       createdByUid: tx.createdByUid || cloudSyncService.getActorUid() || undefined,
       verificationSource: "manual",
       gatewayVerified: false,
     };
 
+    const computeNextBalance = (currentBalance: number): number => {
+      if (tx.type === "Debit") {
+        return currentBalance + tx.amount;
+      }
+      if (tx.category !== "Security Deposit") {
+        return Math.max(0, currentBalance - tx.amount);
+      }
+      return Math.max(0, currentBalance);
+    };
+
+    let persistedLedger: StudentLedger | undefined;
+    const hostelId = cloudSyncService.getActiveHostelId();
+
+    if (cloudSyncService.isCloudEnabled() && db && hostelId) {
+      const txRef = doc(db, "hostels", hostelId, "transactions", newTx.id);
+      const ledgerRef = doc(db, "hostels", hostelId, "ledgers", tx.ledgerId);
+      const studentRef = doc(db, "hostels", hostelId, "students", tx.studentId);
+
+      const txResult = await runTransaction(db, async (transaction) => {
+        const [txSnap, ledgerSnap, studentSnap] = await Promise.all([
+          transaction.get(txRef),
+          transaction.get(ledgerRef),
+          transaction.get(studentRef),
+        ]);
+
+        if (txSnap.exists()) {
+          return {
+            duplicate: true as const,
+            transaction: txSnap.data() as Transaction,
+            ledger: ledgerSnap.exists() ? (ledgerSnap.data() as StudentLedger) : undefined,
+          };
+        }
+
+        const existingLedger = ledgerSnap.exists()
+          ? (ledgerSnap.data() as StudentLedger)
+          : financeService.getLedgerByStudent(tx.studentId) || {
+              id: tx.ledgerId,
+              studentId: tx.studentId,
+              studentName: tx.studentName,
+              openingBalance: 0,
+              currentBalance: 0,
+              status: "Active" as const,
+              createdAt: newTx.timestamp,
+            };
+
+        if (existingLedger.status === "Closed" && tx.category !== "Deposit Refund") {
+          throw new Error("Cannot post charges or rent payments to a closed resident ledger.");
+        }
+
+        const nextBalance = computeNextBalance(existingLedger.currentBalance || 0);
+        const updatedLedger: StudentLedger = {
+          ...existingLedger,
+          currentBalance: nextBalance,
+          lastTransactionId: newTx.id,
+        };
+
+        transaction.set(
+          txRef,
+          stripUndefinedDeep({
+            ...newTx,
+            hostelId,
+            cloudUpdatedAt: serverTimestamp(),
+          })
+        );
+
+        if (ledgerSnap.exists()) {
+          transaction.update(
+            ledgerRef,
+            stripUndefinedDeep({
+              currentBalance: nextBalance,
+              lastTransactionId: newTx.id,
+              cloudUpdatedAt: serverTimestamp(),
+            })
+          );
+        } else {
+          transaction.set(
+            ledgerRef,
+            stripUndefinedDeep({
+              ...updatedLedger,
+              hostelId,
+              cloudUpdatedAt: serverTimestamp(),
+            })
+          );
+        }
+
+        if (studentSnap.exists()) {
+          transaction.update(studentRef, {
+            outstandingBalance: nextBalance,
+            cloudUpdatedAt: serverTimestamp(),
+          });
+        }
+
+        return {
+          duplicate: false as const,
+          transaction: newTx,
+          ledger: updatedLedger,
+        };
+      });
+
+      if (txResult.duplicate) {
+        return txResult.transaction;
+      }
+      persistedLedger = txResult.ledger;
+    }
+
     localStorage.setItem(TRANSACTIONS_KEY, JSON.stringify([newTx, ...transactions]));
-    await cloudSyncService.persistDoc("transactions", newTx.id, { ...newTx });
 
     const ledgers = financeService.getLedgers();
     const updatedLedgers = ledgers.map((l) => {
       if (l.id === tx.ledgerId) {
-        let nextBalance = l.currentBalance;
-        if (tx.type === "Debit") {
-          nextBalance += tx.amount;
-        } else if (tx.category !== "Security Deposit") {
-          nextBalance -= tx.amount;
-        }
-        return { ...l, currentBalance: Math.max(0, nextBalance) };
+        return {
+          ...l,
+          currentBalance: persistedLedger ? persistedLedger.currentBalance : computeNextBalance(l.currentBalance),
+          lastTransactionId: newTx.id,
+        };
       }
       return l;
     });
     localStorage.setItem(LEDGERS_KEY, JSON.stringify(updatedLedgers));
 
-    const ledger = updatedLedgers.find((l) => l.id === tx.ledgerId);
+    const ledger = persistedLedger || updatedLedgers.find((l) => l.id === tx.ledgerId);
     if (ledger) {
-      await cloudSyncService.persistDoc("ledgers", ledger.id, { ...ledger });
       const students = studentService.getStudents();
       const student = students.find((s) => s.id === tx.studentId);
       if (student) {
-        studentService.updateStudent({
-          ...student,
-          outstandingBalance: ledger.currentBalance,
-        });
+        studentService.updateStudent(
+          {
+            ...student,
+            outstandingBalance: ledger.currentBalance,
+          },
+          undefined,
+          { skipAudit: true }
+        );
       }
     }
 
@@ -335,6 +487,7 @@ export const financeService = {
       mode: input.mode || "UPI",
       createdBy: input.createdBy || "Operator",
       notes: input.notes || `Rent collected via ${input.mode || "UPI"}`,
+      clientRequestId: input.clientRequestId,
     });
   },
 
@@ -354,6 +507,7 @@ export const financeService = {
       status: "Cleared",
       createdBy: input.createdBy || "Finance Desk",
       notes: input.notes || "Operational adjustment",
+      clientRequestId: input.clientRequestId,
     });
   },
 
@@ -437,16 +591,27 @@ export const financeService = {
     const ledger = ledgers.find((l) => l.studentId === studentId && l.status === "Active");
     if (!ledger) return;
 
+    const closedAt = new Date().toISOString();
     const updated = ledgers.map((l) =>
-      l.studentId === studentId ? { ...l, currentBalance: 0, status: "Closed" as const, closedAt: new Date().toISOString() } : l
+      l.studentId === studentId ? { ...l, currentBalance: 0, status: "Closed" as const, closedAt } : l
     );
     localStorage.setItem(LEDGERS_KEY, JSON.stringify(updated));
-    await cloudSyncService.persistDoc("ledgers", ledger.id, {
-      ...ledger,
-      currentBalance: 0,
-      status: "Closed",
-      closedAt: new Date().toISOString(),
-    });
+    try {
+      await cloudSyncService.persistDoc("ledgers", ledger.id, {
+        ...ledger,
+        currentBalance: 0,
+        status: "Closed",
+        closedAt,
+      });
+    } catch (err) {
+      if (ledger.currentBalance > 0) {
+        throw new Error(
+          "Collect or settle the outstanding resident balance (or ask the Owner to write off dues) before closing this ledger.",
+          { cause: err }
+        );
+      }
+      throw err;
+    }
     auditService.recordAudit({
       action: "LedgerClosed",
       module: "finance",
@@ -462,6 +627,85 @@ export const financeService = {
       entityId: ledger.id,
       payloadSummary: `Ledger closed for vacating student ${ledger.studentName}.`,
       payload: { ledgerId: ledger.id, studentId },
+    });
+  },
+
+  // ---------------- OPERATING EXPENSES ----------------
+  getExpenses: (): HostelExpense[] => {
+    const data = localStorage.getItem(EXPENSES_KEY);
+    if (data) return JSON.parse(data) as HostelExpense[];
+    return cloudSyncService.isCloudEnabled() ? [] : SEED_EXPENSES;
+  },
+
+  addExpense: async (input: {
+    title: string;
+    category: string;
+    amount: number;
+    paymentMode: "Cash" | "UPI" | "Bank Transfer" | "Card";
+    vendorName?: string;
+    notes?: string;
+    expenseDate?: string;
+    recordedBy: string;
+  }): Promise<HostelExpense> => {
+    const cleanTitle = input.title.trim();
+    if (!cleanTitle) {
+      throw new Error("Expense title is required.");
+    }
+    if (!Number.isFinite(input.amount) || input.amount <= 0) {
+      throw new Error("Expense amount must be a positive finite number.");
+    }
+
+    const now = new Date().toISOString();
+    const expense: HostelExpense = {
+      id: `EXP-${Math.floor(Math.random() * 90000) + 10000}`,
+      title: cleanTitle,
+      category: input.category.trim() || "Miscellaneous",
+      amount: input.amount,
+      paymentMode: input.paymentMode,
+      vendorName: input.vendorName?.trim() || undefined,
+      notes: input.notes?.trim() || undefined,
+      expenseDate: input.expenseDate || now.split("T")[0],
+      recordedBy: input.recordedBy || "Operator",
+      recordedByUid: cloudSyncService.getActorUid() || undefined,
+      createdAt: now,
+    };
+
+    const current = financeService.getExpenses();
+    localStorage.setItem(EXPENSES_KEY, JSON.stringify([expense, ...current]));
+    await cloudSyncService.persistDoc("expenses", expense.id, { ...expense });
+
+    auditService.recordAudit({
+      action: "ExpenseRecorded",
+      module: "finance",
+      entityId: expense.id,
+      summary: `Recorded ₹${expense.amount.toLocaleString()} expense (${expense.category}): ${expense.title}.`,
+      actorName: expense.recordedBy,
+    });
+
+    await eventBus.publish({
+      eventType: "ExpenseRecorded",
+      user: expense.recordedBy,
+      module: "finance",
+      entityId: expense.id,
+      payloadSummary: `Expense ₹${expense.amount.toLocaleString()} (${expense.category}): ${expense.title}`,
+      payload: { ...expense },
+    });
+
+    return expense;
+  },
+
+  deleteExpense: async (expenseId: string, operator = "Owner"): Promise<void> => {
+    const current = financeService.getExpenses();
+    const target = current.find((e) => e.id === expenseId);
+    localStorage.setItem(EXPENSES_KEY, JSON.stringify(current.filter((e) => e.id !== expenseId)));
+    await cloudSyncService.removeDoc("expenses", expenseId);
+
+    auditService.recordAudit({
+      action: "ExpenseDeleted",
+      module: "finance",
+      entityId: expenseId,
+      summary: `Removed expense entry (${target?.title || expenseId}).`,
+      actorName: operator,
     });
   },
 };

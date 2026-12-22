@@ -12,6 +12,8 @@ import {
   FileText,
   Sparkles,
   PlusCircle,
+  Wrench,
+  BarChart3,
   LucideIcon,
 } from "lucide-react";
 import { UserRole } from "../types/user";
@@ -89,18 +91,16 @@ export const navigationItems: NavItem[] = [
     roles: ["operations", "owner", "super_admin"],
   },
   {
-    title: "Staff Shifts",
-    path: "/dashboard/operations/shifts",
-    icon: Users,
-    roles: ["operations", "owner", "super_admin"],
-    badge: "Demo",
+    title: "Maintenance",
+    path: "/dashboard/operations/maintenance",
+    icon: Wrench,
+    roles: ["owner", "operations", "super_admin"],
   },
   {
-    title: "Daily Register",
-    path: "/dashboard/operations/register",
+    title: "Staff & Team",
+    path: "/dashboard/owner/staff",
     icon: Users,
-    roles: ["operations"],
-    badge: "Future",
+    roles: ["owner", "operations", "super_admin"],
   },
   {
     title: "Tasks & Audits",
@@ -110,6 +110,12 @@ export const navigationItems: NavItem[] = [
   },
 
   // Owner-Only Administration & Audit
+  {
+    title: "Reports",
+    path: "/dashboard/owner/reports",
+    icon: BarChart3,
+    roles: ["owner", "super_admin"],
+  },
   {
     title: "System Events",
     path: "/dashboard/owner/events",

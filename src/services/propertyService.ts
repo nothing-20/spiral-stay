@@ -1,5 +1,8 @@
+import { doc, runTransaction, serverTimestamp, writeBatch } from "firebase/firestore";
+import { db } from "../firebase/config";
 import { Hostel, Building, Floor, Wing, Room, Bed, BedStatus } from "../types/property";
-import { cloudSyncService } from "./cloudSyncService";
+import { cloudSyncService, stripUndefinedDeep } from "./cloudSyncService";
+import { auditService } from "./auditService";
 
 // LocalStorage Keys
 const KEYS = {
@@ -43,15 +46,15 @@ const SEED_WINGS: Wing[] = [
 
 const SEED_ROOMS: Room[] = [
   // Alpha Block - Floor 1
-  { id: "RM-101", floorId: "FLR-A1", wingId: "WNG-A1-A", roomNumber: "101", roomType: "Single (AC)", capacity: 1, rent: 15000, attachedBathroom: true, ac: true, status: "active" },
-  { id: "RM-102", floorId: "FLR-A1", wingId: "WNG-A1-B", roomNumber: "102", roomType: "Double Sharing", capacity: 2, rent: 9500, attachedBathroom: true, ac: false, status: "active" },
+  { id: "RM-101", floorId: "FLR-A1", wingId: "WNG-A1-A", roomNumber: "101", roomType: "Single (AC)", capacity: 1, bedCount: 1, rent: 15000, attachedBathroom: true, ac: true, status: "active" },
+  { id: "RM-102", floorId: "FLR-A1", wingId: "WNG-A1-B", roomNumber: "102", roomType: "Double Sharing", capacity: 2, bedCount: 2, rent: 9500, attachedBathroom: true, ac: false, status: "active" },
   
   // Alpha Block - Floor 2
-  { id: "RM-201", floorId: "FLR-A2", roomNumber: "201", roomType: "Triple Sharing", capacity: 3, rent: 7800, attachedBathroom: true, ac: true, status: "active" },
-  { id: "RM-202", floorId: "FLR-A2", roomNumber: "202", roomType: "Single (Non-AC)", capacity: 1, rent: 11000, attachedBathroom: false, ac: false, status: "maintenance" },
+  { id: "RM-201", floorId: "FLR-A2", roomNumber: "201", roomType: "Triple Sharing", capacity: 3, bedCount: 3, rent: 7800, attachedBathroom: true, ac: true, status: "active" },
+  { id: "RM-202", floorId: "FLR-A2", roomNumber: "202", roomType: "Single (Non-AC)", capacity: 1, bedCount: 1, rent: 11000, attachedBathroom: false, ac: false, status: "maintenance" },
   
   // Beta Block - Floor 1
-  { id: "RM-301", floorId: "FLR-B1", roomNumber: "301", roomType: "Double Sharing", capacity: 2, rent: 8500, attachedBathroom: true, ac: false, status: "active" },
+  { id: "RM-301", floorId: "FLR-B1", roomNumber: "301", roomType: "Double Sharing", capacity: 2, bedCount: 2, rent: 8500, attachedBathroom: true, ac: false, status: "active" },
 ];
 
 const SEED_BEDS: Bed[] = [
@@ -107,6 +110,12 @@ export const propertyService = {
     const updated = hostels.map((h) => (h.id === hostel.id ? hostel : h));
     setCollection(KEYS.HOSTELS, updated);
     void cloudSyncService.persistDoc("hostels", hostel.id, { ...hostel });
+    auditService.recordAudit({
+      action: "PropertyUpdated",
+      module: "property",
+      entityId: hostel.id,
+      summary: `Updated hostel metadata (${hostel.name}).`,
+    });
   },
 
   // BUILDING CRUD
@@ -116,17 +125,36 @@ export const propertyService = {
     const newB: Building = { ...b, id: `BLD-${Math.random().toString(36).substring(2, 9).toUpperCase()}` };
     setCollection(KEYS.BUILDINGS, [...list, newB]);
     void cloudSyncService.persistDoc("buildings", newB.id, { ...newB });
+    auditService.recordAudit({
+      action: "PropertyUpdated",
+      module: "property",
+      entityId: newB.id,
+      summary: `Added building block '${newB.name}' (${newB.code}).`,
+    });
     return newB;
   },
   updateBuilding: (b: Building): void => {
     const list = getCollection<Building>(KEYS.BUILDINGS);
     setCollection(KEYS.BUILDINGS, list.map((item) => (item.id === b.id ? b : item)));
     void cloudSyncService.persistDoc("buildings", b.id, { ...b });
+    auditService.recordAudit({
+      action: "PropertyUpdated",
+      module: "property",
+      entityId: b.id,
+      summary: `Updated building block '${b.name}'.`,
+    });
   },
   deleteBuilding: (id: string): void => {
     const list = getCollection<Building>(KEYS.BUILDINGS);
+    const target = list.find((item) => item.id === id);
     setCollection(KEYS.BUILDINGS, list.filter((item) => item.id !== id));
     void cloudSyncService.removeDoc("buildings", id);
+    auditService.recordAudit({
+      action: "PropertyUpdated",
+      module: "property",
+      entityId: id,
+      summary: `Deleted building block '${target?.name || id}'.`,
+    });
     
     // Cascade delete Floors
     const floors = getCollection<Floor>(KEYS.FLOORS).filter((f) => f.buildingId === id);
@@ -196,44 +224,363 @@ export const propertyService = {
   getRooms: (): Room[] => getCollection<Room>(KEYS.ROOMS),
   addRoom: (r: Omit<Room, "id" | "occupiedBeds" | "availableBeds">): Room => {
     const list = getCollection<Room>(KEYS.ROOMS);
-    const newR: Room = { ...r, id: `RM-${Math.random().toString(36).substring(2, 9).toUpperCase()}` };
+    const initialBedCount = typeof r.bedCount === "number" ? r.bedCount : r.capacity;
+    const newR: Room = {
+      ...r,
+      bedCount: initialBedCount,
+      id: `RM-${Math.random().toString(36).substring(2, 9).toUpperCase()}`,
+    };
     setCollection(KEYS.ROOMS, [...list, newR]);
-    void cloudSyncService.persistDoc("rooms", newR.id, { ...newR });
-    
-    // Auto-create beds based on capacity
-    for (let i = 0; i < r.capacity; i++) {
+
+    const existingBeds = getCollection<Bed>(KEYS.BEDS);
+    const createdBeds: Bed[] = [];
+    for (let i = 0; i < initialBedCount; i++) {
       const char = String.fromCharCode(65 + i); // Bed A, Bed B, Bed C...
-      propertyService.addBed({
+      createdBeds.push({
+        id: `BD-${Math.random().toString(36).substring(2, 9).toUpperCase()}`,
         roomId: newR.id,
         bedNumber: `Bed ${char}`,
         status: "Available",
       });
     }
-    
+    setCollection(KEYS.BEDS, [...existingBeds, ...createdBeds]);
+
+    const hostelId = cloudSyncService.getActiveHostelId();
+    if (cloudSyncService.isCloudEnabled() && db && hostelId) {
+      const batch = writeBatch(db);
+      batch.set(
+        doc(db, "hostels", hostelId, "rooms", newR.id),
+        stripUndefinedDeep({ ...newR, hostelId, cloudUpdatedAt: serverTimestamp() })
+      );
+      for (const bed of createdBeds) {
+        batch.set(
+          doc(db, "hostels", hostelId, "beds", bed.id),
+          stripUndefinedDeep({ ...bed, hostelId, cloudUpdatedAt: serverTimestamp() })
+        );
+      }
+      void batch.commit();
+    } else {
+      void cloudSyncService.persistDoc("rooms", newR.id, { ...newR });
+      for (const bed of createdBeds) {
+        void cloudSyncService.persistDoc("beds", bed.id, { ...bed });
+      }
+    }
+
+    auditService.recordAudit({
+      action: "PropertyUpdated",
+      module: "property",
+      entityId: newR.id,
+      summary: `Created Room ${newR.roomNumber} (${newR.roomType}, capacity ${newR.capacity}, ₹${newR.rent}).`,
+    });
+
+    return newR;
+  },
+  addRoomAtomic: async (r: Omit<Room, "id" | "occupiedBeds" | "availableBeds">): Promise<Room> => {
+    const hostelId = cloudSyncService.getActiveHostelId();
+    if (!cloudSyncService.isCloudEnabled() || !db || !hostelId) {
+      return propertyService.addRoom(r);
+    }
+
+    const initialBedCount = typeof r.bedCount === "number" ? r.bedCount : r.capacity;
+    if (initialBedCount < 0 || initialBedCount > r.capacity) {
+      throw new Error("Initial bed count cannot exceed configured room capacity.");
+    }
+    const newR: Room = {
+      ...r,
+      bedCount: initialBedCount,
+      id: `RM-${Date.now().toString(36).toUpperCase()}-${Math.floor(Math.random() * 900) + 100}`,
+    };
+    const createdBeds: Bed[] = [];
+    for (let i = 0; i < initialBedCount; i++) {
+      const char = String.fromCharCode(65 + i);
+      createdBeds.push({
+        id: `BD-${Date.now().toString(36).toUpperCase()}-${i}-${Math.floor(Math.random() * 900) + 100}`,
+        roomId: newR.id,
+        bedNumber: `Bed ${char}`,
+        status: "Available",
+      });
+    }
+
+    const batch = writeBatch(db);
+    batch.set(
+      doc(db, "hostels", hostelId, "rooms", newR.id),
+      stripUndefinedDeep({ ...newR, hostelId, cloudUpdatedAt: serverTimestamp() })
+    );
+    for (const bed of createdBeds) {
+      batch.set(
+        doc(db, "hostels", hostelId, "beds", bed.id),
+        stripUndefinedDeep({ ...bed, hostelId, cloudUpdatedAt: serverTimestamp() })
+      );
+    }
+    await batch.commit();
+
+    setCollection(KEYS.ROOMS, [...getCollection<Room>(KEYS.ROOMS), newR]);
+    setCollection(KEYS.BEDS, [...getCollection<Bed>(KEYS.BEDS), ...createdBeds]);
+    auditService.recordAudit({
+      action: "PropertyUpdated",
+      module: "property",
+      entityId: newR.id,
+      summary: `Created Room ${newR.roomNumber} (${newR.roomType}, capacity ${newR.capacity}, ₹${newR.rent}).`,
+    });
     return newR;
   },
   updateRoom: (r: Room): void => {
+    const bedsInRoom = getCollection<Bed>(KEYS.BEDS).filter((b) => b.roomId === r.id);
+    const occupiedCount = bedsInRoom.filter((b) => b.status === "Occupied").length;
+    if (r.capacity < occupiedCount) {
+      throw new Error(
+        `Cannot reduce capacity of Room ${r.roomNumber} below ${occupiedCount} currently occupied bed(s).`
+      );
+    }
+    const existingRoom = getCollection<Room>(KEYS.ROOMS).find((item) => item.id === r.id);
+    const currentBedCount =
+      typeof existingRoom?.bedCount === "number" ? existingRoom.bedCount : bedsInRoom.length;
+    if (r.capacity < Math.max(bedsInRoom.length, currentBedCount)) {
+      throw new Error(
+        `Cannot reduce capacity of Room ${r.roomNumber} below ${Math.max(bedsInRoom.length, currentBedCount)} allocated bed(s). Delete vacant bed(s) first.`
+      );
+    }
+    const nextRoom: Room = { ...r, bedCount: currentBedCount };
     const list = getCollection<Room>(KEYS.ROOMS);
-    setCollection(KEYS.ROOMS, list.map((item) => (item.id === r.id ? r : item)));
-    void cloudSyncService.persistDoc("rooms", r.id, { ...r });
+    setCollection(KEYS.ROOMS, list.map((item) => (item.id === r.id ? nextRoom : item)));
+    void cloudSyncService.persistDoc("rooms", r.id, { ...nextRoom });
+    auditService.recordAudit({
+      action: "PropertyUpdated",
+      module: "property",
+      entityId: r.id,
+      summary: `Updated Room ${r.roomNumber} config (capacity ${r.capacity}, rent ₹${r.rent}, status ${r.status}).`,
+    });
+  },
+  updateRoomAtomic: async (r: Room): Promise<void> => {
+    const hostelId = cloudSyncService.getActiveHostelId();
+    if (!cloudSyncService.isCloudEnabled() || !db || !hostelId) {
+      propertyService.updateRoom(r);
+      return;
+    }
+
+    const bedsInRoom = getCollection<Bed>(KEYS.BEDS).filter((b) => b.roomId === r.id);
+    const occupiedCount = bedsInRoom.filter((b) => b.status === "Occupied").length;
+    if (r.capacity < occupiedCount) {
+      throw new Error(
+        `Cannot reduce capacity of Room ${r.roomNumber} below ${occupiedCount} currently occupied bed(s).`
+      );
+    }
+
+    const roomRef = doc(db, "hostels", hostelId, "rooms", r.id);
+    const updatedRoom = await runTransaction(db, async (transaction) => {
+      const roomSnap = await transaction.get(roomRef);
+      if (!roomSnap.exists()) {
+        throw new Error(`Room ${r.roomNumber} not found in cloud database.`);
+      }
+      const serverRoom = roomSnap.data() as Room;
+      const currentBedCount =
+        typeof serverRoom.bedCount === "number" ? serverRoom.bedCount : serverRoom.capacity;
+      if (r.capacity < currentBedCount) {
+        throw new Error(
+          `Cannot reduce capacity of Room ${r.roomNumber} below ${currentBedCount} allocated bed(s). Delete vacant bed(s) first.`
+        );
+      }
+
+      const nextRoom: Room = { ...r, bedCount: currentBedCount };
+      transaction.update(
+        roomRef,
+        stripUndefinedDeep({ ...nextRoom, cloudUpdatedAt: serverTimestamp() })
+      );
+      return nextRoom;
+    });
+
+    const list = getCollection<Room>(KEYS.ROOMS);
+    setCollection(KEYS.ROOMS, list.map((item) => (item.id === r.id ? updatedRoom : item)));
+    auditService.recordAudit({
+      action: "PropertyUpdated",
+      module: "property",
+      entityId: r.id,
+      summary: `Updated Room ${r.roomNumber} config (capacity ${r.capacity}, rent ₹${r.rent}, status ${r.status}).`,
+    });
   },
   deleteRoom: (id: string): void => {
+    const bedsInRoom = getCollection<Bed>(KEYS.BEDS).filter((b) => b.roomId === id);
+    if (bedsInRoom.some((b) => b.status === "Occupied")) {
+      throw new Error("Cannot delete a room that has occupied beds. Transfer or checkout residents first.");
+    }
     const list = getCollection<Room>(KEYS.ROOMS);
+    const target = list.find((item) => item.id === id);
     setCollection(KEYS.ROOMS, list.filter((item) => item.id !== id));
-    void cloudSyncService.removeDoc("rooms", id);
+    setCollection(KEYS.BEDS, getCollection<Bed>(KEYS.BEDS).filter((b) => b.roomId !== id));
 
-    // Cascade delete Beds
-    const beds = getCollection<Bed>(KEYS.BEDS).filter((b) => b.roomId === id);
-    beds.forEach((b) => propertyService.deleteBed(b.id));
+    const hostelId = cloudSyncService.getActiveHostelId();
+    if (cloudSyncService.isCloudEnabled() && db && hostelId) {
+      const batch = writeBatch(db);
+      for (const b of bedsInRoom) {
+        batch.delete(doc(db, "hostels", hostelId, "beds", b.id));
+      }
+      batch.delete(doc(db, "hostels", hostelId, "rooms", id));
+      void batch.commit();
+    } else {
+      void cloudSyncService.removeDoc("rooms", id);
+      bedsInRoom.forEach((b) => void cloudSyncService.removeDoc("beds", b.id));
+    }
+
+    auditService.recordAudit({
+      action: "PropertyUpdated",
+      module: "property",
+      entityId: id,
+      summary: `Decommissioned Room ${target?.roomNumber || id}.`,
+    });
+  },
+  deleteRoomAtomic: async (id: string): Promise<void> => {
+    const hostelId = cloudSyncService.getActiveHostelId();
+    if (!cloudSyncService.isCloudEnabled() || !db || !hostelId) {
+      propertyService.deleteRoom(id);
+      return;
+    }
+
+    const bedsInRoom = getCollection<Bed>(KEYS.BEDS).filter((b) => b.roomId === id);
+    if (bedsInRoom.some((b) => b.status === "Occupied")) {
+      throw new Error("Cannot delete a room that has occupied beds. Transfer or checkout residents first.");
+    }
+    const list = getCollection<Room>(KEYS.ROOMS);
+    const target = list.find((item) => item.id === id);
+
+    const firestore = db;
+    await runTransaction(firestore, async (transaction) => {
+      const roomRef = doc(firestore, "hostels", hostelId, "rooms", id);
+      const bedRefs = bedsInRoom.map((b) => doc(firestore, "hostels", hostelId, "beds", b.id));
+      const [roomSnap, ...bedSnaps] = await Promise.all([
+        transaction.get(roomRef),
+        ...bedRefs.map((ref) => transaction.get(ref)),
+      ]);
+      for (const bedSnap of bedSnaps) {
+        if (bedSnap.exists() && (bedSnap.data() as Bed).status === "Occupied") {
+          throw new Error("Cannot delete a room that has occupied beds. Transfer or checkout residents first.");
+        }
+      }
+      for (const bedSnap of bedSnaps) {
+        if (bedSnap.exists()) {
+          transaction.delete(bedSnap.ref);
+        }
+      }
+      if (roomSnap.exists()) {
+        transaction.delete(roomRef);
+      }
+    });
+
+    setCollection(KEYS.ROOMS, list.filter((item) => item.id !== id));
+    setCollection(KEYS.BEDS, getCollection<Bed>(KEYS.BEDS).filter((b) => b.roomId !== id));
+    auditService.recordAudit({
+      action: "PropertyUpdated",
+      module: "property",
+      entityId: id,
+      summary: `Decommissioned Room ${target?.roomNumber || id}.`,
+    });
   },
 
   // BED CRUD
   getBeds: (): Bed[] => getCollection<Bed>(KEYS.BEDS),
   addBed: (b: Omit<Bed, "id">): Bed => {
+    const rooms = getCollection<Room>(KEYS.ROOMS);
+    const targetRoom = rooms.find((r) => r.id === b.roomId);
     const list = getCollection<Bed>(KEYS.BEDS);
+    const roomBeds = list.filter((existing) => existing.roomId === b.roomId);
+    const currentCount =
+      targetRoom && typeof targetRoom.bedCount === "number"
+        ? Math.max(targetRoom.bedCount, roomBeds.length)
+        : roomBeds.length;
+    if (targetRoom && currentCount >= targetRoom.capacity) {
+      throw new Error(
+        `Room ${targetRoom.roomNumber} has already reached its capacity of ${targetRoom.capacity} bed(s). Increase room capacity first.`
+      );
+    }
     const newB: Bed = { ...b, id: `BD-${Math.random().toString(36).substring(2, 9).toUpperCase()}` };
     setCollection(KEYS.BEDS, [...list, newB]);
-    void cloudSyncService.persistDoc("beds", newB.id, { ...newB });
+    if (targetRoom) {
+      const nextRoom: Room = { ...targetRoom, bedCount: currentCount + 1, lastBedOpId: newB.id };
+      setCollection(
+        KEYS.ROOMS,
+        rooms.map((item) => (item.id === targetRoom.id ? nextRoom : item))
+      );
+    }
+    const hostelId = cloudSyncService.getActiveHostelId();
+    if (cloudSyncService.isCloudEnabled() && db && hostelId && targetRoom) {
+      const batch = writeBatch(db);
+      batch.set(
+        doc(db, "hostels", hostelId, "beds", newB.id),
+        stripUndefinedDeep({ ...newB, hostelId, cloudUpdatedAt: serverTimestamp() })
+      );
+      batch.update(
+        doc(db, "hostels", hostelId, "rooms", targetRoom.id),
+        stripUndefinedDeep({
+          bedCount: currentCount + 1,
+          lastBedOpId: newB.id,
+          cloudUpdatedAt: serverTimestamp(),
+        })
+      );
+      void batch.commit();
+    } else {
+      void cloudSyncService.persistDoc("beds", newB.id, { ...newB });
+    }
+    return newB;
+  },
+  addBedAtomic: async (b: Omit<Bed, "id">): Promise<Bed> => {
+    const hostelId = cloudSyncService.getActiveHostelId();
+    if (!cloudSyncService.isCloudEnabled() || !db || !hostelId) {
+      return propertyService.addBed(b);
+    }
+
+    const newB: Bed = {
+      ...b,
+      id: `BD-${Date.now().toString(36).toUpperCase()}-${Math.floor(Math.random() * 900) + 100}`,
+    };
+    const roomRef = doc(db, "hostels", hostelId, "rooms", b.roomId);
+    const bedRef = doc(db, "hostels", hostelId, "beds", newB.id);
+
+    const updatedRoom = await runTransaction(db, async (transaction) => {
+      const [roomSnap, bedSnap] = await Promise.all([
+        transaction.get(roomRef),
+        transaction.get(bedRef),
+      ]);
+      if (!roomSnap.exists()) {
+        throw new Error("Target room does not exist in cloud property records.");
+      }
+      if (bedSnap.exists()) {
+        throw new Error("Generated bed ID collision. Please retry.");
+      }
+      const roomData = roomSnap.data() as Room;
+      const currentCount =
+        typeof roomData.bedCount === "number" ? roomData.bedCount : roomData.capacity;
+      if (currentCount >= roomData.capacity) {
+        throw new Error(
+          `Room ${roomData.roomNumber} has already reached its capacity of ${roomData.capacity} bed(s). Increase room capacity first.`
+        );
+      }
+
+      const nextCount = currentCount + 1;
+      transaction.set(
+        bedRef,
+        stripUndefinedDeep({ ...newB, hostelId, cloudUpdatedAt: serverTimestamp() })
+      );
+      transaction.update(
+        roomRef,
+        stripUndefinedDeep({
+          bedCount: nextCount,
+          lastBedOpId: newB.id,
+          cloudUpdatedAt: serverTimestamp(),
+        })
+      );
+      return { ...roomData, bedCount: nextCount, lastBedOpId: newB.id };
+    });
+
+    setCollection(KEYS.BEDS, [...getCollection<Bed>(KEYS.BEDS), newB]);
+    setCollection(
+      KEYS.ROOMS,
+      getCollection<Room>(KEYS.ROOMS).map((r) => (r.id === b.roomId ? updatedRoom : r))
+    );
+    auditService.recordAudit({
+      action: "PropertyUpdated",
+      module: "property",
+      entityId: b.roomId,
+      summary: `Added ${newB.bedNumber} to Room ${updatedRoom.roomNumber} (${updatedRoom.bedCount}/${updatedRoom.capacity}).`,
+    });
     return newB;
   },
   updateBed: (b: Bed): void => {
@@ -241,15 +588,122 @@ export const propertyService = {
     setCollection(KEYS.BEDS, list.map((item) => (item.id === b.id ? b : item)));
     void cloudSyncService.persistDoc("beds", b.id, { ...b });
   },
+  syncBedLocal: (b: Bed): void => {
+    const list = getCollection<Bed>(KEYS.BEDS);
+    setCollection(KEYS.BEDS, list.map((item) => (item.id === b.id ? b : item)));
+  },
   updateBedStatus: (bedId: string, status: BedStatus): void => {
     const beds = getCollection<Bed>(KEYS.BEDS);
     const target = beds.find((b) => b.id === bedId);
     if (!target) return;
-    propertyService.updateBed({ ...target, status });
+    propertyService.updateBed({
+      ...target,
+      status,
+      occupiedByStudentId: status === "Occupied" ? target.occupiedByStudentId : null,
+    });
   },
   deleteBed: (id: string): void => {
     const list = getCollection<Bed>(KEYS.BEDS);
+    const target = list.find((b) => b.id === id);
+    if (target?.status === "Occupied") {
+      throw new Error(`Bed ${target.bedNumber} is occupied. Transfer or checkout resident before deleting.`);
+    }
     setCollection(KEYS.BEDS, list.filter((item) => item.id !== id));
+    const rooms = getCollection<Room>(KEYS.ROOMS);
+    const targetRoom = target ? rooms.find((r) => r.id === target.roomId) : undefined;
+    if (targetRoom) {
+      const prevCount =
+        typeof targetRoom.bedCount === "number"
+          ? targetRoom.bedCount
+          : list.filter((item) => item.roomId === targetRoom.id).length;
+      const nextCount = Math.max(0, prevCount - 1);
+      setCollection(
+        KEYS.ROOMS,
+        rooms.map((r) =>
+          r.id === targetRoom.id ? { ...r, bedCount: nextCount, lastBedOpId: id } : r
+        )
+      );
+      const hostelId = cloudSyncService.getActiveHostelId();
+      if (cloudSyncService.isCloudEnabled() && db && hostelId) {
+        const batch = writeBatch(db);
+        batch.delete(doc(db, "hostels", hostelId, "beds", id));
+        batch.update(
+          doc(db, "hostels", hostelId, "rooms", targetRoom.id),
+          stripUndefinedDeep({
+            bedCount: nextCount,
+            lastBedOpId: id,
+            cloudUpdatedAt: serverTimestamp(),
+          })
+        );
+        void batch.commit();
+        return;
+      }
+    }
     void cloudSyncService.removeDoc("beds", id);
+  },
+  deleteBedAtomic: async (id: string): Promise<void> => {
+    const hostelId = cloudSyncService.getActiveHostelId();
+    if (!cloudSyncService.isCloudEnabled() || !db || !hostelId) {
+      propertyService.deleteBed(id);
+      return;
+    }
+
+    const list = getCollection<Bed>(KEYS.BEDS);
+    const localTarget = list.find((item) => item.id === id);
+    if (localTarget?.status === "Occupied") {
+      throw new Error(`Bed ${localTarget.bedNumber} is occupied. Transfer or checkout resident before deleting.`);
+    }
+    if (!localTarget) {
+      throw new Error("Target bed not found.");
+    }
+
+    const bedRef = doc(db, "hostels", hostelId, "beds", id);
+    const roomRef = doc(db, "hostels", hostelId, "rooms", localTarget.roomId);
+
+    const updatedRoom = await runTransaction(db, async (transaction) => {
+      const [bedSnap, roomSnap] = await Promise.all([
+        transaction.get(bedRef),
+        transaction.get(roomRef),
+      ]);
+      if (!bedSnap.exists()) {
+        throw new Error("Target bed no longer exists in cloud database.");
+      }
+      const bedData = bedSnap.data() as Bed;
+      if (bedData.status === "Occupied") {
+        throw new Error(`Bed ${bedData.bedNumber} is occupied. Transfer or checkout resident before deleting.`);
+      }
+
+      transaction.delete(bedRef);
+      if (roomSnap.exists()) {
+        const roomData = roomSnap.data() as Room;
+        const prevCount =
+          typeof roomData.bedCount === "number" ? roomData.bedCount : roomData.capacity;
+        const nextCount = Math.max(0, prevCount - 1);
+        transaction.update(
+          roomRef,
+          stripUndefinedDeep({
+            bedCount: nextCount,
+            lastBedOpId: id,
+            cloudUpdatedAt: serverTimestamp(),
+          })
+        );
+        return { ...roomData, bedCount: nextCount, lastBedOpId: id };
+      }
+      return null;
+    });
+
+    setCollection(KEYS.BEDS, list.filter((item) => item.id !== id));
+    if (updatedRoom) {
+      setCollection(
+        KEYS.ROOMS,
+        getCollection<Room>(KEYS.ROOMS).map((r) => (r.id === updatedRoom.id ? updatedRoom : r))
+      );
+      auditService.recordAudit({
+        action: "PropertyUpdated",
+        module: "property",
+        entityId: updatedRoom.id,
+        summary: `Removed ${localTarget.bedNumber} from Room ${updatedRoom.roomNumber} (${updatedRoom.bedCount}/${updatedRoom.capacity}).`,
+      });
+    }
   },
 };

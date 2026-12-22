@@ -2,6 +2,8 @@ import React, { useState, useEffect, useMemo } from "react";
 import { useNavigate } from "react-router-dom";
 import { studentService } from "../services/studentService";
 import { propertyService } from "../services/propertyService";
+import { documentService } from "../services/documentService";
+import { useAuth } from "../hooks/useAuth";
 import { useToast } from "../hooks/useToast";
 import { useDialog } from "../hooks/useDialog";
 import { Student } from "../types/student";
@@ -27,6 +29,7 @@ import {
 } from "lucide-react";
 
 export const StudentDirectory: React.FC = () => {
+  const { user: currentUser } = useAuth();
   const toast = useToast();
   const dialog = useDialog();
   const navigate = useNavigate();
@@ -35,9 +38,21 @@ export const StudentDirectory: React.FC = () => {
   const [students, setStudents] = useState<Student[]>(() => studentService.getStudents());
   const [activeStudentId, setActiveStudentId] = useState<string | null>(null);
 
-  // Search & Filter state
+  // Search, Filter & Pagination state
   const [searchQuery, setSearchQuery] = useState("");
   const [activeFilterChip, setActiveFilterChip] = useState<"all" | "active" | "docs" | "dues" | "archived">("all");
+  const [currentPage, setCurrentPage] = useState(1);
+  const PAGE_SIZE = 10;
+
+  // Edit profile state
+  const [editingStudent, setEditingStudent] = useState<Student | null>(null);
+  const [editPhone, setEditPhone] = useState("");
+  const [editEmail, setEditEmail] = useState("");
+  const [editParentName, setEditParentName] = useState("");
+  const [editParentPhone, setEditParentPhone] = useState("");
+  const [editEmergencyPhone, setEditEmergencyPhone] = useState("");
+  const [editAadhaar, setEditAadhaar] = useState("");
+  const [editStatus, setEditStatus] = useState<"Active" | "OnLeave" | "Inactive">("Active");
 
   // Room Transfer Modal state
   const [transferStudent, setTransferStudent] = useState<Student | null>(null);
@@ -90,9 +105,23 @@ export const StudentDirectory: React.FC = () => {
     });
   }, [students, searchQuery, activeFilterChip]);
 
+  const totalPages = Math.max(1, Math.ceil(filteredStudents.length / PAGE_SIZE));
+  const safePage = Math.min(currentPage, totalPages);
+  const pagedStudents = useMemo(() => {
+    const start = (safePage - 1) * PAGE_SIZE;
+    return filteredStudents.slice(start, start + PAGE_SIZE);
+  }, [filteredStudents, safePage]);
+
   const activeStudent = useMemo(() => {
     return students.find((s) => s.id === activeStudentId) || null;
   }, [students, activeStudentId]);
+
+  const activeStudentDocs = useMemo(() => {
+    if (!activeStudent) return [];
+    return documentService
+      .getDocuments()
+      .filter((d) => !d.archived && d.entityType === "Student" && d.entityId === activeStudent.id);
+  }, [activeStudent]);
 
   // Accommodation helper
   const getAccommodationString = (student: Student) => {
@@ -110,16 +139,60 @@ export const StudentDirectory: React.FC = () => {
 
   // Actions
   const handleOpenTransfer = (s: Student) => {
+    if (s.stage === "Archived" || s.status === "Inactive") {
+      toast.warning("Archived/checked-out residents cannot be transferred.");
+      return;
+    }
     setTransferStudent(s);
     setTransferBldId(s.buildingId);
     setTransferRoomId(s.roomId);
     setTransferBedId(s.bedId);
   };
 
-  const handleConfirmTransfer = () => {
+  const handleOpenEdit = (s: Student) => {
+    setEditingStudent(s);
+    setEditPhone(s.phone);
+    setEditEmail(s.email);
+    setEditParentName(s.parentName);
+    setEditParentPhone(s.parentPhone);
+    setEditEmergencyPhone(s.emergencyContactPhone || "");
+    setEditAadhaar(s.aadhaarNumber || "");
+    setEditStatus(s.status);
+  };
+
+  const handleSaveEditProfile = () => {
+    if (!editingStudent) return;
+    if (!editPhone.trim()) {
+      toast.warning("Phone number is required.");
+      return;
+    }
+    studentService.updateStudent(
+      {
+        ...editingStudent,
+        phone: editPhone.trim(),
+        email: editEmail.trim(),
+        parentName: editParentName.trim(),
+        parentPhone: editParentPhone.trim(),
+        emergencyContactPhone: editEmergencyPhone.trim() || undefined,
+        aadhaarNumber: editAadhaar.trim() || undefined,
+        status: editStatus,
+        stage: editStatus === "OnLeave" ? "Temporary Leave" : editingStudent.stage === "Temporary Leave" ? "Active Resident" : editingStudent.stage,
+      },
+      currentUser?.displayName || "Operator"
+    );
+    toast.success(`Profile updated for ${editingStudent.name}.`);
+    setEditingStudent(null);
+    loadStudents();
+  };
+
+  const handleConfirmTransfer = async () => {
     if (!transferStudent || !transferBedId) return;
     try {
-      studentService.transferStudentBed(transferStudent.id, transferBedId);
+      await studentService.transferStudentBedAtomic(
+        transferStudent.id,
+        transferBedId,
+        currentUser?.displayName || "Operator"
+      );
       toast.success(`${transferStudent.name} transferred to new room/bed successfully!`);
       setTransferStudent(null);
       loadStudents();
@@ -136,9 +209,17 @@ export const StudentDirectory: React.FC = () => {
       variant: "destructive",
     });
     if (confirmed) {
-      studentService.checkoutStudent(id, "Checkout finalized by Operator");
-      toast.success(`Resident ${name} archived.`);
-      loadStudents();
+      try {
+        await studentService.checkoutStudentAtomic(
+          id,
+          "Checkout finalized by Operator",
+          currentUser?.displayName || "Operator"
+        );
+        toast.success(`Resident ${name} archived.`);
+        loadStudents();
+      } catch (err: unknown) {
+        toast.error(err instanceof Error ? err.message : "Failed to complete checkout.");
+      }
     }
   };
 
@@ -219,13 +300,13 @@ export const StudentDirectory: React.FC = () => {
 
       {/* A. MOBILE-FIRST CARDS VIEW (<md) */}
       <div className="md:hidden space-y-2.5">
-        {filteredStudents.length === 0 ? (
+        {pagedStudents.length === 0 ? (
           <EmptyState
             title="No Residents Found"
             description="Try changing your search keywords or filter tab."
           />
         ) : (
-          filteredStudents.map((student) => (
+          pagedStudents.map((student) => (
             <div
               key={student.id}
               onClick={() => setActiveStudentId(student.id)}
@@ -334,7 +415,7 @@ export const StudentDirectory: React.FC = () => {
                 </TableRow>
               </TableHeader>
               <TableBody>
-                {filteredStudents.map((student) => (
+                {pagedStudents.map((student) => (
                   <TableRow
                     key={student.id}
                     className="hover:bg-neutral-50/50 cursor-pointer"
@@ -401,6 +482,37 @@ export const StudentDirectory: React.FC = () => {
         </Card>
       </div>
 
+      {filteredStudents.length > PAGE_SIZE && (
+        <div className="flex items-center justify-between text-xs px-1">
+          <span className="text-muted-foreground">
+            Showing {(safePage - 1) * PAGE_SIZE + 1}–{Math.min(safePage * PAGE_SIZE, filteredStudents.length)} of {filteredStudents.length}
+          </span>
+          <div className="flex items-center space-x-2">
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={safePage <= 1}
+              onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
+              className="h-8 text-xs"
+            >
+              Prev
+            </Button>
+            <span className="font-mono font-semibold">
+              {safePage} / {totalPages}
+            </span>
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={safePage >= totalPages}
+              onClick={() => setCurrentPage((p) => Math.min(totalPages, p + 1))}
+              className="h-8 text-xs"
+            >
+              Next
+            </Button>
+          </div>
+        </div>
+      )}
+
       {/* 4. 360° RESIDENT PROFILE BOTTOM SHEET */}
       <BottomSheet
         isOpen={!!activeStudentId}
@@ -416,16 +528,26 @@ export const StudentDirectory: React.FC = () => {
                   className="flex-1 h-11 rounded-xl bg-primary text-primary-foreground font-bold text-xs flex items-center justify-center space-x-1.5 shadow-md"
                 >
                   <Phone className="h-4 w-4" />
-                  <span>Call ({activeStudent.phone})</span>
+                  <span>Call</span>
                 </a>
               )}
 
               <Button
                 variant="outline"
                 onClick={() => {
+                  if (activeStudent) handleOpenEdit(activeStudent);
+                }}
+                className="h-11 text-xs font-semibold px-3"
+              >
+                Edit Profile
+              </Button>
+
+              <Button
+                variant="outline"
+                onClick={() => {
                   if (activeStudent) handleOpenTransfer(activeStudent);
                 }}
-                className="h-11 text-xs font-semibold px-4 space-x-1"
+                className="h-11 text-xs font-semibold px-3 space-x-1"
               >
                 <FolderSync className="h-4 w-4" />
                 <span>Shift Bed</span>
@@ -538,6 +660,36 @@ export const StudentDirectory: React.FC = () => {
                     </span>
                   )}
                 </div>
+
+                {activeStudentDocs.length > 0 && (
+                  <div className="space-y-1.5 pt-1">
+                    <span className="text-[10px] uppercase font-bold text-muted-foreground block">
+                      Uploaded Vault Files ({activeStudentDocs.length})
+                    </span>
+                    {activeStudentDocs.map((doc) => (
+                      <div key={doc.id} className="p-2.5 rounded-xl bg-secondary/40 border border-border/50 flex items-center justify-between">
+                        <div>
+                          <span className="font-semibold block">{doc.name}</span>
+                          <span className="text-[10px] text-muted-foreground">{doc.type} · {doc.verificationStatus}</span>
+                        </div>
+                        {doc.downloadURL && (
+                          <a href={doc.downloadURL} target="_blank" rel="noreferrer" className="text-primary font-bold hover:underline">
+                            Open
+                          </a>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                )}
+
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={() => navigate("/dashboard/owner/documents")}
+                  className="w-full h-9 text-xs"
+                >
+                  Open Document Vault
+                </Button>
               </TabsContent>
 
               {/* Notes Tab */}
@@ -631,11 +783,21 @@ export const StudentDirectory: React.FC = () => {
                 className="w-full h-11 px-3 rounded-xl border border-border bg-background text-xs font-medium"
               >
                 <option value="">-- Choose Room --</option>
-                {propertyService.getRooms().map(r => (
-                  <option key={r.id} value={r.id}>
-                    Room {r.roomNumber} ({r.roomType}) - ₹{r.rent}/mo
-                  </option>
-                ))}
+                {propertyService
+                  .getRooms()
+                  .filter((r) => {
+                    if (!transferBldId) return true;
+                    const bldFloorIds = propertyService
+                      .getFloors()
+                      .filter((f) => f.buildingId === transferBldId)
+                      .map((f) => f.id);
+                    return bldFloorIds.includes(r.floorId);
+                  })
+                  .map(r => (
+                    <option key={r.id} value={r.id}>
+                      Room {r.roomNumber} ({r.roomType}) - ₹{r.rent}/mo
+                    </option>
+                  ))}
               </select>
             </div>
 
@@ -658,6 +820,70 @@ export const StudentDirectory: React.FC = () => {
             </div>
           </div>
         )}
+      </BottomSheet>
+
+      {/* 6. EDIT RESIDENT PROFILE BOTTOM SHEET */}
+      <BottomSheet
+        isOpen={!!editingStudent}
+        onClose={() => setEditingStudent(null)}
+        title={`Edit ${editingStudent?.name || "Resident"}`}
+        description="Update contact info, guardian details, Aadhaar & leave status"
+        footer={
+          <div className="w-full flex space-x-2">
+            <Button variant="outline" onClick={() => setEditingStudent(null)} className="flex-1 h-11">
+              Cancel
+            </Button>
+            <Button onClick={handleSaveEditProfile} className="flex-1 h-11 font-bold">
+              Save Changes
+            </Button>
+          </div>
+        }
+      >
+        <div className="space-y-3 text-xs">
+          <div className="grid grid-cols-2 gap-3">
+            <div>
+              <Label className="mb-1 block">Phone Number</Label>
+              <Input value={editPhone} onChange={(e) => setEditPhone(e.target.value)} className="h-10" />
+            </div>
+            <div>
+              <Label className="mb-1 block">Email</Label>
+              <Input type="email" value={editEmail} onChange={(e) => setEditEmail(e.target.value)} className="h-10" />
+            </div>
+          </div>
+          <div className="grid grid-cols-2 gap-3">
+            <div>
+              <Label className="mb-1 block">Parent / Guardian Name</Label>
+              <Input value={editParentName} onChange={(e) => setEditParentName(e.target.value)} className="h-10" />
+            </div>
+            <div>
+              <Label className="mb-1 block">Parent Phone</Label>
+              <Input value={editParentPhone} onChange={(e) => setEditParentPhone(e.target.value)} className="h-10" />
+            </div>
+          </div>
+          <div className="grid grid-cols-2 gap-3">
+            <div>
+              <Label className="mb-1 block">Emergency Contact</Label>
+              <Input value={editEmergencyPhone} onChange={(e) => setEditEmergencyPhone(e.target.value)} className="h-10" />
+            </div>
+            <div>
+              <Label className="mb-1 block">Aadhaar / ID No.</Label>
+              <Input value={editAadhaar} onChange={(e) => setEditAadhaar(e.target.value)} className="h-10" />
+            </div>
+          </div>
+          {editingStudent && editingStudent.stage !== "Archived" && (
+            <div>
+              <Label className="mb-1 block">Resident Status</Label>
+              <select
+                value={editStatus}
+                onChange={(e) => setEditStatus(e.target.value as "Active" | "OnLeave")}
+                className="w-full h-10 px-3 rounded-xl border border-border bg-background text-xs"
+              >
+                <option value="Active">Active Resident</option>
+                <option value="OnLeave">Temporary Leave</option>
+              </select>
+            </div>
+          )}
+        </div>
       </BottomSheet>
 
     </div>

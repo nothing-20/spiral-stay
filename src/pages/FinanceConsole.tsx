@@ -1,6 +1,8 @@
 import React, { useState, useEffect, useMemo } from "react";
 import { financeService } from "../services/financeService";
 import { studentService } from "../services/studentService";
+import { configService } from "../services/configService";
+import { useAuth } from "../hooks/useAuth";
 import { useToast } from "../hooks/useToast";
 import { useDialog } from "../hooks/useDialog";
 import { Card } from "../components/ui/Card";
@@ -12,6 +14,7 @@ import { Table, TableHeader, TableBody, TableHead, TableRow, TableCell } from ".
 import { EmptyState } from "../components/ui/EmptyState";
 import { HasPermission } from "../components/HasPermission";
 import { usePermission } from "../hooks/usePermission";
+import { usePaymentSubmissionKey } from "../utils/paymentRequestKey";
 import {
   IndianRupee,
   Search,
@@ -22,30 +25,39 @@ import {
   Share2,
   X,
   FileSpreadsheet,
+  Receipt,
+  Trash2,
 } from "lucide-react";
-import { Transaction, StudentLedger, TransactionType } from "../types/finance";
+import { HostelExpense, Transaction, StudentLedger, TransactionType } from "../types/finance";
 
 export const FinanceConsole: React.FC = () => {
+  const { user } = useAuth();
   const toast = useToast();
   const dialog = useDialog();
   const { hasPermission } = usePermission();
 
   const [ledgers, setLedgers] = useState<StudentLedger[]>(() => financeService.getLedgers());
   const [transactions, setTransactions] = useState<Transaction[]>(() => financeService.getTransactions());
+  const [expenses, setExpenses] = useState<HostelExpense[]>(() => financeService.getExpenses());
   const [selectedTx, setSelectedTx] = useState<Transaction | null>(null);
+  const [sectionTab, setSectionTab] = useState<"transactions" | "expenses" | "overdue">("transactions");
 
   // Search & Filters
   const [searchQuery, setSearchQuery] = useState("");
   const [activeFilterChip, setActiveFilterChip] = useState<"all" | "credits" | "debits" | "rent" | "deposit" | "penalties">("all");
+  const [fromDate, setFromDate] = useState("");
+  const [toDate, setToDate] = useState("");
 
   // Dialog controllers
   const [isTxModalOpen, setIsTxModalOpen] = useState(false);
   const [isCollectModalOpen, setIsCollectModalOpen] = useState(false);
+  const [isExpenseModalOpen, setIsExpenseModalOpen] = useState(false);
 
   // Collect Rent Form
   const [collectStudentId, setCollectStudentId] = useState("");
   const [collectAmount, setCollectAmount] = useState<number>(0);
   const [collectMode, setCollectMode] = useState("UPI");
+  const [collectCategory, setCollectCategory] = useState<"Monthly Rent" | "Security Deposit">("Monthly Rent");
   const [collectNotes, setCollectNotes] = useState("");
 
   // Manual Adjust Form
@@ -55,9 +67,22 @@ export const FinanceConsole: React.FC = () => {
   const [adjCategory, setAdjCategory] = useState<TransactionType>("Monthly Rent");
   const [adjNotes, setAdjNotes] = useState("");
 
+  const collectSubmit = usePaymentSubmissionKey(isCollectModalOpen, collectStudentId, "PAY");
+  const adjustSubmit = usePaymentSubmissionKey(isTxModalOpen, adjStudentId, "ADJ");
+
+  // Expense Form
+  const [expTitle, setExpTitle] = useState("");
+  const [expCategory, setExpCategory] = useState(() => configService.getExpenseCategories()[0] || "Electricity");
+  const [expAmount, setExpAmount] = useState<number>(0);
+  const [expMode, setExpMode] = useState<"Cash" | "UPI" | "Bank Transfer" | "Card">("Cash");
+  const [expVendor, setExpVendor] = useState("");
+  const [expDate, setExpDate] = useState(() => new Date().toISOString().split("T")[0]);
+  const [expNotes, setExpNotes] = useState("");
+
   const loadData = () => {
     setLedgers(financeService.getLedgers());
     setTransactions(financeService.getTransactions());
+    setExpenses(financeService.getExpenses());
   };
 
   useEffect(() => {
@@ -81,27 +106,27 @@ export const FinanceConsole: React.FC = () => {
     const today = new Date().toISOString().split("T")[0];
     const thisMonth = new Date().toISOString().substring(0, 7);
     
-    // Today's collections
     const todayCollections = transactions
       .filter((t) => t.type === "Credit" && t.status === "Cleared" && t.timestamp.startsWith(today))
       .reduce((acc, t) => acc + t.amount, 0);
 
-    // Pending Rent
     const pendingRent = ledgers
       .filter((l) => l.status === "Active")
       .reduce((acc, l) => acc + l.currentBalance, 0);
 
-    // Monthly Revenue
     const monthlyRevenue = transactions
       .filter((t) => t.type === "Credit" && t.status === "Cleared" && t.timestamp.startsWith(thisMonth))
       .reduce((acc, t) => acc + t.amount, 0);
+
+    const totalExpenses = expenses.reduce((acc, e) => acc + e.amount, 0);
 
     return {
       todayCollections,
       pendingRent,
       monthlyRevenue,
+      totalExpenses,
     };
-  }, [transactions, ledgers]);
+  }, [transactions, ledgers, expenses]);
 
   // Filtered transactions
   const filteredTransactions = useMemo(() => {
@@ -111,6 +136,9 @@ export const FinanceConsole: React.FC = () => {
       if (activeFilterChip === "rent" && t.category !== "Monthly Rent") return false;
       if (activeFilterChip === "deposit" && t.category !== "Security Deposit") return false;
       if (activeFilterChip === "penalties" && t.category !== "Penalty") return false;
+      const dateStr = t.timestamp.slice(0, 10);
+      if (fromDate && dateStr < fromDate) return false;
+      if (toDate && dateStr > toDate) return false;
 
       if (searchQuery) {
         const query = searchQuery.toLowerCase();
@@ -122,7 +150,37 @@ export const FinanceConsole: React.FC = () => {
 
       return true;
     });
-  }, [transactions, searchQuery, activeFilterChip]);
+  }, [transactions, searchQuery, activeFilterChip, fromDate, toDate]);
+
+  const filteredExpenses = useMemo(() => {
+    return expenses.filter((e) => {
+      const d = (e.expenseDate || e.createdAt).slice(0, 10);
+      if (fromDate && d < fromDate) return false;
+      if (toDate && d > toDate) return false;
+      if (searchQuery) {
+        const q = searchQuery.toLowerCase();
+        if (
+          !e.title.toLowerCase().includes(q) &&
+          !e.category.toLowerCase().includes(q) &&
+          !(e.vendorName || "").toLowerCase().includes(q)
+        ) {
+          return false;
+        }
+      }
+      return true;
+    });
+  }, [expenses, fromDate, toDate, searchQuery]);
+
+  const overdueLedgers = useMemo(() => {
+    const students = studentService.getStudents();
+    return ledgers
+      .filter((l) => l.status === "Active" && l.currentBalance > 0)
+      .map((l) => {
+        const stu = students.find((s) => s.id === l.studentId);
+        return { ...l, phone: stu?.phone || "", roomId: stu?.roomId || "" };
+      })
+      .sort((a, b) => b.currentBalance - a.currentBalance);
+  }, [ledgers]);
 
   // Actions
   const handleCollectSubmit = async () => {
@@ -131,16 +189,21 @@ export const FinanceConsole: React.FC = () => {
       return;
     }
 
+    const clientRequestId = collectSubmit.tryBeginSubmit();
+    if (!clientRequestId) return;
+
     try {
       const tx = await financeService.recordPayment({
         studentId: collectStudentId,
         amount: collectAmount,
         mode: collectMode,
-        category: "Monthly Rent",
+        category: collectCategory,
         notes: collectNotes || "Manual payment desk collection",
-        createdBy: "Finance Desk",
+        createdBy: user?.displayName || user?.email || "Finance Desk",
+        clientRequestId,
       });
 
+      collectSubmit.markSucceeded();
       toast.success(`Payment of ₹${collectAmount.toLocaleString()} logged successfully!`);
       setIsCollectModalOpen(false);
       setCollectStudentId("");
@@ -149,8 +212,50 @@ export const FinanceConsole: React.FC = () => {
       loadData();
       setSelectedTx(tx);
     } catch (err: unknown) {
+      collectSubmit.markFailed();
       toast.error(err instanceof Error ? err.message : "Failed to record payment.");
     }
+  };
+
+  const handleExpenseSubmit = async () => {
+    if (!expTitle.trim() || expAmount <= 0) {
+      toast.warning("Enter an expense description and positive amount.");
+      return;
+    }
+    try {
+      await financeService.addExpense({
+        title: expTitle,
+        category: expCategory,
+        amount: expAmount,
+        paymentMode: expMode,
+        vendorName: expVendor,
+        expenseDate: expDate,
+        notes: expNotes,
+        recordedBy: user?.displayName || user?.email || "Operator",
+      });
+      toast.success(`Recorded expense ₹${expAmount.toLocaleString()}.`);
+      setIsExpenseModalOpen(false);
+      setExpTitle("");
+      setExpAmount(0);
+      setExpVendor("");
+      setExpNotes("");
+      loadData();
+    } catch (err: unknown) {
+      toast.error(err instanceof Error ? err.message : "Failed to record expense.");
+    }
+  };
+
+  const handleDeleteExpense = async (expenseId: string, title: string) => {
+    const confirmed = await dialog.confirm({
+      title: "Delete Operating Expense?",
+      message: `Remove expense '${title}'? This removes it from totals and logs an audit entry.`,
+      confirmLabel: "Delete Expense",
+      variant: "destructive",
+    });
+    if (!confirmed) return;
+    await financeService.deleteExpense(expenseId, user?.displayName || "Owner");
+    toast.success("Expense removed.");
+    loadData();
   };
 
   const handleAdjustSubmit = async () => {
@@ -163,6 +268,9 @@ export const FinanceConsole: React.FC = () => {
       return;
     }
 
+    const clientRequestId = adjustSubmit.tryBeginSubmit();
+    if (!clientRequestId) return;
+
     try {
       await financeService.postManualAdjustment({
         studentId: adjStudentId,
@@ -171,8 +279,10 @@ export const FinanceConsole: React.FC = () => {
         category: adjCategory,
         notes: adjNotes || "Operational adjustment",
         createdBy: "Owner Finance Desk",
+        clientRequestId,
       });
 
+      adjustSubmit.markSucceeded();
       toast.success(`Manual ${adjType} of ₹${adjAmount.toLocaleString()} logged.`);
       setIsTxModalOpen(false);
       setAdjStudentId("");
@@ -180,6 +290,7 @@ export const FinanceConsole: React.FC = () => {
       setAdjNotes("");
       loadData();
     } catch (err: unknown) {
+      adjustSubmit.markFailed();
       toast.error(err instanceof Error ? err.message : "Failed to post adjustment.");
     }
   };
@@ -205,24 +316,35 @@ export const FinanceConsole: React.FC = () => {
     <div className="space-y-4">
       
       {/* 1. TOP HEADER & FINANCIAL PULSE */}
-      <div className="flex items-center justify-between">
+      <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
           <h1 className="text-xl sm:text-2xl font-display font-bold text-foreground">Money & Ledgers</h1>
-          <p className="text-xs text-muted-foreground">Cash collections, rent dues & digital receipts</p>
+          <p className="text-xs text-muted-foreground">Cash/UPI collections, expenses, overdue dues & receipts</p>
         </div>
 
-        <Button
-          size="sm"
-          onClick={() => setIsCollectModalOpen(true)}
-          className="rounded-full text-xs font-bold space-x-1.5 shadow-md h-10 px-4"
-        >
-          <IndianRupee className="h-4 w-4" />
-          <span>Collect Rent</span>
-        </Button>
+        <div className="flex items-center gap-2">
+          <Button
+            size="sm"
+            variant="outline"
+            onClick={() => setIsExpenseModalOpen(true)}
+            className="rounded-full text-xs font-bold space-x-1.5 h-10 px-3.5"
+          >
+            <Receipt className="h-4 w-4 text-rose-600" />
+            <span>Record Expense</span>
+          </Button>
+          <Button
+            size="sm"
+            onClick={() => setIsCollectModalOpen(true)}
+            className="rounded-full text-xs font-bold space-x-1.5 shadow-md h-10 px-4"
+          >
+            <IndianRupee className="h-4 w-4" />
+            <span>Collect Rent</span>
+          </Button>
+        </div>
       </div>
 
-      {/* 2. COMPACT 3-PILLAR FINANCIAL CARD */}
-      <div className="grid grid-cols-3 gap-2.5 p-3.5 rounded-2xl bg-card border border-border/70 shadow-sm text-center">
+      {/* 2. COMPACT 4-PILLAR FINANCIAL CARD */}
+      <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 p-3.5 rounded-2xl bg-card border border-border/70 shadow-sm text-center">
         <div className="space-y-0.5">
           <span className="text-[10px] text-muted-foreground font-semibold uppercase block">Today Inflow</span>
           <span className="text-base sm:text-lg font-bold font-display text-emerald-600">
@@ -230,19 +352,54 @@ export const FinanceConsole: React.FC = () => {
           </span>
         </div>
 
-        <div className="space-y-0.5 border-x border-border/60">
+        <div className="space-y-0.5 sm:border-x border-border/60">
           <span className="text-[10px] text-muted-foreground font-semibold uppercase block">Pending Dues</span>
           <span className="text-base sm:text-lg font-bold font-display text-rose-600">
             ₹{dashboardStats.pendingRent.toLocaleString()}
           </span>
         </div>
 
-        <div className="space-y-0.5">
-          <span className="text-[10px] text-muted-foreground font-semibold uppercase block">This Month</span>
+        <div className="space-y-0.5 sm:border-r border-border/60">
+          <span className="text-[10px] text-muted-foreground font-semibold uppercase block">Month Collections</span>
           <span className="text-base sm:text-lg font-bold font-display text-foreground">
             ₹{dashboardStats.monthlyRevenue.toLocaleString()}
           </span>
         </div>
+
+        <div className="space-y-0.5">
+          <span className="text-[10px] text-muted-foreground font-semibold uppercase block">Recorded Expenses</span>
+          <span className="text-base sm:text-lg font-bold font-display text-amber-600">
+            ₹{dashboardStats.totalExpenses.toLocaleString()}
+          </span>
+        </div>
+      </div>
+
+      {/* SECTION TABS */}
+      <div className="flex items-center space-x-1 bg-neutral-200/60 dark:bg-neutral-800/60 p-1 rounded-xl">
+        <button
+          onClick={() => setSectionTab("transactions")}
+          className={`flex-1 py-2 text-xs font-bold rounded-lg transition-all ${
+            sectionTab === "transactions" ? "bg-card text-foreground shadow-sm" : "text-muted-foreground"
+          }`}
+        >
+          Transactions ({transactions.length})
+        </button>
+        <button
+          onClick={() => setSectionTab("expenses")}
+          className={`flex-1 py-2 text-xs font-bold rounded-lg transition-all ${
+            sectionTab === "expenses" ? "bg-card text-foreground shadow-sm" : "text-muted-foreground"
+          }`}
+        >
+          Expenses ({expenses.length})
+        </button>
+        <button
+          onClick={() => setSectionTab("overdue")}
+          className={`flex-1 py-2 text-xs font-bold rounded-lg transition-all ${
+            sectionTab === "overdue" ? "bg-card text-foreground shadow-sm" : "text-muted-foreground"
+          }`}
+        >
+          Overdue ({overdueLedgers.length})
+        </button>
       </div>
 
       {/* 3. QUICK OPERATION BUTTONS (Ultimate financial controls restricted to Owner) */}
@@ -270,51 +427,162 @@ export const FinanceConsole: React.FC = () => {
         </div>
       </HasPermission>
 
-      {/* 4. SEARCH & FILTER CHIPS */}
+      {/* 4. SEARCH & DATE-RANGE FILTERS */}
       <div className="space-y-2.5">
-        <div className="relative">
-          <Search className="absolute left-3.5 top-3 h-4 w-4 text-muted-foreground" />
+        <div className="grid grid-cols-1 md:grid-cols-4 gap-2">
+          <div className="relative md:col-span-2">
+            <Search className="absolute left-3.5 top-3 h-4 w-4 text-muted-foreground" />
+            <Input
+              placeholder="Search resident, transaction ID, category, or expense..."
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              className="pl-10 pr-9 h-10 text-xs rounded-xl bg-card"
+            />
+            {searchQuery && (
+              <button
+                onClick={() => setSearchQuery("")}
+                className="absolute right-3 top-3 text-muted-foreground hover:text-foreground"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            )}
+          </div>
           <Input
-            placeholder="Search by student name or transaction ID..."
-            value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
-            className="pl-10 pr-9 h-10 text-xs rounded-xl bg-card"
+            type="date"
+            aria-label="From date"
+            value={fromDate}
+            onChange={(e) => setFromDate(e.target.value)}
+            className="h-10 text-xs rounded-xl bg-card"
           />
-          {searchQuery && (
-            <button
-              onClick={() => setSearchQuery("")}
-              className="absolute right-3 top-3 text-muted-foreground hover:text-foreground"
-            >
-              <X className="h-4 w-4" />
-            </button>
-          )}
+          <Input
+            type="date"
+            aria-label="To date"
+            value={toDate}
+            onChange={(e) => setToDate(e.target.value)}
+            className="h-10 text-xs rounded-xl bg-card"
+          />
         </div>
 
-        <div className="flex items-center space-x-1.5 overflow-x-auto pb-1 scrollbar-none select-none">
-          {[
-            { id: "all", label: `All (${transactions.length})` },
-            { id: "credits", label: `Payments (${transactions.filter(t => t.type === "Credit").length})` },
-            { id: "debits", label: `Charges (${transactions.filter(t => t.type === "Debit").length})` },
-            { id: "rent", label: "Monthly Rent" },
-            { id: "deposit", label: "Security Deposits" },
-            { id: "penalties", label: "Late Fees" },
-          ].map((chip) => (
-            <button
-              key={chip.id}
-              onClick={() => setActiveFilterChip(chip.id as "all" | "credits" | "debits" | "rent" | "deposit" | "penalties")}
-              className={`px-3 py-1.5 rounded-full text-xs font-semibold whitespace-nowrap transition-all touch-manipulation cursor-pointer ${
-                activeFilterChip === chip.id
-                  ? "bg-primary text-primary-foreground shadow-sm"
-                  : "bg-card text-muted-foreground border border-border/80 hover:text-foreground"
-              }`}
-            >
-              {chip.label}
-            </button>
-          ))}
-        </div>
+        {sectionTab === "transactions" && (
+          <div className="flex items-center space-x-1.5 overflow-x-auto pb-1 scrollbar-none select-none">
+            {[
+              { id: "all", label: `All (${transactions.length})` },
+              { id: "credits", label: `Payments (${transactions.filter(t => t.type === "Credit").length})` },
+              { id: "debits", label: `Charges (${transactions.filter(t => t.type === "Debit").length})` },
+              { id: "rent", label: "Monthly Rent" },
+              { id: "deposit", label: "Security Deposits" },
+              { id: "penalties", label: "Late Fees" },
+            ].map((chip) => (
+              <button
+                key={chip.id}
+                onClick={() => setActiveFilterChip(chip.id as "all" | "credits" | "debits" | "rent" | "deposit" | "penalties")}
+                className={`px-3 py-1.5 rounded-full text-xs font-semibold whitespace-nowrap transition-all touch-manipulation cursor-pointer ${
+                  activeFilterChip === chip.id
+                    ? "bg-primary text-primary-foreground shadow-sm"
+                    : "bg-card text-muted-foreground border border-border/80 hover:text-foreground"
+                }`}
+              >
+                {chip.label}
+              </button>
+            ))}
+          </div>
+        )}
       </div>
 
+      {sectionTab === "expenses" && (
+        <div className="space-y-2.5">
+          {filteredExpenses.length === 0 ? (
+            <EmptyState
+              title="No Operating Expenses Found"
+              description="Record hostel electricity, water, maintenance, or grocery purchases."
+            />
+          ) : (
+            <Card className="border-border/60 p-0 overflow-hidden shadow-sm">
+              <Table>
+                <TableHeader>
+                  <TableRow>
+                    <TableHead>Date</TableHead>
+                    <TableHead>Title / Vendor</TableHead>
+                    <TableHead>Category</TableHead>
+                    <TableHead>Mode</TableHead>
+                    <TableHead className="text-right">Amount</TableHead>
+                    <TableHead className="text-right">Action</TableHead>
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
+                  {filteredExpenses.map((exp) => (
+                    <TableRow key={exp.id}>
+                      <TableCell className="font-mono text-xs">{exp.expenseDate}</TableCell>
+                      <TableCell>
+                        <div className="font-semibold text-xs">{exp.title}</div>
+                        <div className="text-[11px] text-muted-foreground">
+                          {exp.vendorName || "Direct"} · By {exp.recordedBy}
+                        </div>
+                      </TableCell>
+                      <TableCell className="text-xs">{exp.category}</TableCell>
+                      <TableCell className="text-xs">{exp.paymentMode}</TableCell>
+                      <TableCell className="text-right font-mono font-bold text-rose-600">
+                        ₹{exp.amount.toLocaleString()}
+                      </TableCell>
+                      <TableCell className="text-right">
+                        <HasPermission permission="manage:finance">
+                          <Button
+                            size="icon"
+                            variant="ghost"
+                            className="h-8 w-8 text-destructive"
+                            onClick={() => void handleDeleteExpense(exp.id, exp.title)}
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </Button>
+                        </HasPermission>
+                      </TableCell>
+                    </TableRow>
+                  ))}
+                </TableBody>
+              </Table>
+            </Card>
+          )}
+        </div>
+      )}
+
+      {sectionTab === "overdue" && (
+        <div className="space-y-2.5">
+          {overdueLedgers.length === 0 ? (
+            <EmptyState
+              title="No Overdue Balances"
+              description="All active residents have zero outstanding dues."
+            />
+          ) : (
+            overdueLedgers.map((l) => (
+              <div
+                key={l.id}
+                className="p-3.5 rounded-2xl bg-card border border-border/70 flex items-center justify-between gap-2 text-xs"
+              >
+                <div>
+                  <span className="font-bold text-sm block">{l.studentName}</span>
+                  <span className="text-[11px] text-muted-foreground font-mono">
+                    {l.id} · Due: ₹{l.currentBalance.toLocaleString()}
+                  </span>
+                </div>
+                <Button
+                  size="sm"
+                  className="h-9 text-xs font-bold"
+                  onClick={() => {
+                    handleSelectCollectStudent(l.studentId);
+                    setIsCollectModalOpen(true);
+                  }}
+                >
+                  Collect Dues
+                </Button>
+              </div>
+            ))
+          )}
+        </div>
+      )}
+
       {/* 5. LEDGER ENTRIES LIST (MOBILE CARDS FOR <MD, TABLE FOR ≥MD) */}
+      {sectionTab === "transactions" && (
+        <>
 
       {/* A. MOBILE-FIRST CARDS (<md) */}
       <div className="md:hidden space-y-2.5">
@@ -435,6 +703,91 @@ export const FinanceConsole: React.FC = () => {
           )}
         </Card>
       </div>
+        </>
+      )}
+
+      {/* RECORD EXPENSE BOTTOM SHEET */}
+      <BottomSheet
+        isOpen={isExpenseModalOpen}
+        onClose={() => setIsExpenseModalOpen(false)}
+        title="Record Operating Expense"
+        description="Log hostel utility bills, maintenance repairs, or operational purchases"
+        footer={
+          <div className="w-full flex space-x-2">
+            <Button variant="outline" onClick={() => setIsExpenseModalOpen(false)} className="flex-1 h-11">
+              Cancel
+            </Button>
+            <Button onClick={() => void handleExpenseSubmit()} className="flex-1 h-11 font-bold">
+              Save Expense
+            </Button>
+          </div>
+        }
+      >
+        <div className="space-y-3 text-xs">
+          <div>
+            <Label className="mb-1 block">Expense Title</Label>
+            <Input
+              value={expTitle}
+              onChange={(e) => setExpTitle(e.target.value)}
+              placeholder="e.g. Borewell Pump Repair"
+              className="h-10"
+            />
+          </div>
+          <div className="grid grid-cols-2 gap-3">
+            <div>
+              <Label className="mb-1 block">Category</Label>
+              <select
+                value={expCategory}
+                onChange={(e) => setExpCategory(e.target.value)}
+                className="w-full h-10 px-3 rounded-xl border border-border bg-background text-xs"
+              >
+                {configService.getExpenseCategories().map((cat) => (
+                  <option key={cat} value={cat}>
+                    {cat}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div>
+              <Label className="mb-1 block">Amount (₹)</Label>
+              <Input
+                type="number"
+                value={expAmount || ""}
+                onChange={(e) => setExpAmount(Number(e.target.value))}
+                placeholder="e.g. 2500"
+                className="h-10 font-mono font-bold"
+              />
+            </div>
+          </div>
+          <div className="grid grid-cols-2 gap-3">
+            <div>
+              <Label className="mb-1 block">Payment Mode</Label>
+              <select
+                value={expMode}
+                onChange={(e) => setExpMode(e.target.value as typeof expMode)}
+                className="w-full h-10 px-3 rounded-xl border border-border bg-background text-xs"
+              >
+                <option value="Cash">Cash</option>
+                <option value="UPI">UPI</option>
+                <option value="Bank Transfer">Bank Transfer</option>
+                <option value="Card">Card</option>
+              </select>
+            </div>
+            <div>
+              <Label className="mb-1 block">Expense Date</Label>
+              <Input type="date" value={expDate} onChange={(e) => setExpDate(e.target.value)} className="h-10" />
+            </div>
+          </div>
+          <div>
+            <Label className="mb-1 block">Vendor / Payee (Optional)</Label>
+            <Input value={expVendor} onChange={(e) => setExpVendor(e.target.value)} placeholder="e.g. Sri Sai Electricals" className="h-10" />
+          </div>
+          <div>
+            <Label className="mb-1 block">Notes</Label>
+            <Input value={expNotes} onChange={(e) => setExpNotes(e.target.value)} placeholder="Bill reference / details" className="h-10" />
+          </div>
+        </div>
+      </BottomSheet>
 
       {/* 6. FAST COLLECT RENT BOTTOM SHEET */}
       <BottomSheet
@@ -453,9 +806,10 @@ export const FinanceConsole: React.FC = () => {
             </Button>
             <Button
               onClick={handleCollectSubmit}
+              disabled={collectSubmit.isSubmitting}
               className="flex-1 text-xs font-bold h-11 shadow-md"
             >
-              Confirm Collection
+              {collectSubmit.isSubmitting ? "Processing..." : "Confirm Collection"}
             </Button>
           </div>
         }
@@ -474,6 +828,18 @@ export const FinanceConsole: React.FC = () => {
                   {s.name} (Due: ₹{s.outstandingBalance.toLocaleString()})
                 </option>
               ))}
+            </select>
+          </div>
+
+          <div>
+            <Label className="text-xs font-semibold mb-1 block">Payment Category</Label>
+            <select
+              value={collectCategory}
+              onChange={(e) => setCollectCategory(e.target.value as "Monthly Rent" | "Security Deposit")}
+              className="w-full h-11 px-3 rounded-xl border border-border bg-background text-xs font-medium"
+            >
+              <option value="Monthly Rent">Monthly Rent</option>
+              <option value="Security Deposit">Security Deposit</option>
             </select>
           </div>
 
@@ -537,9 +903,10 @@ export const FinanceConsole: React.FC = () => {
             </Button>
             <Button
               onClick={handleAdjustSubmit}
+              disabled={adjustSubmit.isSubmitting}
               className="flex-1 text-xs font-bold h-11 shadow-md"
             >
-              Post Charge
+              {adjustSubmit.isSubmitting ? "Posting..." : "Post Charge"}
             </Button>
           </div>
         }
@@ -665,7 +1032,9 @@ export const FinanceConsole: React.FC = () => {
             </div>
 
             <div className="text-center text-[10px] text-muted-foreground pt-2">
-              Payment Status: Verified & Cleared
+              {selectedTx.verificationSource === "manual" || !selectedTx.verificationSource
+                ? "Manually Recorded Desk Entry (Not Gateway-Verified)"
+                : "Payment Status: Recorded & Cleared"}
             </div>
           </div>
         )}
