@@ -11,6 +11,8 @@ node_modules
 dist
 dist-ssr
 .test-dist
+functions/node_modules
+functions/lib
 *.local
 *.tsbuildinfo
 
