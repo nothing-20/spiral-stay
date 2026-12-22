@@ -10,6 +10,7 @@ import type {
 } from "../types/payment";
 
 const REMINDERS_KEY = COLLECTION_CACHE_MAP.paymentReminders;
+const MAX_FAILED_RETRIES = 3;
 
 function readReminders(): PaymentReminderLog[] {
   try {
@@ -24,6 +25,19 @@ function readReminders(): PaymentReminderLog[] {
 function writeReminders(logs: PaymentReminderLog[]): void {
   localStorage.setItem(REMINDERS_KEY, JSON.stringify(logs));
   window.dispatchEvent(new Event("hostelos_payments_updated"));
+}
+
+function isQuietTimeHm(currentHm: string, startHm?: string, endHm?: string): boolean {
+  if (!startHm || !endHm) return false;
+  const parse = (hm: string) => {
+    const [h, m] = hm.split(":").map(Number);
+    return Number.isFinite(h) && Number.isFinite(m) ? h * 60 + m : null;
+  };
+  const curr = parse(currentHm);
+  const start = parse(startHm);
+  const end = parse(endHm);
+  if (curr === null || start === null || end === null || start === end) return false;
+  return start < end ? curr >= start && curr < end : curr >= start || curr < end;
 }
 
 export interface ClientNotificationTransport {
@@ -77,17 +91,26 @@ export const reminderService = {
   async runReminderBatch(params: {
     operator: string;
     todayDate?: string;
+    currentTimeHm?: string;
     transport?: ClientNotificationTransport;
-  }): Promise<{ dispatched: number; failed: number; skipped: number }> {
+  }): Promise<{ dispatched: number; failed: number; skipped: number; deferredQuietHours?: boolean }> {
     const settings = paymentGatewayService.getPaymentSettings();
     const sched = settings.reminderSchedule;
     if (!sched.enabled) {
       return { dispatched: 0, failed: 0, skipped: 0 };
     }
 
+    const nowTimeHm =
+      params.currentTimeHm ||
+      (params.todayDate ? "10:00" : new Date().toTimeString().slice(0, 5));
+    if (isQuietTimeHm(nowTimeHm, sched.quietHoursStart, sched.quietHoursEnd)) {
+      return { dispatched: 0, failed: 0, skipped: 0, deferredQuietHours: true };
+    }
+
     const todayStr = params.todayDate || new Date().toISOString().slice(0, 10);
     const todayMs = Date.parse(`${todayStr}T00:00:00Z`);
     const invoices = invoiceService.getInvoices();
+    const commitments = paymentGatewayService.getCommitments();
     const existingLogs = reminderService.getReminders();
     const links = paymentGatewayService.getPaymentLinks();
     const hostelId = cloudSyncService.getActiveHostelId() || "H-101";
@@ -97,6 +120,7 @@ export const reminderService = {
     let dispatched = 0;
     let failed = 0;
     let skipped = 0;
+    const overdueInterval = Math.max(1, sched.overdueIntervalDays || 3);
 
     for (const inv of invoices) {
       if (!["Pending", "Partially Paid", "Overdue"].includes(inv.status) || inv.balanceDue <= 0) {
@@ -111,24 +135,39 @@ export const reminderService = {
 
       const dueMs = Date.parse(`${inv.dueDate}T00:00:00Z`);
       const daysDiff = Math.round((dueMs - todayMs) / 86400000);
+      const hasPromiseDue =
+        sched.promiseFollowUpEnabled &&
+        commitments.some(
+          (c) =>
+            c.invoiceId === inv.id &&
+            (c.status === "Pending" || c.status === "Rescheduled") &&
+            c.followUpDate <= todayStr
+        );
 
       let type: ReminderType | null = null;
-      if (daysDiff === sched.upcomingDaysBefore) type = "upcoming_due";
+      if (hasPromiseDue) type = "promise_followup";
+      else if (daysDiff === sched.upcomingDaysBefore) type = "upcoming_due";
       else if (daysDiff === 0 && sched.dueDateReminder) type = "due_date";
-      else if (daysDiff < 0) type = "overdue_followup";
+      else if (daysDiff < 0 && Math.abs(daysDiff) % overdueInterval === 0) {
+        type = "overdue_followup";
+      }
 
       if (!type) continue;
 
       const idempotencyKey = `REM-${type}-${inv.id}-${todayStr}`;
-      const alreadyAttempted = logs.some((l) => l.idempotencyKey === idempotencyKey);
+      const priorLog = logs.find((l) => l.idempotencyKey === idempotencyKey);
       const sentTodayForStudent = logs.filter(
         (l) =>
           l.studentId === inv.studentId &&
           l.attemptAt.startsWith(todayStr) &&
-          (l.status === "Sent" || l.status === "Failed")
+          l.status === "Sent"
       ).length;
 
-      if (alreadyAttempted || sentTodayForStudent >= sched.maxRemindersPerDay) {
+      if (
+        priorLog?.status === "Sent" ||
+        (priorLog?.status === "Failed" && priorLog.retryCount >= MAX_FAILED_RETRIES) ||
+        sentTodayForStudent >= sched.maxRemindersPerDay
+      ) {
         skipped++;
         continue;
       }
@@ -155,6 +194,7 @@ export const reminderService = {
         idempotencyKey,
       });
 
+      const nextRetry = sendRes.status === "Failed" ? (priorLog?.retryCount || 0) + 1 : 0;
       const entry: PaymentReminderLog = {
         id: idempotencyKey,
         hostelId,
@@ -166,16 +206,18 @@ export const reminderService = {
         channel,
         status: sendRes.status,
         idempotencyKey,
-        attemptAt: `${todayStr}T09:00:00Z`,
-        nextScheduledAt: new Date(todayMs + Math.max(1, sched.overdueIntervalDays) * 86400000)
+        attemptAt: `${todayStr}T${nowTimeHm}:00Z`,
+        nextScheduledAt: new Date(todayMs + overdueInterval * 86400000)
           .toISOString()
           .slice(0, 10),
         failureReason: sendRes.failureReason,
         messagePreview,
-        retryCount: sendRes.status === "Failed" ? 1 : 0,
+        retryCount: nextRetry,
       };
 
-      logs.unshift(entry);
+      const filtered = logs.filter((l) => l.id !== entry.id);
+      logs.length = 0;
+      logs.push(entry, ...filtered);
       await cloudSyncService.persistDoc("paymentReminders", entry.id, { ...entry });
       if (sendRes.status === "Sent") dispatched++;
       else failed++;
@@ -192,6 +234,48 @@ export const reminderService = {
       });
     }
 
-    return { dispatched, failed, skipped };
+    return { dispatched, failed, skipped, deferredQuietHours: false };
+  },
+
+  async retryFailedReminder(
+    reminderId: string,
+    transport: ClientNotificationTransport = defaultUnconfiguredTransport
+  ): Promise<PaymentReminderLog> {
+    const logs = reminderService.getReminders();
+    const target = logs.find((l) => l.id === reminderId);
+    if (!target) throw new Error("Reminder log not found.");
+    if (target.status === "Sent") return target;
+    if (target.retryCount >= MAX_FAILED_RETRIES) {
+      throw new Error("Maximum reminder retry attempts reached.");
+    }
+    const inv = invoiceService.getInvoice(target.invoiceId);
+    if (!inv || inv.status === "Paid" || inv.balanceDue <= 0) {
+      const skippedEntry: PaymentReminderLog = {
+        ...target,
+        status: "Skipped",
+        failureReason: "Invoice settled prior to retry.",
+      };
+      writeReminders(logs.map((l) => (l.id === target.id ? skippedEntry : l)));
+      await cloudSyncService.persistDoc("paymentReminders", skippedEntry.id, { ...skippedEntry });
+      return skippedEntry;
+    }
+
+    const res = await transport.send({
+      channel: target.channel,
+      studentId: target.studentId,
+      message: target.messagePreview,
+      idempotencyKey: target.idempotencyKey,
+    });
+
+    const updated: PaymentReminderLog = {
+      ...target,
+      status: res.status,
+      attemptAt: new Date().toISOString(),
+      failureReason: res.failureReason,
+      retryCount: res.status === "Sent" ? target.retryCount : target.retryCount + 1,
+    };
+    writeReminders(logs.map((l) => (l.id === target.id ? updated : l)));
+    await cloudSyncService.persistDoc("paymentReminders", updated.id, { ...updated });
+    return updated;
   },
 };

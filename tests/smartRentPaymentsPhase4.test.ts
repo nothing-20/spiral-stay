@@ -12,6 +12,7 @@ import { cashfreeAdapter } from "../functions/src/gateways/cashfreeAdapter";
 import { processGatewayWebhook } from "../functions/src/services/webhookProcessor";
 import { createPaymentOrderServer } from "../functions/src/services/paymentOrderService";
 import {
+  formatPeriodKey,
   runScheduledBillingForHostel,
   runScheduledRemindersForHostel,
 } from "../functions/src/services/billingSchedulerService";
@@ -369,12 +370,21 @@ test("2, 3, 4, 5, 6, 7, 8 & 11. Gateway order amount/currency tampering, link ex
     status: "Created",
   });
 
-  // 1) Server rejects client tampering via createPaymentOrderServer
+  // 1) Server rejects unauthenticated direct order requests & client amount tampering
   await assert.rejects(
     () =>
       createPaymentOrderServer(db, {
         hostelId: "HST-SEC",
         invoiceId: "INV-SEC-1",
+      }),
+    /Unauthorized/i
+  );
+  await assert.rejects(
+    () =>
+      createPaymentOrderServer(db, {
+        hostelId: "HST-SEC",
+        invoiceId: "INV-SEC-1",
+        isAuthorizedStaff: true,
         submittedAmount: 500,
       }),
     /amount mismatch rejected/i
@@ -465,9 +475,9 @@ test("2, 3, 4, 5, 6, 7, 8 & 11. Gateway order amount/currency tampering, link ex
   assert.equal(partialInv?.balanceDue, 6000);
   assert.equal(store.get("hostels/HST-SEC/ledgers/LDG-SEC-1")?.currentBalance, 6000);
 
-  // 5) Cashfree signature settles remaining ₹6,000 and marks invoice Paid + Promise Fulfilled
+  // 5) Stale Cashfree replay rejected; fresh Cashfree signature settles remaining ₹6,000 and fulfills Promise
   const cfSecret = "cf_test_webhook_secret_only";
-  const cfTs = "1721000000";
+  const staleTs = "1721000000";
   const cfPayload = JSON.stringify({
     type: "PAYMENT_SUCCESS_WEBHOOK",
     event_id: "evt_cf_1",
@@ -476,6 +486,18 @@ test("2, 3, 4, 5, 6, 7, 8 & 11. Gateway order amount/currency tampering, link ex
       payment: { cf_payment_id: "cf_pay_99", payment_amount: 6000, payment_currency: "INR" },
     },
   });
+  const staleSig = crypto.createHmac("sha256", cfSecret).update(`${staleTs}${cfPayload}`).digest("base64");
+  assert.equal(
+    cashfreeAdapter.verifyWebhookSignature(
+      cfPayload,
+      { "x-webhook-signature": staleSig, "x-webhook-timestamp": staleTs },
+      cfSecret
+    ),
+    false,
+    "Stale Cashfree timestamp (>5m old) must be rejected"
+  );
+
+  const cfTs = String(Date.now());
   const cfSig = crypto.createHmac("sha256", cfSecret).update(`${cfTs}${cfPayload}`).digest("base64");
   assert.equal(
     cashfreeAdapter.verifyWebhookSignature(
@@ -716,4 +738,230 @@ test("12, 13, 14, 15 & 16. Manual UPI screenshot guard, Cash idempotency, Refund
     todayDate: "2026-09-02",
   });
   assert.ok(clientBatch.skipped >= 1);
+});
+
+test("Adversarial audit regressions: overpayment block, refund reconciliation, IST timezone, multi-hostel locks, quiet hours & intervals", async () => {
+  const { db, store } = createInMemoryFirestore();
+
+  // 1) Timezone boundary check: Aug 31 20:30 UTC == Sep 01 02:00 IST -> must generate 2026-09, NOT 2026-08
+  assert.equal(formatPeriodKey(new Date("2026-08-31T20:30:00Z"), "Asia/Kolkata"), "2026-09");
+
+  await db.setDoc(db.doc("hostels/HST-1/settings/main"), {
+    profile: { timezone: "IST (UTC+5:30)" },
+    rentPlans: [{ id: "RP-VALID", rent: 9000 }],
+  });
+  await db.setDoc(db.doc("hostels/HST-1/students/STU-OK"), {
+    id: "STU-OK",
+    name: "Valid Plan Student",
+    status: "Active",
+    stage: "Active Resident",
+    roomId: "RM-OK",
+    rentPlanId: "RP-VALID",
+    joinedAt: "2026-08-01T00:00:00Z",
+    outstandingBalance: 0,
+  });
+  await db.setDoc(db.doc("hostels/HST-1/rooms/RM-OK"), { id: "RM-OK", roomNumber: "101", rent: 11000 });
+  await db.setDoc(db.doc("hostels/HST-1/students/STU-BADPLAN"), {
+    id: "STU-BADPLAN",
+    name: "Missing Plan Student",
+    status: "Active",
+    stage: "Active Resident",
+    roomId: "RM-MISSING",
+    rentPlanId: "RP-NONEXISTENT",
+    joinedAt: "2026-08-01T00:00:00Z",
+  });
+
+  // Hostel 2 also has an independent lock for the same period
+  await db.setDoc(db.doc("hostels/HST-2/settings/main"), {
+    profile: { timezone: "Asia/Kolkata" },
+    rentPlans: [{ id: "RP-2", rent: 8000 }],
+  });
+  await db.setDoc(db.doc("hostels/HST-2/students/STU-H2"), {
+    id: "STU-H2",
+    name: "Hostel 2 Resident",
+    status: "Active",
+    stage: "Active Resident",
+    roomId: "RM-H2",
+    rentPlanId: "RP-2",
+    joinedAt: "2026-08-01T00:00:00Z",
+  });
+  await db.setDoc(db.doc("hostels/HST-2/rooms/RM-H2"), { id: "RM-H2", roomNumber: "201", rent: 8000 });
+
+  const istSept1RunTime = new Date("2026-08-31T20:30:00Z");
+  const [resH1, resH2] = await Promise.all([
+    runScheduledBillingForHostel(db, "HST-1", undefined, istSept1RunTime),
+    runScheduledBillingForHostel(db, "HST-2", undefined, istSept1RunTime),
+  ]);
+  assert.equal(resH1.billingRunId, "BILL-2026-09");
+  assert.equal(resH1.generated, 1, "Only valid room/plan resident billed in HST-1");
+  assert.equal(resH1.skippedInvalidPlan, 1, "Missing room & invalid rentPlan safely skipped without NaN");
+  assert.equal(resH2.generated, 1, "HST-1 billing does not block HST-2 for same period");
+
+  // Scheduled billing also reconciles Debit transaction & ledger/student balance
+  assert.equal(store.get("hostels/HST-1/ledgers/LDG-STU-OK")?.currentBalance, 11000);
+  assert.equal(store.get("hostels/HST-1/students/STU-OK")?.outstandingBalance, 11000);
+
+  // Room rent change does NOT overwrite previously issued Sep invoice, applies cleanly to Oct
+  await db.updateDoc(db.doc("hostels/HST-1/rooms/RM-OK"), { rent: 12500 });
+  const sepInvBefore = store.get("hostels/HST-1/invoices/INV-2026-09-STU-OK");
+  assert.equal(sepInvBefore?.totalAmount, 11000);
+  await runScheduledBillingForHostel(db, "HST-1", "2026-10", new Date("2026-10-01T02:00:00Z"));
+  assert.equal(store.get("hostels/HST-1/invoices/INV-2026-10-STU-OK")?.totalAmount, 12500);
+
+  // 2) Concurrent/second order overpayment guard + Razorpay refund.processed without order_id
+  await db.setDoc(db.doc("hostels/HST-1/paymentOrders/ord_sep_full"), {
+    id: "ord_sep_full",
+    hostelId: "HST-1",
+    invoiceId: "INV-2026-09-STU-OK",
+    studentId: "STU-OK",
+    provider: "razorpay",
+    gatewayOrderId: "ord_sep_full",
+    amount: 11000,
+    currency: "INR",
+    status: "Created",
+  });
+  await db.setDoc(db.doc("hostels/HST-1/paymentOrders/ord_sep_dup"), {
+    id: "ord_sep_dup",
+    hostelId: "HST-1",
+    invoiceId: "INV-2026-09-STU-OK",
+    studentId: "STU-OK",
+    provider: "razorpay",
+    gatewayOrderId: "ord_sep_dup",
+    amount: 11000,
+    currency: "INR",
+    status: "Created",
+  });
+
+  const secret = "rzp_adv_test_secret";
+  const sign = (body: string) => crypto.createHmac("sha256", secret).update(body).digest("hex");
+
+  const capBody1 = JSON.stringify({
+    event: "payment.captured",
+    event_id: "evt_adv_cap_1",
+    payload: { payment: { entity: { id: "pay_adv_1", order_id: "ord_sep_full", amount: 1100000, currency: "INR", notes: { hostelId: "HST-1" } } } },
+  });
+  const capRes1 = await processGatewayWebhook(db, {
+    provider: "razorpay",
+    rawBody: capBody1,
+    headers: { "x-razorpay-signature": sign(capBody1) },
+    webhookSecretOverride: secret,
+  });
+  assert.equal(capRes1.status, "captured");
+  assert.equal(store.get("hostels/HST-1/invoices/INV-2026-09-STU-OK")?.status, "Paid");
+
+  // Second simultaneous order against already-Paid invoice must be blocked from double-crediting!
+  const capBodyDup = JSON.stringify({
+    event: "payment.captured",
+    event_id: "evt_adv_cap_2",
+    payload: { payment: { entity: { id: "pay_adv_2", order_id: "ord_sep_dup", amount: 1100000, currency: "INR", notes: { hostelId: "HST-1" } } } },
+  });
+  const capRes2 = await processGatewayWebhook(db, {
+    provider: "razorpay",
+    rawBody: capBodyDup,
+    headers: { "x-razorpay-signature": sign(capBodyDup) },
+    webhookSecretOverride: secret,
+  });
+  assert.equal(capRes2.status, "rejected");
+  assert.match(capRes2.reason || "", /exceeds remaining balance|already paid/i);
+  assert.equal(store.get("hostels/HST-1/paymentOrders/ord_sep_dup")?.overpaymentFlagged, true);
+
+  // Refund webhook without order_id resolves via gatewayPaymentId ("pay_adv_1") & reconciles invoice/ledger
+  const refundBody = JSON.stringify({
+    event: "refund.processed",
+    event_id: "evt_adv_rfnd_1",
+    payload: { refund: { entity: { id: "rfnd_adv_1", payment_id: "pay_adv_1", amount: 250000, currency: "INR", notes: { hostelId: "HST-1" } } } },
+  });
+  const rfndRes = await processGatewayWebhook(db, {
+    provider: "razorpay",
+    rawBody: refundBody,
+    headers: { "x-razorpay-signature": sign(refundBody) },
+    webhookSecretOverride: secret,
+  });
+  assert.equal(rfndRes.status, "refunded");
+  assert.equal(store.get("hostels/HST-1/invoices/INV-2026-09-STU-OK")?.refundedAmount, 2500);
+  assert.equal(store.get("hostels/HST-1/payments/PAY-RAZORPAY-pay_adv_1")?.status, "Partially Refunded");
+
+  // 3) Reminders: quiet hours deferral, overdueIntervalDays, failed retry & per-student daily cap
+  await db.setDoc(db.doc("hostels/HST-1/paymentSettings/main"), {
+    reminderSchedule: {
+      enabled: true,
+      upcomingDaysBefore: 3,
+      dueDateReminder: true,
+      overdueIntervalDays: 3,
+      maxRemindersPerDay: 1,
+      quietHoursStart: "21:00",
+      quietHoursEnd: "08:00",
+    },
+  });
+  // Due date on INV-2026-10-STU-OK is 2026-10-06
+  // At 22:00 IST (16:30 UTC) -> deferred for quiet hours!
+  const quietRes = await runScheduledRemindersForHostel(
+    db,
+    "HST-1",
+    new Date("2026-10-03T16:30:00Z"),
+    { async send() { return { status: "Sent" }; } }
+  );
+  assert.equal(quietRes.deferredQuietHours, true);
+  assert.equal(quietRes.sent, 0);
+
+  // At 10:00 IST on 2026-10-08 (2 days overdue, interval is 3) -> skipped; on 2026-10-09 (3 days overdue) -> sent!
+  const nonIntervalRes = await runScheduledRemindersForHostel(
+    db,
+    "HST-1",
+    new Date("2026-10-08T04:30:00Z"),
+    { async send() { return { status: "Sent" }; } }
+  );
+  assert.equal(nonIntervalRes.sent, 0);
+
+  const intervalRes = await runScheduledRemindersForHostel(
+    db,
+    "HST-1",
+    new Date("2026-10-09T04:30:00Z"),
+    { async send() { return { status: "Sent" }; } }
+  );
+  assert.equal(intervalRes.sent, 1);
+
+  // Client-side retryFailedReminder retries a failed log cleanly until Sent, or skips if invoice Paid
+  localStorage.clear();
+  const invClient = await invoiceService.createCustomInvoice({
+    studentId: studentService.addStudent({
+      name: "Retry Test",
+      phone: "+91 91111 00001",
+      email: "retry@test.com",
+      dob: "2002-01-01",
+      gender: "Male",
+      parentName: "Parent",
+      parentPhone: "+91 91111 00002",
+      parentRelation: "Father",
+      stage: "Active Resident",
+      status: "Active",
+      aadhaarUploaded: true,
+      collegeIdUploaded: true,
+      agreementUploaded: true,
+      buildingId: "BLD-A",
+      roomId: "RM-101",
+      bedId: "BD-RETRY",
+      rentPlanId: "RP-1",
+      depositPaid: 0,
+      outstandingBalance: 0,
+    }).id,
+    kind: "Additional Charge",
+    amount: 5000,
+    label: "Test Rent",
+    dueDate: "2026-10-01",
+    periodKey: "2026-10",
+    operator: "Owner",
+  });
+  await reminderService.runReminderBatch({
+    operator: "Owner",
+    todayDate: "2026-10-04",
+    currentTimeHm: "10:00",
+    transport: { async send() { return { status: "Failed", failureReason: "Timeout" }; } },
+  });
+  const failedLog = reminderService.getReminders().find((r) => r.invoiceId === invClient.id);
+  assert.equal(failedLog?.status, "Failed");
+  const retriedLog = await reminderService.retryFailedReminder(failedLog!.id, {
+    async send() { return { status: "Sent" }; },
+  });
+  assert.equal(retriedLog.status, "Sent");
 });

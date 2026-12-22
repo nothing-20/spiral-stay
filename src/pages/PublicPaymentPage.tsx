@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from "react";
 import { useParams } from "react-router-dom";
 import { paymentGatewayService } from "../services/paymentGatewayService";
+import { cloudSyncService } from "../services/cloudSyncService";
 import { Button } from "../components/ui/Button";
 import { Card, CardContent } from "../components/ui/Card";
 import {
@@ -55,12 +56,55 @@ export const PublicPaymentPage: React.FC = () => {
     setCheckoutBusy(true);
     setCheckoutError(null);
     try {
-      const order = await paymentGatewayService.createPaymentOrder({
-        paymentLinkToken: linkView.token,
-        provider,
-        actorName: "Student Payment Portal",
-      });
-      setActiveOrder(order);
+      const fnBase = (import.meta.env.VITE_FUNCTIONS_BASE_URL || "").trim().replace(/\/+$/, "");
+      if (cloudSyncService.isCloudEnabled()) {
+        if (!fnBase) {
+          throw new Error(
+            "Online gateway checkout requires Cloud Functions deployment and VITE_FUNCTIONS_BASE_URL configuration."
+          );
+        }
+        const resp = await fetch(`${fnBase}/createGatewayPaymentOrder`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            paymentLinkToken: linkView.token,
+            provider,
+          }),
+        });
+        const payload = (await resp.json()) as Record<string, unknown>;
+        if (!resp.ok) {
+          throw new Error(
+            typeof payload.error === "string"
+              ? payload.error
+              : "Gateway server rejected payment order."
+          );
+        }
+        setActiveOrder({
+          id: String(payload.orderId || ""),
+          hostelId: linkView.hostelId,
+          invoiceId: linkView.invoiceId,
+          invoiceNumber: linkView.invoiceNumber,
+          studentId: "",
+          studentName: linkView.displayResidentName,
+          provider,
+          gatewayOrderId: String(payload.gatewayOrderId || ""),
+          amount: Number(payload.amount || linkView.amount),
+          currency: "INR",
+          status: "Created",
+          attemptCount: 1,
+          paymentLinkToken: linkView.token,
+          createdBy: "Gateway Order Service",
+          createdAt: new Date().toISOString(),
+          updatedAt: new Date().toISOString(),
+        });
+      } else {
+        const order = await paymentGatewayService.createPaymentOrder({
+          paymentLinkToken: linkView.token,
+          provider,
+          actorName: "Student Payment Portal",
+        });
+        setActiveOrder(order);
+      }
     } catch (err: unknown) {
       setCheckoutError(
         err instanceof Error ? err.message : "Unable to initiate gateway order."

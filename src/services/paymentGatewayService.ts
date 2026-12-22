@@ -1,4 +1,4 @@
-import { doc, getDoc, setDoc } from "firebase/firestore";
+import { doc, getDoc, runTransaction, serverTimestamp, setDoc } from "firebase/firestore";
 import { db } from "../firebase/config";
 import { auditService } from "./auditService";
 import { cloudSyncService, COLLECTION_CACHE_MAP, SINGLETON_CACHE_MAP, stripUndefinedDeep } from "./cloudSyncService";
@@ -362,23 +362,32 @@ export const paymentGatewayService = {
   async getPublicPaymentLinkView(token: string): Promise<PublicPaymentLinkView | null> {
     if (!token || token.trim().length < 6) return null;
 
+    const sanitizePublicView = (v: PublicPaymentLinkView): PublicPaymentLinkView => {
+      const isExpired =
+        v.status === "Expired" ||
+        (v.status === "Active" && Date.parse(v.expiresAt) <= Date.now());
+      const effectiveStatus = v.status === "Revoked" ? "Revoked" : isExpired ? "Expired" : v.status;
+      if (effectiveStatus === "Revoked" || effectiveStatus === "Expired") {
+        return {
+          ...v,
+          status: effectiveStatus,
+          invoiceId: "",
+          directUpiHandle: undefined,
+        };
+      }
+      return { ...v, status: effectiveStatus };
+    };
+
     if (cloudSyncService.isCloudEnabled() && db) {
       const snap = await getDoc(doc(db, "publicPaymentLinks", token));
       if (snap.exists()) {
-        const view = snap.data() as PublicPaymentLinkView;
-        if (view.status === "Active" && Date.parse(view.expiresAt) <= Date.now()) {
-          return { ...view, status: "Expired" };
-        }
-        return view;
+        return sanitizePublicView(snap.data() as PublicPaymentLinkView);
       }
     }
 
     const localPublic = readPublicLinksLocal()[token];
     if (localPublic) {
-      if (localPublic.status === "Active" && Date.parse(localPublic.expiresAt) <= Date.now()) {
-        return { ...localPublic, status: "Expired" };
-      }
-      return localPublic;
+      return sanitizePublicView(localPublic);
     }
 
     const internalLink = paymentGatewayService.getPaymentLinks().find((l) => l.token === token);
@@ -571,6 +580,41 @@ export const paymentGatewayService = {
       if (existing) return existing;
     }
 
+    // In Cloud Mode, atomically verify server invoice balance before crediting to prevent simultaneous over-crediting
+    const activeHostelId = cloudSyncService.getActiveHostelId();
+    if (cloudSyncService.isCloudEnabled() && db && activeHostelId) {
+      const invRef = doc(db, "hostels", activeHostelId, "invoices", invoice.id);
+      await runTransaction(db, async (tx) => {
+        const invSnap = await tx.get(invRef);
+        if (!invSnap.exists()) {
+          throw new Error("Invoice no longer exists on server.");
+        }
+        const serverInv = invSnap.data() as {
+          totalAmount?: number;
+          paidAmount?: number;
+          balanceDue?: number;
+          status?: string;
+        };
+        if (serverInv.status === "Cancelled" || serverInv.status === "Refunded" || serverInv.status === "Paid") {
+          throw new Error(`Invoice is already ${serverInv.status}.`);
+        }
+        const serverDue = Number(serverInv.balanceDue ?? 0);
+        if (input.amount > serverDue + 0.01) {
+          throw new Error(`Concurrent payment rejected: remaining invoice balance is ₹${serverDue}.`);
+        }
+        const nextPaid = Math.min(Number(serverInv.totalAmount || 0), Number(serverInv.paidAmount || 0) + input.amount);
+        const nextBalance = Math.max(0, Number(serverInv.totalAmount || 0) - nextPaid);
+        tx.update(invRef, {
+          paidAmount: nextPaid,
+          balanceDue: nextBalance,
+          status: nextBalance === 0 ? "Paid" : "Partially Paid",
+          updatedAt: new Date().toISOString(),
+          cloudUpdatedAt: serverTimestamp(),
+          ...(nextBalance === 0 ? { paidAt: new Date().toISOString() } : {}),
+        });
+      });
+    }
+
     const ledger =
       financeService.getLedgerByStudent(invoice.studentId) ||
       financeService.createLedger(invoice.studentId, invoice.studentName);
@@ -729,13 +773,22 @@ export const paymentGatewayService = {
     writeArr(REFUNDS_KEY, [refund, ...existing]);
     await cloudSyncService.persistDoc("refunds", refund.id, { ...refund });
 
+    const nextPaymentStatus =
+      existingRefunded + input.amount >= payment.amount - 0.01
+        ? ("Refunded" as const)
+        : ("Partially Refunded" as const);
+    writeArr(
+      PAYMENTS_KEY,
+      payments.map((p) => (p.id === payment.id ? { ...p, status: nextPaymentStatus } : p))
+    );
+
     const inv = invoiceService.getInvoice(payment.invoiceId);
     if (inv) {
       const nextRefunded = inv.refundedAmount + input.amount;
       const netPaid = Math.max(0, inv.paidAmount - input.amount);
       const nextBalance = Math.max(0, inv.totalAmount - netPaid);
       const nextStatus =
-        nextRefunded >= inv.paidAmount ? ("Refunded" as const) : ("Partially Paid" as const);
+        netPaid === 0 ? ("Refunded" as const) : ("Partially Paid" as const);
       const updatedInv = {
         ...inv,
         refundedAmount: nextRefunded,
@@ -750,6 +803,26 @@ export const paymentGatewayService = {
         JSON.stringify(allInvoices.map((i) => (i.id === inv.id ? updatedInv : i)))
       );
       await cloudSyncService.persistDoc("invoices", updatedInv.id, { ...updatedInv });
+    }
+
+    if (!payment.gatewayVerified) {
+      const ledger = financeService.getLedgerByStudent(payment.studentId);
+      if (ledger) {
+        await financeService.postTransaction({
+          ledgerId: ledger.id,
+          studentId: payment.studentId,
+          studentName: payment.studentName,
+          amount: input.amount,
+          type: "Debit",
+          category: "Deposit Refund",
+          status: "Cleared",
+          mode: payment.method,
+          createdBy: input.initiatedBy,
+          invoiceId: payment.invoiceId,
+          clientRequestId: `RFND-${refund.id}`,
+          notes: `Refund processed for ${payment.invoiceNumber}: ${refund.reason}`,
+        });
+      }
     }
 
     auditService.recordAudit({
