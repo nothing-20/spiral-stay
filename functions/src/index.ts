@@ -13,6 +13,9 @@ import {
   runScheduledBillingForHostel,
   runScheduledRemindersForHostel,
 } from "./services/billingSchedulerService";
+import { orchestrateAiCall } from "./services/aiCallOrchestrator";
+import { createTelecomAdapter } from "./voice/providerAdapters";
+import type { AiCallWorkflowType, AiLanguage, AiTelecomProviderId } from "./voice/types";
 
 initializeApp();
 const adminDb = getFirestore();
@@ -463,3 +466,128 @@ export const runScheduledRentReminders = onSchedule(
     }
   }
 );
+
+export const startAiOutboundCall = onCall(async (request) => {
+  const data = (request.data || {}) as Record<string, unknown>;
+  const hostelId = String(data.hostelId || "");
+  if (!hostelId) {
+    throw new HttpsError("invalid-argument", "hostelId is required.");
+  }
+  const actor = await requireHostelRole(request.auth?.uid, hostelId, false);
+  const allowed = await enforcePublicRateLimit(`aicall_staff_${hostelId}_${request.auth?.uid}`, 30, 60_000);
+  if (!allowed) {
+    throw new HttpsError("resource-exhausted", "AI calling rate limit reached. Try again shortly.");
+  }
+
+  return orchestrateAiCall(dbAdapter, {
+    hostelId,
+    direction: "outbound",
+    workflow: String(data.workflow || "rent_reminder") as AiCallWorkflowType,
+    actorUid: String(request.auth?.uid || "staff"),
+    actorName: String(actor.displayName || actor.email || "Staff"),
+    studentId: typeof data.studentId === "string" ? data.studentId : undefined,
+    callerPhone: typeof data.callerPhone === "string" ? data.callerPhone : undefined,
+    callerUtterance: typeof data.callerUtterance === "string" ? data.callerUtterance : undefined,
+    languageHint: typeof data.languageHint === "string" ? (data.languageHint as AiLanguage) : undefined,
+    promisedDate: typeof data.promisedDate === "string" ? data.promisedDate : undefined,
+    promisedAmount: typeof data.promisedAmount === "number" ? data.promisedAmount : undefined,
+    complaintTitle: typeof data.complaintTitle === "string" ? data.complaintTitle : undefined,
+    complaintDescription: typeof data.complaintDescription === "string" ? data.complaintDescription : undefined,
+    consentCaptured: Boolean(data.consentCaptured),
+  });
+});
+
+export const handleInboundVoiceTurn = onRequest({ cors: ALLOWED_CORS_ORIGINS }, async (req, res) => {
+  if (req.method !== "POST") {
+    res.status(405).json({ error: "Method not allowed" });
+    return;
+  }
+  try {
+    const clientIp = String(req.headers["x-forwarded-for"] || req.ip || "anon").split(",")[0].trim();
+    const allowed = await enforcePublicRateLimit(`voice_inbound_${clientIp}`, 60, 60_000);
+    if (!allowed) {
+      res.status(429).json({ error: "Too many voice requests." });
+      return;
+    }
+
+    const body = (req.body || {}) as Record<string, unknown>;
+    const hostelId = String(body.hostelId || "").trim();
+    const provider = String(body.provider || "exotel") as AiTelecomProviderId;
+    if (!hostelId) {
+      res.status(400).json({ error: "Missing hostelId." });
+      return;
+    }
+
+    const rawBody = req.rawBody ? req.rawBody.toString("utf8") : JSON.stringify(body);
+    const telecom = createTelecomAdapter(provider);
+    if (!telecom.verifyWebhookSignature(rawBody, req.headers as Record<string, string | undefined>)) {
+      res.status(401).json({ error: "Invalid telecom webhook signature." });
+      return;
+    }
+
+    const result = await orchestrateAiCall(dbAdapter, {
+      hostelId,
+      direction: "inbound",
+      workflow: String(body.workflow || "general_info") as AiCallWorkflowType,
+      actorUid: `telecom:${provider}`,
+      actorName: `Inbound:${provider}`,
+      callerPhone: typeof body.from === "string" ? body.from : undefined,
+      callerUtterance: typeof body.speechResult === "string" ? body.speechResult : undefined,
+      languageHint: typeof body.languageHint === "string" ? (body.languageHint as AiLanguage) : "auto",
+      consentCaptured: true,
+    });
+
+    res.status(200).json(result);
+  } catch (err) {
+    res.status(500).json({ error: err instanceof Error ? err.message : "Voice webhook error" });
+  }
+});
+
+export const telecomCallStatusWebhook = onRequest(async (req, res) => {
+  if (req.method !== "POST") {
+    res.status(405).json({ error: "Method not allowed" });
+    return;
+  }
+  try {
+    const body = (req.body || {}) as Record<string, unknown>;
+    const provider = String(body.provider || "exotel") as AiTelecomProviderId;
+    const rawBody = req.rawBody ? req.rawBody.toString("utf8") : JSON.stringify(body);
+    const telecom = createTelecomAdapter(provider);
+
+    if (!telecom.verifyWebhookSignature(rawBody, req.headers as Record<string, string | undefined>)) {
+      res.status(401).json({ error: "Invalid telecom webhook signature." });
+      return;
+    }
+
+    const hostelId = String(body.hostelId || "").trim();
+    const callId = String(body.callId || "").trim();
+    const carrierStatus = String(body.status || "").trim();
+    if (!hostelId || !callId) {
+      res.status(400).json({ error: "Missing hostelId or callId." });
+      return;
+    }
+
+    const mappedOutcome =
+      carrierStatus === "no-answer"
+        ? "no_answer"
+        : carrierStatus === "busy"
+          ? "busy"
+          : carrierStatus === "failed"
+            ? "call_failed"
+            : undefined;
+
+    await adminDb.doc(`hostels/${hostelId}/aiCallLogs/${callId}`).set(
+      {
+        providerStatus: carrierStatus === "completed" ? "completed" : "failed",
+        ...(mappedOutcome ? { outcome: mappedOutcome } : {}),
+        durationSeconds: Number(body.durationSeconds || 0),
+        updatedAt: new Date().toISOString(),
+      },
+      { merge: true }
+    );
+
+    res.status(200).json({ accepted: true, callId });
+  } catch (err) {
+    res.status(500).json({ error: err instanceof Error ? err.message : "Status callback failed" });
+  }
+});

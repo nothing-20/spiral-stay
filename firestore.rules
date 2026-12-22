@@ -739,6 +739,76 @@ service cloud.firestore {
         allow create, update: if isOwner(hostelId);
         allow delete: if false;
       }
+
+      // -------------------------------------------------------
+      // PHASE 5: MULTILINGUAL AI CALLING ASSISTANT
+      // -------------------------------------------------------
+      // Owner-only config; rejects any client write attempting to persist provider API keys or SIP secrets.
+      match /aiCallingSettings/{docId} {
+        allow read: if isOpsOrOwner(hostelId);
+        allow write: if isOwner(hostelId)
+          && !('apiKey' in request.resource.data)
+          && !('apiSecret' in request.resource.data)
+          && !('authToken' in request.resource.data)
+          && !('webhookSecret' in request.resource.data)
+          && !('sipPassword' in request.resource.data)
+          && !('llmApiKey' in request.resource.data)
+          && !('sttApiKey' in request.resource.data)
+          && !('ttsApiKey' in request.resource.data)
+          && !('telecomSecret' in request.resource.data)
+          && !('privateKey' in request.resource.data);
+      }
+
+      // Append-only call audit records; cannot be deleted and cannot spoof live carrier verified payments.
+      match /aiCallLogs/{callId} {
+        allow read: if isOpsOrOwner(hostelId);
+        allow create: if isOpsOrOwner(hostelId)
+          && request.resource.data.id == callId
+          && request.resource.data.languageUsed in ['en', 'te', 'hi']
+          && request.resource.data.voiceGender in ['female', 'male']
+          && request.resource.data.providerStatus in ['simulation', 'queued', 'completed', 'failed']
+          && request.resource.data.outcome in [
+            'already_paid_pending_verification',
+            'will_pay_on_date',
+            'wants_payment_link',
+            'payment_dispute',
+            'needs_assistance',
+            'wants_human_support',
+            'no_answer',
+            'busy',
+            'wrong_number',
+            'call_failed',
+            'resolved_info',
+            'ticket_created'
+          ]
+          && request.resource.data.verifiedPaymentStatus in [
+            'verified_paid',
+            'unpaid_or_due',
+            'caller_claimed_paid_unverified',
+            'no_invoice',
+            'not_applicable'
+          ]
+          && (request.resource.data.providerUsed == 'simulation' || request.resource.data.providerStatus == 'failed');
+        allow update: if isOpsOrOwner(hostelId)
+          && request.resource.data.id == resource.data.id
+          && request.resource.data.verifiedPaymentStatus == resource.data.verifiedPaymentStatus
+          && request.resource.data.providerUsed == resource.data.providerUsed;
+        allow delete: if false;
+      }
+
+      match /aiCallbackRequests/{cbId} {
+        allow read: if isOpsOrOwner(hostelId);
+        allow create, update: if isOpsOrOwner(hostelId)
+          && request.resource.data.id == cbId
+          && request.resource.data.status in ['Pending', 'Assigned', 'Completed', 'Cancelled']
+          && request.resource.data.preferredLanguage in ['en', 'te', 'hi'];
+        allow delete: if isOwner(hostelId);
+      }
+
+      match /rateLimits/{limitId} {
+        allow read, create, update: if isOpsOrOwner(hostelId);
+        allow delete: if false;
+      }
     }
   }
 }
