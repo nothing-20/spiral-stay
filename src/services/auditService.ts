@@ -13,6 +13,9 @@ export type AuditAction =
   | "DocumentUploaded"
   | "DocumentVerified"
   | "DocumentDeleted"
+  | "DocumentArchived"
+  | "DocumentVersionReplaced"
+  | "PropertyUpdated"
   | "SettingsUpdated"
   | "StaffInvited"
   | "StaffUpdated"
@@ -29,7 +32,7 @@ export type AuditAction =
 export interface AuditLogEntry {
   id: string;
   action: AuditAction;
-  module: "finance" | "student" | "documents" | "settings" | "staff" | "backup" | "migration" | "maintenance";
+  module: "finance" | "student" | "property" | "documents" | "settings" | "staff" | "backup" | "migration" | "maintenance";
   entityId: string;
   summary: string;
   actorUid: string;

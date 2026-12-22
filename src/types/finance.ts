@@ -25,6 +25,7 @@ export interface Transaction {
   timestamp: string;
   createdBy: string;
   createdByUid?: string;
+  clientRequestId?: string;
   verificationSource?: "manual";
   gatewayVerified?: false;
   workflowRef?: string;
@@ -39,6 +40,7 @@ export interface StudentLedger {
   openingBalance: number;
   currentBalance: number; // running dues outstanding (Debit total - Credit total)
   status: "Active" | "Closed";
+  lastTransactionId?: string;
   createdAt: string;
   closedAt?: string;
 }

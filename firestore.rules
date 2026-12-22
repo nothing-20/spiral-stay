@@ -45,6 +45,32 @@ service cloud.firestore {
                 && get(invitePath).data.email.lower() == request.auth.token.email.lower()));
     }
 
+    function validAtomicCreditLedgerUpdate(hostelId, ledgerId) {
+      let txnId = request.resource.data.lastTransactionId;
+      let txnPath = /databases/$(database)/documents/hostels/$(hostelId)/transactions/$(txnId);
+      return txnId is string
+        && txnId.size() > 0
+        && !exists(txnPath)
+        && existsAfter(txnPath)
+        && getAfter(txnPath).data.ledgerId == ledgerId
+        && getAfter(txnPath).data.type == 'Credit'
+        && getAfter(txnPath).data.amount is number
+        && getAfter(txnPath).data.amount > 0
+        && (
+          (getAfter(txnPath).data.category == 'Security Deposit'
+            && request.resource.data.currentBalance == resource.data.currentBalance)
+          || (
+            getAfter(txnPath).data.category == 'Monthly Rent'
+            && (
+              (resource.data.currentBalance >= getAfter(txnPath).data.amount
+                && request.resource.data.currentBalance == resource.data.currentBalance - getAfter(txnPath).data.amount)
+              || (resource.data.currentBalance < getAfter(txnPath).data.amount
+                && request.resource.data.currentBalance == 0)
+            )
+          )
+        );
+    }
+
     // =========================================================
     // USER PROFILES (users/{uid})
     // =========================================================
@@ -213,6 +239,7 @@ service cloud.firestore {
           && request.resource.data.studentId.size() > 0
           && request.resource.data.currentBalance is number
           && request.resource.data.currentBalance >= 0
+          && (isOwner(hostelId) || request.resource.data.currentBalance == 0)
           && (!('status' in request.resource.data) || request.resource.data.status in ['Active', 'Closed'])
           && (!('hostelId' in request.resource.data) || request.resource.data.hostelId == hostelId);
         allow update: if isOpsOrOwner(hostelId)
@@ -221,7 +248,19 @@ service cloud.firestore {
           && request.resource.data.currentBalance is number
           && request.resource.data.currentBalance >= 0
           && (!('status' in request.resource.data) || request.resource.data.status in ['Active', 'Closed'])
-          && (!('hostelId' in request.resource.data) || request.resource.data.hostelId == hostelId);
+          && (!('hostelId' in request.resource.data) || request.resource.data.hostelId == hostelId)
+          && (
+            isOwner(hostelId)
+            || (
+              (
+                (request.resource.data.currentBalance == resource.data.currentBalance
+                  && (!('status' in request.resource.data)
+                      || request.resource.data.status != 'Closed'
+                      || resource.data.currentBalance == 0))
+                || validAtomicCreditLedgerUpdate(hostelId, ledgerId)
+              )
+            )
+          );
         allow delete: if false;
       }
 
@@ -319,7 +358,24 @@ service cloud.firestore {
       }
 
       match /beds/{bedId} {
-        allow read, create, update: if isOpsOrOwner(hostelId);
+        allow read, create: if isOpsOrOwner(hostelId);
+        allow update: if isOpsOrOwner(hostelId)
+          && request.resource.data.id == resource.data.id
+          && request.resource.data.status in ['Available', 'Occupied', 'Reserved', 'Maintenance', 'Blocked', 'Cleaning']
+          && (
+            request.resource.data.status != 'Occupied'
+            || (
+              resource.data.status in ['Available', 'Reserved']
+              || (
+                resource.data.status == 'Occupied'
+                && (
+                  !('occupiedByStudentId' in resource.data)
+                  || resource.data.occupiedByStudentId == null
+                  || resource.data.occupiedByStudentId == request.resource.data.occupiedByStudentId
+                )
+              )
+            )
+          );
         allow delete: if isOwner(hostelId);
       }
 

@@ -55,6 +55,7 @@ export interface Bed {
   roomId: string;
   bedNumber: string;
   status: BedStatus;
+  occupiedByStudentId?: string | null;
 }
 
 export interface PropertyDashboardMetrics {
