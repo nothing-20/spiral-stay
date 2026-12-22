@@ -185,10 +185,14 @@ export const StudentDirectory: React.FC = () => {
     loadStudents();
   };
 
-  const handleConfirmTransfer = () => {
+  const handleConfirmTransfer = async () => {
     if (!transferStudent || !transferBedId) return;
     try {
-      studentService.transferStudentBed(transferStudent.id, transferBedId);
+      await studentService.transferStudentBedAtomic(
+        transferStudent.id,
+        transferBedId,
+        currentUser?.displayName || "Operator"
+      );
       toast.success(`${transferStudent.name} transferred to new room/bed successfully!`);
       setTransferStudent(null);
       loadStudents();
@@ -205,9 +209,17 @@ export const StudentDirectory: React.FC = () => {
       variant: "destructive",
     });
     if (confirmed) {
-      studentService.checkoutStudent(id, "Checkout finalized by Operator");
-      toast.success(`Resident ${name} archived.`);
-      loadStudents();
+      try {
+        await studentService.checkoutStudentAtomic(
+          id,
+          "Checkout finalized by Operator",
+          currentUser?.displayName || "Operator"
+        );
+        toast.success(`Resident ${name} archived.`);
+        loadStudents();
+      } catch (err: unknown) {
+        toast.error(err instanceof Error ? err.message : "Failed to complete checkout.");
+      }
     }
   };
 

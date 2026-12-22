@@ -255,7 +255,7 @@ export const DocumentConsole: React.FC = () => {
 
   // Archive document
   const handleArchiveDoc = (docId: string) => {
-    documentService.archiveDocument(docId);
+    documentService.archiveDocument(docId, currentUser?.displayName || currentUser?.email || "Operator");
     toast.success("Document moved to archive logs.");
     setIsPreviewOpen(false);
     loadData();
@@ -277,7 +277,7 @@ export const DocumentConsole: React.FC = () => {
     });
 
     if (confirmed) {
-      documentService.deleteDocument(docId);
+      documentService.deleteDocument(docId, currentUser?.displayName || currentUser?.email || "Owner");
       toast.success("Document deleted permanently.");
       setIsPreviewOpen(false);
       loadData();

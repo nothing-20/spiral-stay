@@ -35,6 +35,7 @@ export const AdmissionWizard: React.FC = () => {
   const navigate = useNavigate();
 
   const [currentStep, setCurrentStep] = useState<WizardStep>(1);
+  const [isSubmitting, setIsSubmitting] = useState(false);
 
   // --- WIZARD FORM STATE ---
   // Step 1: Identity
@@ -251,6 +252,8 @@ export const AdmissionWizard: React.FC = () => {
 
   // AUTHORIZE ADMISSION SUBMIT
   const handleAuthorizeAdmission = async () => {
+    if (isSubmitting) return;
+    setIsSubmitting(true);
     toast.info("Registering profile databases, occupying beds, and generating financial ledger...");
 
     const targetBed = selectedBed || "BD-102-A";
@@ -269,8 +272,8 @@ export const AdmissionWizard: React.FC = () => {
         );
       }
 
-      // 1. Create Student Directory Profile (single source of truth)
-      const createdStudent = studentService.addStudent({
+      // 1. Atomically admit resident and claim target bed
+      const createdStudent = await studentService.admitStudentAtomic({
         name: studentName || "Resident Tenant",
         photo: resolvedPhotoUrl,
         email: email || "resident@hostelos.com",
@@ -295,12 +298,7 @@ export const AdmissionWizard: React.FC = () => {
         outstandingBalance: 0,
       });
 
-      // 2. Lock Bed Occupancy status cascade
-      if (targetBed) {
-        propertyService.updateBedStatus(targetBed, "Occupied");
-      }
-
-      // 3. Dispatch StudentAdmitted Event (eventRegistrar skips duplicate student creation when studentId exists)
+      // 2. Dispatch StudentAdmitted Event (eventRegistrar skips duplicate student creation when studentId exists)
       await eventBus.publish({
         eventType: "StudentAdmitted",
         user: "Receptionist Warden",
@@ -325,6 +323,8 @@ export const AdmissionWizard: React.FC = () => {
       setCurrentStep(8); // completed
     } catch (err: unknown) {
       toast.error(err instanceof Error ? err.message : "Failed processing admission.");
+    } finally {
+      setIsSubmitting(false);
     }
   };
 
@@ -921,10 +921,11 @@ export const AdmissionWizard: React.FC = () => {
                 {currentStep === 7 ? (
                   <Button 
                     size="sm" 
+                    disabled={isSubmitting}
                     className="space-x-1 bg-emerald-600 hover:bg-emerald-700 text-white font-bold h-8.5 border-0 shadow"
                     onClick={handleAuthorizeAdmission}
                   >
-                    <span>Authorize Admission & Occupy Bed</span>
+                    <span>{isSubmitting ? "Allocating..." : "Authorize Admission & Occupy Bed"}</span>
                     <Sparkles className="h-4 w-4 fill-current" />
                   </Button>
                 ) : (

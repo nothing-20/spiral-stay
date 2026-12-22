@@ -1,5 +1,6 @@
 import { Hostel, Building, Floor, Wing, Room, Bed, BedStatus } from "../types/property";
 import { cloudSyncService } from "./cloudSyncService";
+import { auditService } from "./auditService";
 
 // LocalStorage Keys
 const KEYS = {
@@ -107,6 +108,12 @@ export const propertyService = {
     const updated = hostels.map((h) => (h.id === hostel.id ? hostel : h));
     setCollection(KEYS.HOSTELS, updated);
     void cloudSyncService.persistDoc("hostels", hostel.id, { ...hostel });
+    auditService.recordAudit({
+      action: "PropertyUpdated",
+      module: "property",
+      entityId: hostel.id,
+      summary: `Updated hostel metadata (${hostel.name}).`,
+    });
   },
 
   // BUILDING CRUD
@@ -116,17 +123,36 @@ export const propertyService = {
     const newB: Building = { ...b, id: `BLD-${Math.random().toString(36).substring(2, 9).toUpperCase()}` };
     setCollection(KEYS.BUILDINGS, [...list, newB]);
     void cloudSyncService.persistDoc("buildings", newB.id, { ...newB });
+    auditService.recordAudit({
+      action: "PropertyUpdated",
+      module: "property",
+      entityId: newB.id,
+      summary: `Added building block '${newB.name}' (${newB.code}).`,
+    });
     return newB;
   },
   updateBuilding: (b: Building): void => {
     const list = getCollection<Building>(KEYS.BUILDINGS);
     setCollection(KEYS.BUILDINGS, list.map((item) => (item.id === b.id ? b : item)));
     void cloudSyncService.persistDoc("buildings", b.id, { ...b });
+    auditService.recordAudit({
+      action: "PropertyUpdated",
+      module: "property",
+      entityId: b.id,
+      summary: `Updated building block '${b.name}'.`,
+    });
   },
   deleteBuilding: (id: string): void => {
     const list = getCollection<Building>(KEYS.BUILDINGS);
+    const target = list.find((item) => item.id === id);
     setCollection(KEYS.BUILDINGS, list.filter((item) => item.id !== id));
     void cloudSyncService.removeDoc("buildings", id);
+    auditService.recordAudit({
+      action: "PropertyUpdated",
+      module: "property",
+      entityId: id,
+      summary: `Deleted building block '${target?.name || id}'.`,
+    });
     
     // Cascade delete Floors
     const floors = getCollection<Floor>(KEYS.FLOORS).filter((f) => f.buildingId === id);
@@ -199,6 +225,12 @@ export const propertyService = {
     const newR: Room = { ...r, id: `RM-${Math.random().toString(36).substring(2, 9).toUpperCase()}` };
     setCollection(KEYS.ROOMS, [...list, newR]);
     void cloudSyncService.persistDoc("rooms", newR.id, { ...newR });
+    auditService.recordAudit({
+      action: "PropertyUpdated",
+      module: "property",
+      entityId: newR.id,
+      summary: `Created Room ${newR.roomNumber} (${newR.roomType}, capacity ${newR.capacity}, ₹${newR.rent}).`,
+    });
     
     // Auto-create beds based on capacity
     for (let i = 0; i < r.capacity; i++) {
@@ -223,6 +255,12 @@ export const propertyService = {
     const list = getCollection<Room>(KEYS.ROOMS);
     setCollection(KEYS.ROOMS, list.map((item) => (item.id === r.id ? r : item)));
     void cloudSyncService.persistDoc("rooms", r.id, { ...r });
+    auditService.recordAudit({
+      action: "PropertyUpdated",
+      module: "property",
+      entityId: r.id,
+      summary: `Updated Room ${r.roomNumber} config (capacity ${r.capacity}, rent ₹${r.rent}, status ${r.status}).`,
+    });
   },
   deleteRoom: (id: string): void => {
     const bedsInRoom = getCollection<Bed>(KEYS.BEDS).filter((b) => b.roomId === id);
@@ -230,8 +268,15 @@ export const propertyService = {
       throw new Error("Cannot delete a room that has occupied beds. Transfer or checkout residents first.");
     }
     const list = getCollection<Room>(KEYS.ROOMS);
+    const target = list.find((item) => item.id === id);
     setCollection(KEYS.ROOMS, list.filter((item) => item.id !== id));
     void cloudSyncService.removeDoc("rooms", id);
+    auditService.recordAudit({
+      action: "PropertyUpdated",
+      module: "property",
+      entityId: id,
+      summary: `Decommissioned Room ${target?.roomNumber || id}.`,
+    });
 
     // Cascade delete Beds
     bedsInRoom.forEach((b) => propertyService.deleteBed(b.id));
@@ -259,11 +304,19 @@ export const propertyService = {
     setCollection(KEYS.BEDS, list.map((item) => (item.id === b.id ? b : item)));
     void cloudSyncService.persistDoc("beds", b.id, { ...b });
   },
+  syncBedLocal: (b: Bed): void => {
+    const list = getCollection<Bed>(KEYS.BEDS);
+    setCollection(KEYS.BEDS, list.map((item) => (item.id === b.id ? b : item)));
+  },
   updateBedStatus: (bedId: string, status: BedStatus): void => {
     const beds = getCollection<Bed>(KEYS.BEDS);
     const target = beds.find((b) => b.id === bedId);
     if (!target) return;
-    propertyService.updateBed({ ...target, status });
+    propertyService.updateBed({
+      ...target,
+      status,
+      occupiedByStudentId: status === "Occupied" ? target.occupiedByStudentId : null,
+    });
   },
   deleteBed: (id: string): void => {
     const list = getCollection<Bed>(KEYS.BEDS);

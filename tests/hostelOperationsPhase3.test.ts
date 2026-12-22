@@ -8,6 +8,7 @@ import { inventoryService } from "../src/services/inventoryService";
 import { maintenanceService, isComplaintOverdue } from "../src/services/maintenanceService";
 import { staffService } from "../src/services/staffService";
 import { auditService } from "../src/services/auditService";
+import { documentService } from "../src/services/documentService";
 
 test("Phase 3 navigation preserves Owner-only reports & shares Maintenance/Staff cleanly", () => {
   const reportsNav = navigationItems.find((n) => n.path === "/dashboard/owner/reports");
@@ -256,4 +257,137 @@ test("Finance expenses, kitchen stock math, maintenance SLA, and staff roster op
   await staffService.deleteStaffProfile(staff.id, "Owner");
   assert.equal(staffService.getStaffProfiles().some((s) => s.id === staff.id), false);
   assert.ok(auditService.getAuditLogs().some((a) => a.action === "ComplaintResolved"));
+});
+
+test("Audit completeness, idempotent clientRequestId payment deduplication & occupiedByStudentId tracking", async () => {
+  localStorage.clear();
+
+  // 1. Property audit & room/bed allocation tracking
+  const bld = propertyService.addBuilding({
+    hostelId: "H-101",
+    name: "Audit Block",
+    code: "AB-1",
+    floorsCount: 1,
+    status: "active",
+  });
+  const rm = propertyService.addRoom({
+    floorId: "FLR-AUDIT",
+    roomNumber: "808",
+    roomType: "Double",
+    capacity: 2,
+    rent: 8500,
+    attachedBathroom: true,
+    ac: false,
+    status: "active",
+  });
+  const [bedA, bedB] = propertyService.getBeds().filter((b) => b.roomId === rm.id);
+  propertyService.updateBuilding({ ...bld, name: "Audit Block Updated" });
+
+  // 2. Admit resident -> claim bedA -> update profile -> transfer to bedB -> checkout -> bedB released
+  const resident = await studentService.admitStudentAtomic(
+    {
+      name: "Meera Nair",
+      phone: "+91 97777 66666",
+      email: "meera@test.com",
+      dob: "2003-01-12",
+      gender: "Female",
+      parentName: "Nair",
+      parentPhone: "+91 97777 55555",
+      parentRelation: "Mother",
+      stage: "Active Resident",
+      status: "Active",
+      aadhaarUploaded: true,
+      collegeIdUploaded: true,
+      agreementUploaded: true,
+      buildingId: bld.id,
+      roomId: rm.id,
+      bedId: bedA.id,
+      rentPlanId: "RP-1",
+      depositPaid: 10000,
+      outstandingBalance: 0,
+    },
+    "Receptionist"
+  );
+  assert.equal(
+    propertyService.getBeds().find((b) => b.id === bedA.id)?.occupiedByStudentId,
+    resident.id
+  );
+
+  // Silent internal balance sync does NOT emit ResidentUpdated
+  const beforeResidentUpdates = auditService
+    .getAuditLogs()
+    .filter((a) => a.action === "ResidentUpdated").length;
+  studentService.updateStudent({ ...resident, outstandingBalance: 4500 }, "System", {
+    skipAudit: true,
+  });
+  assert.equal(
+    auditService.getAuditLogs().filter((a) => a.action === "ResidentUpdated").length,
+    beforeResidentUpdates
+  );
+
+  // Genuine profile edit emits ResidentUpdated
+  studentService.updateStudent({ ...resident, phone: "+91 97777 66667" }, "Owner");
+  assert.equal(
+    auditService.getAuditLogs().filter((a) => a.action === "ResidentUpdated").length,
+    beforeResidentUpdates + 1
+  );
+
+  // Idempotent payment deduplication via clientRequestId
+  const ledger = financeService.createLedger(resident.id, resident.name);
+  await financeService.postManualAdjustment({
+    studentId: resident.id,
+    amount: 8500,
+    type: "Debit",
+    category: "Monthly Rent",
+    createdBy: "Billing",
+  });
+  const reqId = "REQ-PAY-DEDUP-1";
+  const tx1 = await financeService.recordPayment({
+    studentId: resident.id,
+    amount: 3000,
+    mode: "UPI",
+    createdBy: "Receptionist",
+    clientRequestId: reqId,
+  });
+  const tx2 = await financeService.recordPayment({
+    studentId: resident.id,
+    amount: 3000,
+    mode: "UPI",
+    createdBy: "Receptionist",
+    clientRequestId: reqId,
+  });
+  assert.equal(tx1.id, tx2.id, "Repeated clientRequestId must return original transaction");
+  const ledgerAfter = financeService.getLedgers().find((l) => l.id === ledger.id);
+  assert.equal(ledgerAfter?.currentBalance, 5500, "Duplicate retry must not double-credit ledger");
+
+  // Transfer and checkout release beds cleanly
+  await studentService.transferStudentBedAtomic(resident.id, bedB.id, "Receptionist");
+  assert.equal(propertyService.getBeds().find((b) => b.id === bedA.id)?.occupiedByStudentId, null);
+  assert.equal(propertyService.getBeds().find((b) => b.id === bedB.id)?.occupiedByStudentId, resident.id);
+
+  await studentService.checkoutStudentAtomic(resident.id, "End of term", "Receptionist");
+  assert.equal(propertyService.getBeds().find((b) => b.id === bedB.id)?.occupiedByStudentId, null);
+  assert.equal(propertyService.getBeds().find((b) => b.id === bedB.id)?.status, "Available");
+
+  // Document replace + archive audit trail
+  const docItem = await documentService.addDocument({
+    name: "Meera KYC",
+    entityType: "Student",
+    entityId: resident.id,
+    entityName: resident.name,
+    type: "Identity Proof",
+    fileName: "kyc_v1.pdf",
+    fileSize: "1.1 MB",
+    uploadedBy: "Receptionist",
+    tags: ["KYC"],
+  });
+  documentService.replaceDocumentVersion(docItem.id, "kyc_v2.pdf", "1.4 MB", "Receptionist");
+  documentService.archiveDocument(docItem.id, "Receptionist");
+
+  const actions = new Set(auditService.getAuditLogs().map((a) => a.action));
+  assert.equal(actions.has("PropertyUpdated"), true);
+  assert.equal(actions.has("DocumentVersionReplaced"), true);
+  assert.equal(actions.has("DocumentArchived"), true);
+  assert.equal(actions.has("StudentTransferred"), true);
+  assert.equal(actions.has("StudentArchived"), true);
 });

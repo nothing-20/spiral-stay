@@ -17,6 +17,7 @@ import {
   updateDoc,
   deleteDoc,
   writeBatch,
+  runTransaction,
   onSnapshot,
 } from "firebase/firestore";
 import {
@@ -461,6 +462,238 @@ async function run() {
   await deleteDoc(doc(ownerA.db, "hostels", hostelA, "complaints", "CMP-E2E-1"));
   await deleteDoc(doc(ownerA.db, "hostels", hostelA, "staffProfiles", "STF-E2E-1"));
   console.log("✔ Phase 3 Expenses, Maintenance, Staff Profiles & Inventory server rules verified");
+
+  // 7C. Phase 3 Concurrency, Atomic Allocation & Financial Integrity Checks
+  const concBedRefA = doc(ownerA.db, "hostels", hostelA, "beds", "BD-CONC-1");
+  const concBedRefB = doc(ownerA.db, "hostels", hostelA, "beds", "BD-CONC-2");
+  await setDoc(concBedRefA, {
+    id: "BD-CONC-1",
+    roomId: "RM-CONC",
+    bedNumber: "Bed A",
+    status: "Available",
+    occupiedByStudentId: null,
+    hostelId: hostelA,
+  });
+  await setDoc(concBedRefB, {
+    id: "BD-CONC-2",
+    roomId: "RM-CONC",
+    bedNumber: "Bed B",
+    status: "Available",
+    occupiedByStudentId: null,
+    hostelId: hostelA,
+  });
+
+  const claimBedTransaction = async (clientDb, bedId, studentId, studentName) => {
+    const bedRef = doc(clientDb, "hostels", hostelA, "beds", bedId);
+    const stuRef = doc(clientDb, "hostels", hostelA, "students", studentId);
+    await runTransaction(clientDb, async (tx) => {
+      const [bedSnap, stuSnap] = await Promise.all([tx.get(bedRef), tx.get(stuRef)]);
+      if (!bedSnap.exists()) throw new Error("Bed missing");
+      const bedData = bedSnap.data();
+      if (bedData.status !== "Available" || bedData.occupiedByStudentId) {
+        throw new Error(`Bed ${bedId} already allocated`);
+      }
+      if (stuSnap.exists()) throw new Error("Student already exists");
+      tx.set(stuRef, {
+        id: studentId,
+        name: studentName,
+        status: "Active",
+        stage: "Active Resident",
+        bedId,
+        hostelId: hostelA,
+      });
+      tx.update(bedRef, {
+        status: "Occupied",
+        occupiedByStudentId: studentId,
+      });
+    });
+    return studentId;
+  };
+
+  // Race 1: Two clients concurrently attempt to allocate the same Available bed BD-CONC-1
+  const admitRace = await Promise.allSettled([
+    claimBedTransaction(ownerA.db, "BD-CONC-1", "STU-CONC-1", "Concurrent Student 1"),
+    claimBedTransaction(opsA.db, "BD-CONC-1", "STU-CONC-2", "Concurrent Student 2"),
+  ]);
+  const admitWinners = admitRace.filter((r) => r.status === "fulfilled").map((r) => r.value);
+  const admitLosers = admitRace.filter((r) => r.status === "rejected");
+  assert.equal(admitWinners.length, 1, "Expected strictly 1 winner in concurrent bed admission race");
+  assert.equal(admitLosers.length, 1, "Expected strictly 1 aborted contender in concurrent bed admission race");
+
+  const claimedBedSnap = await getDoc(concBedRefA);
+  assert.equal(claimedBedSnap.data().status, "Occupied");
+  assert.equal(claimedBedSnap.data().occupiedByStudentId, admitWinners[0]);
+
+  // Direct non-transactional overwrite of Occupied bed by receptionist MUST be denied by Firestore rules
+  await expectDenied(
+    "ops hijack occupied bed denied",
+    updateDoc(doc(opsA.db, "hostels", hostelA, "beds", "BD-CONC-1"), {
+      status: "Occupied",
+      occupiedByStudentId: "STU-HIJACK",
+    })
+  );
+
+  // Maintenance bed cannot be transitioned directly to Occupied by receptionist
+  const maintBedRef = doc(ownerA.db, "hostels", hostelA, "beds", "BD-MAINT-1");
+  await setDoc(maintBedRef, {
+    id: "BD-MAINT-1",
+    roomId: "RM-CONC",
+    bedNumber: "Bed M",
+    status: "Maintenance",
+    occupiedByStudentId: null,
+    hostelId: hostelA,
+  });
+  await expectDenied(
+    "ops assign maintenance bed straight to occupied denied",
+    updateDoc(maintBedRef, {
+      status: "Occupied",
+      occupiedByStudentId: "STU-CONC-1",
+    })
+  );
+
+  // Race 2: Concurrent transfers targeting the same available bed BD-CONC-2
+  const winnerId = admitWinners[0];
+  const transferStudent = async (clientDb, studentId, targetBedId) => {
+    const stuRef = doc(clientDb, "hostels", hostelA, "students", studentId);
+    const targetRef = doc(clientDb, "hostels", hostelA, "beds", targetBedId);
+    await runTransaction(clientDb, async (tx) => {
+      const [stuSnap, targetSnap] = await Promise.all([tx.get(stuRef), tx.get(targetRef)]);
+      if (!stuSnap.exists() || stuSnap.data().stage === "Archived") {
+        throw new Error("Student ineligible");
+      }
+      const oldBedId = stuSnap.data().bedId;
+      const oldRef = oldBedId ? doc(clientDb, "hostels", hostelA, "beds", oldBedId) : null;
+      const oldSnap = oldRef ? await tx.get(oldRef) : null;
+
+      const tData = targetSnap.data();
+      if (!targetSnap.exists() || tData.status !== "Available" || tData.occupiedByStudentId) {
+        throw new Error("Target bed already occupied");
+      }
+      tx.update(stuRef, { bedId: targetBedId });
+      tx.update(targetRef, { status: "Occupied", occupiedByStudentId: studentId });
+      if (oldRef && oldSnap?.exists() && oldSnap.data().occupiedByStudentId === studentId) {
+        tx.update(oldRef, { status: "Available", occupiedByStudentId: null });
+      }
+    });
+    return studentId;
+  };
+
+  const transferRace = await Promise.allSettled([
+    transferStudent(ownerA.db, winnerId, "BD-CONC-2"),
+    transferStudent(opsA.db, "STU-LIVE-1", "BD-CONC-2"),
+  ]);
+  const transferWinners = transferRace.filter((r) => r.status === "fulfilled").map((r) => r.value);
+  const transferLosers = transferRace.filter((r) => r.status === "rejected");
+  assert.equal(transferWinners.length, 1, "Expected 1 winner in concurrent transfer race");
+  assert.equal(transferLosers.length, 1, "Expected 1 aborted transfer contender");
+
+  // Checkout releases bed immediately and allows fresh allocation
+  const transferWinnerId = transferWinners[0];
+  await runTransaction(opsA.db, async (tx) => {
+    const stuRef = doc(opsA.db, "hostels", hostelA, "students", transferWinnerId);
+    const bedRef = doc(opsA.db, "hostels", hostelA, "beds", "BD-CONC-2");
+    const [stuSnap, bedSnap] = await Promise.all([tx.get(stuRef), tx.get(bedRef)]);
+    assert.equal(stuSnap.exists(), true);
+    assert.equal(bedSnap.data().occupiedByStudentId, transferWinnerId);
+    tx.update(stuRef, { stage: "Archived", status: "Inactive" });
+    tx.update(bedRef, { status: "Available", occupiedByStudentId: null });
+  });
+  await claimBedTransaction(ownerA.db, "BD-CONC-2", "STU-REALLOC-1", "Reallocated Resident");
+  const reallocBed = await getDoc(concBedRefB);
+  assert.equal(reallocBed.data().occupiedByStudentId, "STU-REALLOC-1");
+  console.log("✔ Concurrent bed admission, transfer race, hijack block & checkout reallocation verified");
+
+  // Financial Integrity: Ledger balance tampering blocked + Concurrent atomic payments yield exact sum
+  const concLedgerRef = doc(ownerA.db, "hostels", hostelA, "ledgers", "LDG-CONC");
+  await setDoc(concLedgerRef, {
+    id: "LDG-CONC",
+    studentId: "STU-REALLOC-1",
+    studentName: "Reallocated Resident",
+    currentBalance: 9500,
+    status: "Active",
+    hostelId: hostelA,
+  });
+
+  // Receptionist cannot directly tamper with currentBalance without an atomic Credit transaction
+  await expectDenied(
+    "ops direct ledger balance tamper denied",
+    updateDoc(doc(opsA.db, "hostels", hostelA, "ledgers", "LDG-CONC"), { currentBalance: 0 })
+  );
+  // Receptionist cannot close a ledger while currentBalance > 0
+  await expectDenied(
+    "ops close nonzero ledger denied",
+    updateDoc(doc(opsA.db, "hostels", hostelA, "ledgers", "LDG-CONC"), { status: "Closed" })
+  );
+
+  // Receptionist cannot manipulate arithmetic inside a paired transaction + ledger update
+  await expectDenied(
+    "ops wrong arithmetic in ledger payment update denied",
+    runTransaction(opsA.db, async (tx) => {
+      const lRef = doc(opsA.db, "hostels", hostelA, "ledgers", "LDG-CONC");
+      const tRef = doc(opsA.db, "hostels", hostelA, "transactions", "TXN-BAD-MATH");
+      await tx.get(lRef);
+      tx.set(tRef, {
+        id: "TXN-BAD-MATH",
+        ledgerId: "LDG-CONC",
+        studentId: "STU-REALLOC-1",
+        type: "Credit",
+        category: "Monthly Rent",
+        amount: 1000,
+        status: "Cleared",
+        verificationSource: "manual",
+        gatewayVerified: false,
+        createdByUid: opsAUid,
+        hostelId: hostelA,
+        timestamp: now,
+      });
+      tx.update(lRef, {
+        currentBalance: 100, // tampered! should be 8500
+        lastTransactionId: "TXN-BAD-MATH",
+      });
+    })
+  );
+
+  // Concurrent payments of ₹3,000 (Owner) and ₹2,000 (Receptionist) must serialize with zero lost updates -> 4500
+  const postAtomicRentPayment = async (clientDb, txId, amount, actorUid) => {
+    const lRef = doc(clientDb, "hostels", hostelA, "ledgers", "LDG-CONC");
+    const tRef = doc(clientDb, "hostels", hostelA, "transactions", txId);
+    await runTransaction(clientDb, async (tx) => {
+      const [lSnap, tSnap] = await Promise.all([tx.get(lRef), tx.get(tRef)]);
+      if (tSnap.exists()) return;
+      const oldBal = lSnap.data().currentBalance;
+      const nextBal = Math.max(0, oldBal - amount);
+      tx.set(tRef, {
+        id: txId,
+        ledgerId: "LDG-CONC",
+        studentId: "STU-REALLOC-1",
+        type: "Credit",
+        category: "Monthly Rent",
+        amount,
+        status: "Cleared",
+        verificationSource: "manual",
+        gatewayVerified: false,
+        createdByUid: actorUid,
+        hostelId: hostelA,
+        timestamp: now,
+      });
+      tx.update(lRef, {
+        currentBalance: nextBal,
+        lastTransactionId: txId,
+      });
+    });
+  };
+
+  await Promise.all([
+    postAtomicRentPayment(ownerA.db, "TXN-CONC-3000", 3000, ownerAUid),
+    postAtomicRentPayment(opsA.db, "TXN-CONC-2000", 2000, opsAUid),
+  ]);
+  const afterPaymentsSnap = await getDoc(concLedgerRef);
+  assert.equal(
+    afterPaymentsSnap.data().currentBalance,
+    4500,
+    "Expected zero lost updates across concurrent atomic payments (9500 - 3000 - 2000 = 4500)"
+  );
+  console.log("✔ Concurrent atomic payments (₹3,000 + ₹2,000 => ₹4,500) & ledger tamper rules verified");
 
   // 8. Live disabled-account enforcement & cross-account logout isolation
   await updateDoc(doc(ownerA.db, "users", opsAUid), { status: "disabled" });
