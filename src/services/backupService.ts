@@ -50,6 +50,9 @@ const PRE_RESTORE_SNAPSHOT_KEY = "hostelos_pre_restore_snapshot";
 const RESTORE_CHECKPOINT_PREFIX = "hostelos_restore_checkpoint_";
 const APPEND_ONLY_COLLECTIONS = new Set<SyncedCollectionName>([
   "transactions",
+  "payments",
+  "refunds",
+  "paymentReminders",
   "events",
   "automationLogs",
   "consumptionLogs",
@@ -301,7 +304,7 @@ export const backupService = {
     for (const [colName, key] of Object.entries(COLLECTION_CACHE_MAP) as Array<
       [SyncedCollectionName, string]
     >) {
-      if (colName === "hostels" || colName === "auditLogs") continue;
+      if (colName === "hostels" || colName === "auditLogs" || colName === "gatewaySettlements") continue;
       const records = bundle.collections[colName];
       if (!Array.isArray(records)) continue;
 

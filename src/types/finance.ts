@@ -26,8 +26,14 @@ export interface Transaction {
   createdBy: string;
   createdByUid?: string;
   clientRequestId?: string;
-  verificationSource?: "manual";
-  gatewayVerified?: false;
+  invoiceId?: string;
+  referenceNumber?: string;
+  verificationSource?: "manual" | "manual_cash" | "manual_upi_verified" | "gateway_webhook";
+  gatewayVerified?: boolean;
+  gatewayProvider?: "razorpay" | "cashfree";
+  gatewayOrderId?: string;
+  gatewayPaymentId?: string;
+  webhookVerifiedAt?: string;
   workflowRef?: string;
   eventRef?: string;
   notes?: string;

@@ -49,6 +49,14 @@ export const COLLECTION_CACHE_MAP = {
   expenses: "hostelos_db_expenses",
   complaints: "hostelos_db_complaints",
   staffProfiles: "hostelos_db_staff_profiles",
+  invoices: "hostelos_db_invoices",
+  paymentLinks: "hostelos_db_payment_links",
+  paymentOrders: "hostelos_db_payment_orders",
+  payments: "hostelos_db_payments",
+  refunds: "hostelos_db_refunds",
+  paymentReminders: "hostelos_db_payment_reminders",
+  paymentCommitments: "hostelos_db_payment_commitments",
+  gatewaySettlements: "hostelos_db_gateway_settlements",
 } as const;
 
 export type SyncedCollectionName = keyof typeof COLLECTION_CACHE_MAP;
@@ -57,6 +65,7 @@ export const SINGLETON_CACHE_MAP = {
   settings: "hostelos_db_settings",
   customizations: "hostelos_customization",
   docTypes: "hostelos_db_dms_types",
+  paymentSettings: "hostelos_db_payment_settings",
 } as const;
 
 export type SingletonName = keyof typeof SINGLETON_CACHE_MAP;
@@ -92,6 +101,15 @@ const NOTIFY_MAP: Partial<Record<SyncedCollectionName | SingletonName, string[]>
   settings: ["hostelos_settings_updated", "hostelos_event_published"],
   automationRules: ["hostelos_automation_executed", "hostelos_event_published"],
   automationLogs: ["hostelos_automation_executed", "hostelos_event_published"],
+  invoices: ["hostelos_payments_updated", "hostelos_event_published"],
+  paymentLinks: ["hostelos_payments_updated"],
+  paymentOrders: ["hostelos_payments_updated"],
+  payments: ["hostelos_payments_updated", "hostelos_event_published"],
+  refunds: ["hostelos_payments_updated", "hostelos_event_published"],
+  paymentReminders: ["hostelos_payments_updated"],
+  paymentCommitments: ["hostelos_payments_updated"],
+  gatewaySettlements: ["hostelos_payments_updated"],
+  paymentSettings: ["hostelos_payments_updated", "hostelos_settings_updated"],
 };
 
 let activeHostelId: string | null = null;
@@ -286,11 +304,12 @@ export const cloudSyncService = {
       );
     }
 
-    // 3. Singleton documents (settings/main, customizations/main, settings/docTypes)
+    // 3. Singleton documents (settings/main, customizations/main, settings/docTypes, paymentSettings/main)
     const singletonPaths: Array<{ name: SingletonName; segments: [string, string] }> = [
       { name: "settings", segments: ["settings", "main"] },
       { name: "customizations", segments: ["customizations", "main"] },
       { name: "docTypes", segments: ["settings", "docTypes"] },
+      { name: "paymentSettings", segments: ["paymentSettings", "main"] },
     ];
 
     for (const s of singletonPaths) {
@@ -438,7 +457,9 @@ export const cloudSyncService = {
         ? ["settings", "main"]
         : name === "customizations"
           ? ["customizations", "main"]
-          : ["settings", "docTypes"];
+          : name === "paymentSettings"
+            ? ["paymentSettings", "main"]
+            : ["settings", "docTypes"];
 
     updateStatus({
       pendingWrites: statusState.pendingWrites + 1,

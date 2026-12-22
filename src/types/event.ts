@@ -19,12 +19,18 @@ export type HostelEventType =
   // Visitor events
   | "VisitorCheckedIn"
   | "VisitorCheckedOut"
-  // Financial ledger events
+  // Financial ledger & Smart Payments events
   | "LedgerCreated"
   | "DepositCollected"
   | "DepositRefunded"
   | "LateFeeApplied"
   | "LedgerClosed"
+  | "InvoiceGenerated"
+  | "PaymentLinkCreated"
+  | "PaymentVerified"
+  | "RefundProcessed"
+  | "PromiseRecorded"
+  | "ReminderDispatched"
   // Kitchen & Inventory events
   | "PurchaseCompleted"
   | "InventoryConsumed"

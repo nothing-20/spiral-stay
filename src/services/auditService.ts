@@ -27,12 +27,24 @@ export type AuditAction =
   | "ComplaintCreated"
   | "ComplaintUpdated"
   | "ComplaintResolved"
-  | "ResidentUpdated";
+  | "ResidentUpdated"
+  | "InvoiceGenerated"
+  | "InvoiceUpdated"
+  | "InvoiceCancelled"
+  | "PaymentLinkCreated"
+  | "PaymentLinkRevoked"
+  | "PaymentRecorded"
+  | "PaymentGatewayVerified"
+  | "RefundProcessed"
+  | "PromiseRecorded"
+  | "PromiseUpdated"
+  | "ReminderDispatched"
+  | "PaymentSettingsUpdated";
 
 export interface AuditLogEntry {
   id: string;
   action: AuditAction;
-  module: "finance" | "student" | "property" | "documents" | "settings" | "staff" | "backup" | "migration" | "maintenance";
+  module: "finance" | "student" | "property" | "documents" | "settings" | "staff" | "backup" | "migration" | "maintenance" | "payments";
   entityId: string;
   summary: string;
   actorUid: string;
