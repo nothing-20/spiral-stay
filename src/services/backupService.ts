@@ -28,6 +28,7 @@ export interface HostelBackupBundle {
   settings: Record<string, unknown> | null;
   customizations: Record<string, unknown> | null;
   docTypes: string[];
+  aiCallingSettings?: Record<string, unknown> | null;
   staffMembers?: Array<Partial<UserProfile>>;
   invites?: StaffInvite[];
   externalStorageManifest?: ExternalStorageAssetRef[];
@@ -53,6 +54,7 @@ const APPEND_ONLY_COLLECTIONS = new Set<SyncedCollectionName>([
   "payments",
   "refunds",
   "paymentReminders",
+  "aiCallLogs",
   "events",
   "automationLogs",
   "consumptionLogs",
@@ -181,6 +183,7 @@ export const backupService = {
       settings: safeParseObject(SINGLETON_CACHE_MAP.settings),
       customizations: safeParseObject(SINGLETON_CACHE_MAP.customizations),
       docTypes,
+      aiCallingSettings: safeParseObject(SINGLETON_CACHE_MAP.aiCallingSettings),
       staffMembers:
         staffExtras?.staffMembers ??
         safeParseArray("hostelos_mock_accounts").map((u) => ({

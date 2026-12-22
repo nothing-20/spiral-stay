@@ -41,6 +41,7 @@ import {
   PlusCircle,
   Wrench,
   BarChart3,
+  PhoneCall,
 } from "lucide-react";
 
 interface Notification {
@@ -617,6 +618,19 @@ export const DashboardLayout: React.FC = () => {
             </div>
             <span className="font-semibold text-xs text-foreground group-hover:text-primary">Maintenance</span>
             <span className="text-[10px] text-muted-foreground mt-0.5">Tickets & SLA repairs</span>
+          </Link>
+
+          {/* Tile 5b: Multilingual AI Calling */}
+          <Link
+            to="/dashboard/owner/ai-calling"
+            onClick={() => setIsMoreSheetOpen(false)}
+            className="flex flex-col items-start p-3.5 rounded-2xl bg-neutral-100/70 dark:bg-neutral-800/60 hover:bg-primary/10 border border-border/60 transition-all group"
+          >
+            <div className="p-2 rounded-xl bg-indigo-500/10 text-indigo-600 mb-2">
+              <PhoneCall className="h-5 w-5" />
+            </div>
+            <span className="font-semibold text-xs text-foreground group-hover:text-primary">AI Calling</span>
+            <span className="text-[10px] text-muted-foreground mt-0.5">Telugu, Hindi & English</span>
           </Link>
 
           {/* Tile 6: Staff & Team */}

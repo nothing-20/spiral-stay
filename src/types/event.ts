@@ -31,6 +31,11 @@ export type HostelEventType =
   | "RefundProcessed"
   | "PromiseRecorded"
   | "ReminderDispatched"
+  // AI Calling events
+  | "AICallCompleted"
+  | "AICallEscalated"
+  | "AICallbackRequested"
+  | "AICallSettingsUpdated"
   // Kitchen & Inventory events
   | "PurchaseCompleted"
   | "InventoryConsumed"

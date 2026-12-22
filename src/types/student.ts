@@ -42,6 +42,9 @@ export interface Student {
     optOutReminders?: boolean;
     preferredChannel?: "whatsapp" | "email" | "sms";
     whatsappOptIn?: boolean;
+    aiCallConsent?: boolean;
+    aiCallOptOut?: boolean;
+    preferredCallLanguage?: "en" | "te" | "hi";
   };
 
   // Documents checklists

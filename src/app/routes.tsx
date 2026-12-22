@@ -16,6 +16,7 @@ import { StudentDirectory } from "../pages/StudentDirectory";
 import { EventConsole } from "../pages/EventConsole";
 import { FinanceConsole } from "../pages/FinanceConsole";
 import { SmartRentConsole } from "../pages/SmartRentConsole";
+import { AiCallingConsole } from "../pages/AiCallingConsole";
 import { PublicPaymentPage } from "../pages/PublicPaymentPage";
 import { KitchenConsole } from "../pages/KitchenConsole";
 import { AutomationConsole } from "../pages/AutomationConsole";
@@ -147,6 +148,10 @@ export const router = createBrowserRouter([
               {
                 path: "owner/rent-collection",
                 element: <SmartRentConsole />,
+              },
+              {
+                path: "owner/ai-calling",
+                element: <AiCallingConsole />,
               },
               {
                 path: "owner/rooms",

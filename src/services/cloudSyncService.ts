@@ -57,6 +57,8 @@ export const COLLECTION_CACHE_MAP = {
   paymentReminders: "hostelos_db_payment_reminders",
   paymentCommitments: "hostelos_db_payment_commitments",
   gatewaySettlements: "hostelos_db_gateway_settlements",
+  aiCallLogs: "hostelos_db_ai_call_logs",
+  aiCallbackRequests: "hostelos_db_ai_callback_requests",
 } as const;
 
 export type SyncedCollectionName = keyof typeof COLLECTION_CACHE_MAP;
@@ -66,6 +68,7 @@ export const SINGLETON_CACHE_MAP = {
   customizations: "hostelos_customization",
   docTypes: "hostelos_db_dms_types",
   paymentSettings: "hostelos_db_payment_settings",
+  aiCallingSettings: "hostelos_db_ai_calling_settings",
 } as const;
 
 export type SingletonName = keyof typeof SINGLETON_CACHE_MAP;
@@ -110,6 +113,9 @@ const NOTIFY_MAP: Partial<Record<SyncedCollectionName | SingletonName, string[]>
   paymentCommitments: ["hostelos_payments_updated"],
   gatewaySettlements: ["hostelos_payments_updated"],
   paymentSettings: ["hostelos_payments_updated", "hostelos_settings_updated"],
+  aiCallLogs: ["hostelos_ai_calling_updated", "hostelos_event_published"],
+  aiCallbackRequests: ["hostelos_ai_calling_updated", "hostelos_event_published"],
+  aiCallingSettings: ["hostelos_ai_calling_updated", "hostelos_settings_updated"],
 };
 
 let activeHostelId: string | null = null;
@@ -310,6 +316,7 @@ export const cloudSyncService = {
       { name: "customizations", segments: ["customizations", "main"] },
       { name: "docTypes", segments: ["settings", "docTypes"] },
       { name: "paymentSettings", segments: ["paymentSettings", "main"] },
+      { name: "aiCallingSettings", segments: ["aiCallingSettings", "main"] },
     ];
 
     for (const s of singletonPaths) {
@@ -459,7 +466,9 @@ export const cloudSyncService = {
           ? ["customizations", "main"]
           : name === "paymentSettings"
             ? ["paymentSettings", "main"]
-            : ["settings", "docTypes"];
+            : name === "aiCallingSettings"
+              ? ["aiCallingSettings", "main"]
+              : ["settings", "docTypes"];
 
     updateStatus({
       pendingWrites: statusState.pendingWrites + 1,

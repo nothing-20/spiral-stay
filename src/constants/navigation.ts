@@ -3,6 +3,7 @@ import {
   Users,
   IndianRupee,
   CreditCard,
+  PhoneCall,
   BedDouble,
   Settings,
   Activity,
@@ -65,6 +66,12 @@ export const navigationItems: NavItem[] = [
     title: "Smart Rent & Links",
     path: "/dashboard/owner/rent-collection",
     icon: CreditCard,
+    roles: ["owner", "operations", "super_admin"],
+  },
+  {
+    title: "AI Calling",
+    path: "/dashboard/owner/ai-calling",
+    icon: PhoneCall,
     roles: ["owner", "operations", "super_admin"],
   },
   {
