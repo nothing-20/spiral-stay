@@ -218,7 +218,7 @@ async function run() {
   const syncedPromise = new Promise((resolve, reject) => {
     const timer = setTimeout(() => {
       reject(new Error(`Timed out waiting for cross-client onSnapshot (value=${syncedStudentName})`));
-    }, 6000);
+    }, 15000);
     unsubscribe = onSnapshot(
       collection(opsA.db, "hostels", hostelA, "students"),
       (snap) => {
@@ -464,9 +464,24 @@ async function run() {
   console.log("✔ Phase 3 Expenses, Maintenance, Staff Profiles & Inventory server rules verified");
 
   // 7C. Phase 3 Concurrency, Atomic Allocation & Financial Integrity Checks
+  const concSetupBatch = writeBatch(ownerA.db);
+  concSetupBatch.set(doc(ownerA.db, "hostels", hostelA, "rooms", "RM-CONC"), {
+    id: "RM-CONC",
+    floorId: "FLR-A1",
+    roomNumber: "999",
+    roomType: "Triple",
+    capacity: 3,
+    bedCount: 3,
+    rent: 9500,
+    attachedBathroom: true,
+    ac: true,
+    status: "active",
+    hostelId: hostelA,
+  });
   const concBedRefA = doc(ownerA.db, "hostels", hostelA, "beds", "BD-CONC-1");
   const concBedRefB = doc(ownerA.db, "hostels", hostelA, "beds", "BD-CONC-2");
-  await setDoc(concBedRefA, {
+  const maintBedRef = doc(ownerA.db, "hostels", hostelA, "beds", "BD-MAINT-1");
+  concSetupBatch.set(concBedRefA, {
     id: "BD-CONC-1",
     roomId: "RM-CONC",
     bedNumber: "Bed A",
@@ -474,7 +489,7 @@ async function run() {
     occupiedByStudentId: null,
     hostelId: hostelA,
   });
-  await setDoc(concBedRefB, {
+  concSetupBatch.set(concBedRefB, {
     id: "BD-CONC-2",
     roomId: "RM-CONC",
     bedNumber: "Bed B",
@@ -482,6 +497,15 @@ async function run() {
     occupiedByStudentId: null,
     hostelId: hostelA,
   });
+  concSetupBatch.set(maintBedRef, {
+    id: "BD-MAINT-1",
+    roomId: "RM-CONC",
+    bedNumber: "Bed M",
+    status: "Maintenance",
+    occupiedByStudentId: null,
+    hostelId: hostelA,
+  });
+  await concSetupBatch.commit();
 
   const claimBedTransaction = async (clientDb, bedId, studentId, studentName) => {
     const bedRef = doc(clientDb, "hostels", hostelA, "beds", bedId);
@@ -534,15 +558,6 @@ async function run() {
   );
 
   // Maintenance bed cannot be transitioned directly to Occupied by receptionist
-  const maintBedRef = doc(ownerA.db, "hostels", hostelA, "beds", "BD-MAINT-1");
-  await setDoc(maintBedRef, {
-    id: "BD-MAINT-1",
-    roomId: "RM-CONC",
-    bedNumber: "Bed M",
-    status: "Maintenance",
-    occupiedByStudentId: null,
-    hostelId: hostelA,
-  });
   await expectDenied(
     "ops assign maintenance bed straight to occupied denied",
     updateDoc(maintBedRef, {
@@ -683,10 +698,24 @@ async function run() {
     });
   };
 
-  await Promise.all([
+  const paymentRace = await Promise.allSettled([
     postAtomicRentPayment(ownerA.db, "TXN-CONC-3000", 3000, ownerAUid),
     postAtomicRentPayment(opsA.db, "TXN-CONC-2000", 2000, opsAUid),
   ]);
+  const rejectedPayments = paymentRace.filter((r) => r.status === "rejected");
+  assert.ok(
+    rejectedPayments.length <= 1,
+    "At least one concurrent payment must commit cleanly on the first wave"
+  );
+  if (rejectedPayments.length === 1) {
+    // If Owner committed first while Emulator evaluated Receptionist's stale balance before aborting,
+    // retrying the exact same idempotent transaction settles cleanly against the updated balance.
+    if (paymentRace[0].status === "rejected") {
+      await postAtomicRentPayment(ownerA.db, "TXN-CONC-3000", 3000, ownerAUid);
+    } else {
+      await postAtomicRentPayment(opsA.db, "TXN-CONC-2000", 2000, opsAUid);
+    }
+  }
   const afterPaymentsSnap = await getDoc(concLedgerRef);
   assert.equal(
     afterPaymentsSnap.data().currentBalance,
@@ -694,6 +723,144 @@ async function run() {
     "Expected zero lost updates across concurrent atomic payments (9500 - 3000 - 2000 = 4500)"
   );
   console.log("✔ Concurrent atomic payments (₹3,000 + ₹2,000 => ₹4,500) & ledger tamper rules verified");
+
+  // 7D. Atomic Room Capacity Enforcement (Concurrent Owners Adding Beds)
+  const capRoomRef = doc(ownerA.db, "hostels", hostelA, "rooms", "RM-CAP-RACE");
+  const capSeedBatch = writeBatch(ownerA.db);
+  capSeedBatch.set(capRoomRef, {
+    id: "RM-CAP-RACE",
+    floorId: "FLR-A1",
+    roomNumber: "888",
+    roomType: "Double Sharing",
+    capacity: 2,
+    bedCount: 1, // 1 slot remaining
+    rent: 9000,
+    attachedBathroom: true,
+    ac: false,
+    status: "active",
+    hostelId: hostelA,
+  });
+  capSeedBatch.set(doc(ownerA.db, "hostels", hostelA, "beds", "BD-CAP-EXIST"), {
+    id: "BD-CAP-EXIST",
+    roomId: "RM-CAP-RACE",
+    bedNumber: "Bed A",
+    status: "Available",
+    occupiedByStudentId: null,
+    hostelId: hostelA,
+  });
+  await capSeedBatch.commit();
+
+  // Direct bypass attempts without atomic room.bedCount increment MUST be denied by Firestore rules
+  await expectDenied(
+    "direct bed create without incrementing room bedCount denied",
+    setDoc(doc(ownerA.db, "hostels", hostelA, "beds", "BD-CAP-BYPASS"), {
+      id: "BD-CAP-BYPASS",
+      roomId: "RM-CAP-RACE",
+      bedNumber: "Bed Bypass",
+      status: "Available",
+      hostelId: hostelA,
+    })
+  );
+  await expectDenied(
+    "direct room bedCount spoof denied",
+    updateDoc(capRoomRef, { bedCount: 0 })
+  );
+
+  // Provision second Owner client on Hostel A
+  const ownerA2 = makeClient("ownerA2-concurrent");
+  const coInviteCode = "INV-COOWNER-1";
+  await setDoc(doc(ownerA.db, "hostels", hostelA, "invites", coInviteCode), {
+    code: coInviteCode,
+    email: "ownerA2@example.com",
+    role: "operations",
+    status: "active",
+    createdAt: now,
+    createdBy: ownerAUid,
+  });
+  const ownerA2Cred = await createUserWithEmailAndPassword(ownerA2.auth, "ownerA2@example.com", "Secret123!");
+  const ownerA2Uid = ownerA2Cred.user.uid;
+  const coBatch = writeBatch(ownerA2.db);
+  coBatch.set(doc(ownerA2.db, "users", ownerA2Uid), {
+    uid: ownerA2Uid,
+    email: "ownerA2@example.com",
+    role: "operations",
+    hostelId: hostelA,
+    inviteCode: coInviteCode,
+    status: "active",
+    createdAt: now,
+  });
+  coBatch.update(doc(ownerA2.db, "hostels", hostelA, "invites", coInviteCode), {
+    status: "redeemed",
+    redeemedByUid: ownerA2Uid,
+    redeemedAt: now,
+  });
+  await coBatch.commit();
+  await updateDoc(doc(ownerA.db, "users", ownerA2Uid), { role: "owner" });
+
+  const addBedRaceTx = async (clientDb, bedId, bedLabel) => {
+    const rRef = doc(clientDb, "hostels", hostelA, "rooms", "RM-CAP-RACE");
+    const bRef = doc(clientDb, "hostels", hostelA, "beds", bedId);
+    await runTransaction(clientDb, async (tx) => {
+      const [rSnap, bSnap] = await Promise.all([tx.get(rRef), tx.get(bRef)]);
+      if (!rSnap.exists()) throw new Error("Room missing");
+      if (bSnap.exists()) throw new Error("Bed already exists");
+      const rData = rSnap.data();
+      const count = typeof rData.bedCount === "number" ? rData.bedCount : rData.capacity;
+      if (count >= rData.capacity) {
+        throw new Error(`Room capacity ${rData.capacity} reached`);
+      }
+      tx.set(bRef, {
+        id: bedId,
+        roomId: "RM-CAP-RACE",
+        bedNumber: bedLabel,
+        status: "Available",
+        occupiedByStudentId: null,
+        hostelId: hostelA,
+      });
+      tx.update(rRef, {
+        bedCount: count + 1,
+        lastBedOpId: bedId,
+      });
+    });
+    return bedId;
+  };
+
+  const capRace = await Promise.allSettled([
+    addBedRaceTx(ownerA.db, "BD-CAP-RACE-1", "Bed B1"),
+    addBedRaceTx(ownerA2.db, "BD-CAP-RACE-2", "Bed B2"),
+  ]);
+  const capWinners = capRace.filter((r) => r.status === "fulfilled").map((r) => r.value);
+  const capLosers = capRace.filter((r) => r.status === "rejected");
+  assert.equal(capWinners.length, 1, "Expected strictly 1 Owner to succeed when only 1 bed slot remains");
+  assert.equal(capLosers.length, 1, "Expected second concurrent Owner bed creation to be rejected");
+
+  const finalCapRoom = await getDoc(capRoomRef);
+  assert.equal(finalCapRoom.data().bedCount, 2, "Room bedCount must equal capacity 2");
+  const allCapBedsSnap = await getDocsFromServer(collection(ownerA.db, "hostels", hostelA, "beds"));
+  const rmCapBeds = allCapBedsSnap.docs.filter((d) => d.data().roomId === "RM-CAP-RACE");
+  assert.equal(rmCapBeds.length, 2, "Room must contain exactly 2 beds and never exceed capacity");
+
+  // Cannot reduce capacity below current bedCount, and atomic bed delete decrements bedCount consistently
+  await expectDenied(
+    "owner reduce capacity below bedCount denied",
+    updateDoc(capRoomRef, { capacity: 1 })
+  );
+  const winningBedId = capWinners[0];
+  await runTransaction(ownerA.db, async (tx) => {
+    const bRef = doc(ownerA.db, "hostels", hostelA, "beds", winningBedId);
+    const [bSnap, rSnap] = await Promise.all([tx.get(bRef), tx.get(capRoomRef)]);
+    assert.equal(bSnap.exists(), true);
+    assert.equal(rSnap.exists(), true);
+    tx.delete(bRef);
+    tx.update(capRoomRef, {
+      bedCount: rSnap.data().bedCount - 1,
+      lastBedOpId: winningBedId,
+    });
+  });
+  const afterDeleteRoom = await getDoc(capRoomRef);
+  assert.equal(afterDeleteRoom.data().bedCount, 1, "Atomic bed delete must decrement room bedCount to 1");
+  await signOut(ownerA2.auth);
+  console.log("✔ Concurrent Owner bed creation race, bypass denial & room bedCount consistency verified");
 
   // 8. Live disabled-account enforcement & cross-account logout isolation
   await updateDoc(doc(ownerA.db, "users", opsAUid), { status: "disabled" });

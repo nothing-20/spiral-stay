@@ -9,6 +9,7 @@ import { maintenanceService, isComplaintOverdue } from "../src/services/maintena
 import { staffService } from "../src/services/staffService";
 import { auditService } from "../src/services/auditService";
 import { documentService } from "../src/services/documentService";
+import { createPaymentRequestController } from "../src/utils/paymentRequestKey";
 
 test("Phase 3 navigation preserves Owner-only reports & shares Maintenance/Staff cleanly", () => {
   const reportsNav = navigationItems.find((n) => n.path === "/dashboard/owner/reports");
@@ -390,4 +391,132 @@ test("Audit completeness, idempotent clientRequestId payment deduplication & occ
   assert.equal(actions.has("DocumentArchived"), true);
   assert.equal(actions.has("StudentTransferred"), true);
   assert.equal(actions.has("StudentArchived"), true);
+});
+
+test("UI payment request controller prevents double-clicks, reuses clientRequestId on retry, and rotates on new payments", async () => {
+  localStorage.clear();
+
+  const rm = propertyService.addRoom({
+    floorId: "FLR-IDEM",
+    roomNumber: "606",
+    roomType: "Double",
+    capacity: 2,
+    bedCount: 1,
+    rent: 9000,
+    attachedBathroom: true,
+    ac: false,
+    status: "active",
+  });
+  // Verify bedCount increments/decrements via addBedAtomic / deleteBedAtomic
+  const extraBed = await propertyService.addBedAtomic({
+    roomId: rm.id,
+    bedNumber: "Bed B",
+    status: "Available",
+  });
+  assert.equal(propertyService.getRooms().find((r) => r.id === rm.id)?.bedCount, 2);
+  await assert.rejects(
+    () => propertyService.addBedAtomic({ roomId: rm.id, bedNumber: "Bed C", status: "Available" }),
+    /reached its capacity/
+  );
+  await assert.rejects(
+    () => propertyService.updateRoomAtomic({ ...rm, capacity: 1 }),
+    /below 2 allocated bed/
+  );
+  await propertyService.deleteBedAtomic(extraBed.id);
+  assert.equal(propertyService.getRooms().find((r) => r.id === rm.id)?.bedCount, 1);
+
+  const [bedA] = propertyService.getBeds().filter((b) => b.roomId === rm.id);
+  const stu = await studentService.admitStudentAtomic(
+    {
+      name: "Karthik Rao",
+      phone: "+91 96666 55555",
+      email: "karthik@test.com",
+      dob: "2002-09-10",
+      gender: "Male",
+      parentName: "Rao",
+      parentPhone: "+91 96666 44444",
+      parentRelation: "Father",
+      stage: "Active Resident",
+      status: "Active",
+      aadhaarUploaded: true,
+      collegeIdUploaded: true,
+      agreementUploaded: true,
+      buildingId: "BLD-IDEM",
+      roomId: rm.id,
+      bedId: bedA.id,
+      rentPlanId: "RP-1",
+      depositPaid: 10000,
+      outstandingBalance: 0,
+    },
+    "Receptionist"
+  );
+  financeService.createLedger(stu.id, stu.name);
+  await financeService.postManualAdjustment({
+    studentId: stu.id,
+    amount: 9000,
+    type: "Debit",
+    category: "Monthly Rent",
+    createdBy: "Billing",
+  });
+
+  // Payment controller lifecycle
+  const ctrl = createPaymentRequestController("PAY");
+  const firstId = ctrl.beginNew();
+
+  // 1. Double-click while in flight returns null and creates only one transaction
+  const inFlightReq = ctrl.tryBeginSubmit();
+  assert.equal(inFlightReq, firstId);
+  assert.equal(ctrl.tryBeginSubmit(), null, "Double-click during active submission must be blocked");
+
+  // Simulate network failure/interruption -> retry must reuse the EXACT same ID
+  ctrl.markFailed();
+  assert.equal(ctrl.getCurrentId(), firstId, "Failed submission must preserve clientRequestId for retry");
+  const retryReqId = ctrl.tryBeginSubmit();
+  assert.equal(retryReqId, firstId, "Retry must send identical clientRequestId");
+
+  // Even if first attempt had succeeded remotely before timeout, retry produces zero duplicate transactions
+  const pay1 = await financeService.recordPayment({
+    studentId: stu.id,
+    amount: 4000,
+    mode: "UPI",
+    createdBy: "Owner Mobile",
+    clientRequestId: retryReqId!,
+  });
+  ctrl.markFailed(); // suppose another transient hiccup happened before UI closed
+  const retryAgainId = ctrl.tryBeginSubmit();
+  assert.equal(retryAgainId, firstId);
+  const pay1Retry = await financeService.recordPayment({
+    studentId: stu.id,
+    amount: 4000,
+    mode: "UPI",
+    createdBy: "Owner Mobile",
+    clientRequestId: retryAgainId!,
+  });
+  ctrl.markSucceeded();
+  assert.equal(pay1.id, pay1Retry.id, "Retry must not duplicate transaction");
+  assert.equal(
+    financeService.getLedgerByStudent(stu.id)?.currentBalance,
+    5000,
+    "Ledger balance must reflect single ₹4,000 credit (9000 - 4000 = 5000)"
+  );
+
+  // 2. Genuinely new payment action generates a new distinct clientRequestId
+  const secondId = ctrl.beginNew();
+  assert.notEqual(secondId, firstId, "New intentional payment must generate a new clientRequestId");
+  const submitSecondId = ctrl.tryBeginSubmit();
+  assert.equal(submitSecondId, secondId);
+  const pay2 = await financeService.recordPayment({
+    studentId: stu.id,
+    amount: 2000,
+    mode: "Cash",
+    createdBy: "Owner Mobile",
+    clientRequestId: submitSecondId!,
+  });
+  ctrl.markSucceeded();
+  assert.notEqual(pay2.id, pay1.id);
+  assert.equal(
+    financeService.getLedgerByStudent(stu.id)?.currentBalance,
+    3000,
+    "Genuine new payment must debit ledger cleanly (5000 - 2000 = 3000)"
+  );
 });

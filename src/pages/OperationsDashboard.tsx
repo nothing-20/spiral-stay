@@ -6,6 +6,7 @@ import { inventoryService } from "../services/inventoryService";
 import { eventBus } from "../services/eventBus";
 import { opsTaskService, OpsTaskItem } from "../services/opsTaskService";
 import { useToast } from "../hooks/useToast";
+import { usePaymentSubmissionKey } from "../utils/paymentRequestKey";
 import { HasPermission } from "../components/HasPermission";
 import { Card, CardHeader, CardTitle, CardDescription, CardContent } from "../components/ui/Card";
 import { Button } from "../components/ui/Button";
@@ -51,6 +52,7 @@ export const OperationsDashboard: React.FC = () => {
   const [payStudentId, setPayStudentId] = useState("");
   const [payAmount, setPayAmount] = useState<number>(0);
   const [payMode, setPayMode] = useState("UPI");
+  const paySubmit = usePaymentSubmissionKey(isPayModalOpen, payStudentId, "PAY");
 
   const loadData = () => {
     setStudents(studentService.getStudents());
@@ -133,29 +135,27 @@ export const OperationsDashboard: React.FC = () => {
   // Submit Collect Payment Dues
   const handleCollectPayment = async () => {
     if (!payStudentId || payAmount <= 0) return;
-    const ledger = financeService.getLedgerByStudent(payStudentId);
-    if (!ledger) {
-      toast.error("Active ledger not found.");
-      return;
-    }
+
+    const clientRequestId = paySubmit.tryBeginSubmit();
+    if (!clientRequestId) return;
 
     try {
-      await financeService.postTransaction({
-        ledgerId: ledger.id,
+      await financeService.recordPayment({
         studentId: payStudentId,
-        studentName: ledger.studentName,
         amount: payAmount,
-        type: "Credit",
-        category: "Manual Adjustment",
-        status: "Cleared",
+        mode: payMode,
+        category: "Monthly Rent",
         createdBy: "Warden Operator",
         notes: `Quick Payment Collection (${payMode})`,
+        clientRequestId,
       });
+      paySubmit.markSucceeded();
       toast.success("Dues payment collected.");
       setIsPayModalOpen(false);
       loadData();
-    } catch {
-      toast.error("Payment posting failed.");
+    } catch (err: unknown) {
+      paySubmit.markFailed();
+      toast.error(err instanceof Error ? err.message : "Payment posting failed.");
     }
   };
 
@@ -593,7 +593,9 @@ export const OperationsDashboard: React.FC = () => {
         </div>
         <DialogFooter>
           <Button variant="outline" size="sm" onClick={() => setIsPayModalOpen(false)}>Cancel</Button>
-          <Button size="sm" onClick={handleCollectPayment}>Post Payment Cash</Button>
+          <Button size="sm" onClick={handleCollectPayment} disabled={paySubmit.isSubmitting}>
+            {paySubmit.isSubmitting ? "Posting..." : "Post Payment Cash"}
+          </Button>
         </DialogFooter>
       </Dialog>
 

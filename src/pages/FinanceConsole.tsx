@@ -14,6 +14,7 @@ import { Table, TableHeader, TableBody, TableHead, TableRow, TableCell } from ".
 import { EmptyState } from "../components/ui/EmptyState";
 import { HasPermission } from "../components/HasPermission";
 import { usePermission } from "../hooks/usePermission";
+import { usePaymentSubmissionKey } from "../utils/paymentRequestKey";
 import {
   IndianRupee,
   Search,
@@ -65,6 +66,9 @@ export const FinanceConsole: React.FC = () => {
   const [adjType] = useState<"Debit" | "Credit">("Debit");
   const [adjCategory, setAdjCategory] = useState<TransactionType>("Monthly Rent");
   const [adjNotes, setAdjNotes] = useState("");
+
+  const collectSubmit = usePaymentSubmissionKey(isCollectModalOpen, collectStudentId, "PAY");
+  const adjustSubmit = usePaymentSubmissionKey(isTxModalOpen, adjStudentId, "ADJ");
 
   // Expense Form
   const [expTitle, setExpTitle] = useState("");
@@ -185,6 +189,9 @@ export const FinanceConsole: React.FC = () => {
       return;
     }
 
+    const clientRequestId = collectSubmit.tryBeginSubmit();
+    if (!clientRequestId) return;
+
     try {
       const tx = await financeService.recordPayment({
         studentId: collectStudentId,
@@ -193,8 +200,10 @@ export const FinanceConsole: React.FC = () => {
         category: collectCategory,
         notes: collectNotes || "Manual payment desk collection",
         createdBy: user?.displayName || user?.email || "Finance Desk",
+        clientRequestId,
       });
 
+      collectSubmit.markSucceeded();
       toast.success(`Payment of ₹${collectAmount.toLocaleString()} logged successfully!`);
       setIsCollectModalOpen(false);
       setCollectStudentId("");
@@ -203,6 +212,7 @@ export const FinanceConsole: React.FC = () => {
       loadData();
       setSelectedTx(tx);
     } catch (err: unknown) {
+      collectSubmit.markFailed();
       toast.error(err instanceof Error ? err.message : "Failed to record payment.");
     }
   };
@@ -258,6 +268,9 @@ export const FinanceConsole: React.FC = () => {
       return;
     }
 
+    const clientRequestId = adjustSubmit.tryBeginSubmit();
+    if (!clientRequestId) return;
+
     try {
       await financeService.postManualAdjustment({
         studentId: adjStudentId,
@@ -266,8 +279,10 @@ export const FinanceConsole: React.FC = () => {
         category: adjCategory,
         notes: adjNotes || "Operational adjustment",
         createdBy: "Owner Finance Desk",
+        clientRequestId,
       });
 
+      adjustSubmit.markSucceeded();
       toast.success(`Manual ${adjType} of ₹${adjAmount.toLocaleString()} logged.`);
       setIsTxModalOpen(false);
       setAdjStudentId("");
@@ -275,6 +290,7 @@ export const FinanceConsole: React.FC = () => {
       setAdjNotes("");
       loadData();
     } catch (err: unknown) {
+      adjustSubmit.markFailed();
       toast.error(err instanceof Error ? err.message : "Failed to post adjustment.");
     }
   };
@@ -790,9 +806,10 @@ export const FinanceConsole: React.FC = () => {
             </Button>
             <Button
               onClick={handleCollectSubmit}
+              disabled={collectSubmit.isSubmitting}
               className="flex-1 text-xs font-bold h-11 shadow-md"
             >
-              Confirm Collection
+              {collectSubmit.isSubmitting ? "Processing..." : "Confirm Collection"}
             </Button>
           </div>
         }
@@ -886,9 +903,10 @@ export const FinanceConsole: React.FC = () => {
             </Button>
             <Button
               onClick={handleAdjustSubmit}
+              disabled={adjustSubmit.isSubmitting}
               className="flex-1 text-xs font-bold h-11 shadow-md"
             >
-              Post Charge
+              {adjustSubmit.isSubmitting ? "Posting..." : "Post Charge"}
             </Button>
           </div>
         }

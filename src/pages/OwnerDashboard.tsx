@@ -7,6 +7,7 @@ import { studentService } from "../services/studentService";
 import { maintenanceService, isComplaintOverdue } from "../services/maintenanceService";
 import { eventBus } from "../services/eventBus";
 import { useToast } from "../hooks/useToast";
+import { usePaymentSubmissionKey } from "../utils/paymentRequestKey";
 import { Card, CardHeader, CardTitle, CardContent } from "../components/ui/Card";
 import { Button } from "../components/ui/Button";
 import { BottomSheet } from "../components/ui/BottomSheet";
@@ -46,6 +47,11 @@ export const OwnerDashboard: React.FC = () => {
   const [collectAmount, setCollectAmount] = useState<number>(0);
   const [collectMode, setCollectMode] = useState("UPI");
   const [collectNotes, setCollectNotes] = useState("");
+  const fastCollectSubmit = usePaymentSubmissionKey(
+    drillDownType === "collect-rent",
+    collectStudentId,
+    "PAY"
+  );
 
   const loadDashboard = () => {
     setLiveEvents(eventBus.getEventHistory().slice(0, 8));
@@ -251,6 +257,9 @@ export const OwnerDashboard: React.FC = () => {
       return;
     }
 
+    const clientRequestId = fastCollectSubmit.tryBeginSubmit();
+    if (!clientRequestId) return;
+
     try {
       await financeService.recordPayment({
         studentId: collectStudentId,
@@ -259,8 +268,10 @@ export const OwnerDashboard: React.FC = () => {
         category: "Monthly Rent",
         notes: collectNotes || "Collected via Mobile Quick Collect",
         createdBy: "Owner Mobile",
+        clientRequestId,
       });
 
+      fastCollectSubmit.markSucceeded();
       toast.success(`Payment of ₹${collectAmount.toLocaleString()} recorded successfully!`);
       setDrillDownType(null);
       setCollectStudentId("");
@@ -268,6 +279,7 @@ export const OwnerDashboard: React.FC = () => {
       setCollectNotes("");
       setRenderCount(c => c + 1);
     } catch (err: unknown) {
+      fastCollectSubmit.markFailed();
       toast.error(err instanceof Error ? err.message : "Failed to record payment.");
     }
   };
@@ -787,9 +799,10 @@ export const OwnerDashboard: React.FC = () => {
             </Button>
             <Button
               onClick={handleFastCollectSubmit}
+              disabled={fastCollectSubmit.isSubmitting}
               className="flex-1 text-xs font-bold h-11 shadow-md"
             >
-              Confirm Collection
+              {fastCollectSubmit.isSubmitting ? "Processing..." : "Confirm Collection"}
             </Button>
           </div>
         }
