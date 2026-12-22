@@ -119,7 +119,9 @@ export const razorpayAdapter: PaymentGatewayAdapter = {
     const currency = String(
       refundEntity.currency ?? paymentEntity.currency ?? orderEntity.currency ?? ""
     ).toUpperCase();
-    const gatewayOrderId = String(paymentEntity.order_id ?? orderEntity.id ?? "");
+    const gatewayOrderId = String(
+      paymentEntity.order_id ?? orderEntity.id ?? refundEntity.order_id ?? ""
+    );
     const gatewayPaymentId = String(
       refundEntity.payment_id ?? paymentEntity.id ?? ""
     );

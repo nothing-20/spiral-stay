@@ -8,10 +8,13 @@ export interface CreateOrderServerInput {
   paymentLinkToken?: string;
   provider?: PaymentGatewayProvider;
   actorName?: string;
+  isAuthorizedStaff?: boolean;
   // Ignored for trust — validated ONLY for rejection if someone tries amount tampering
   submittedAmount?: number;
   submittedCurrency?: string;
 }
+
+const MAX_ORDERS_PER_INVOICE = 10;
 
 export async function createPaymentOrderServer(
   db: FirestoreLike,
@@ -25,11 +28,21 @@ export async function createPaymentOrderServer(
   invoiceId: string;
   invoiceNumber: string;
   paymentSessionId?: string;
+  reused?: boolean;
 }> {
   let hostelId = input.hostelId || "";
   let invoiceId = input.invoiceId || "";
 
+  if (!input.paymentLinkToken && !input.isAuthorizedStaff) {
+    throw new Error(
+      "Unauthorized: a valid payment link token or authenticated hostel staff session is required."
+    );
+  }
+
   if (input.paymentLinkToken) {
+    if (input.paymentLinkToken.trim().length < 20) {
+      throw new Error("Invalid payment link token.");
+    }
     const publicLinkSnap = await db.getDoc(db.doc(`publicPaymentLinks/${input.paymentLinkToken}`));
     if (!publicLinkSnap.exists) {
       throw new Error("Payment link was not found.");
@@ -74,7 +87,6 @@ export async function createPaymentOrderServer(
     throw new Error(`Unsupported invoice currency '${expectedCurrency}'. Expected INR.`);
   }
 
-  // Explicitly reject frontend amount or currency tampering rather than silently overriding
   if (
     typeof input.submittedAmount === "number" &&
     Math.abs(input.submittedAmount - expectedAmount) > 0.01
@@ -95,9 +107,38 @@ export async function createPaymentOrderServer(
   const settingsSnap = await db.getDoc(db.doc(`hostels/${hostelId}/paymentSettings/main`));
   const settings = settingsSnap.data() || {};
   const provider: PaymentGatewayProvider =
-    input.provider ||
-    (settings.defaultProvider === "cashfree" ? "cashfree" : "razorpay");
+    input.provider || (settings.defaultProvider === "cashfree" ? "cashfree" : "razorpay");
   const mode: "sandbox" | "live" = settings.gatewayMode === "live" ? "live" : "sandbox";
+
+  // Reuse an active unexpired pending order for the exact same invoice/provider/amount & cap flooding
+  const existingOrders = await db.queryCollection(`hostels/${hostelId}/paymentOrders`, [
+    { field: "invoiceId", op: "==", value: invoiceId },
+  ]);
+  if (existingOrders.length >= MAX_ORDERS_PER_INVOICE) {
+    throw new Error("Maximum payment order attempts reached for this invoice. Contact hostel desk.");
+  }
+  const nowMs = Date.now();
+  const reusable = existingOrders
+    .map((s) => s.data() || {})
+    .find(
+      (o) =>
+        o.provider === provider &&
+        (o.status === "Created" || o.status === "Pending") &&
+        Math.abs(Number(o.amount || 0) - expectedAmount) <= 0.01 &&
+        (!o.expiresAt || Date.parse(String(o.expiresAt)) > nowMs)
+    );
+  if (reusable) {
+    return {
+      orderId: String(reusable.id),
+      gatewayOrderId: String(reusable.gatewayOrderId),
+      provider,
+      amount: expectedAmount,
+      currency: "INR",
+      invoiceId,
+      invoiceNumber: String(reusable.invoiceNumber || invoice.invoiceNumber || invoiceId),
+      reused: true,
+    };
+  }
 
   const adapter = getGatewayAdapter(provider);
   const creds = resolveServerGatewayCredentials(provider, mode);
@@ -107,17 +148,27 @@ export async function createPaymentOrderServer(
     );
   }
 
+  const studentId = String(invoice.studentId || "");
+  const studentSnap = studentId
+    ? await db.getDoc(db.doc(`hostels/${hostelId}/students/${studentId}`))
+    : null;
+  const studentPhone =
+    studentSnap?.exists && typeof studentSnap.data()?.phone === "string"
+      ? String(studentSnap.data()?.phone)
+      : undefined;
+
   const orderResult = await adapter.createOrder(
     {
       hostelId,
       invoiceId,
       invoiceNumber: String(invoice.invoiceNumber || invoiceId),
-      studentId: String(invoice.studentId || ""),
+      studentId,
       amount: expectedAmount,
       currency: "INR",
-      receipt: `${invoiceId}`.slice(0, 36),
+      receipt: `${invoiceId}-${Date.now().toString(36)}`.slice(0, 40),
       paymentLinkToken: input.paymentLinkToken,
       customerName: String(invoice.studentName || "Hostel Resident"),
+      customerPhone: studentPhone,
     },
     creds
   );
@@ -128,7 +179,7 @@ export async function createPaymentOrderServer(
     hostelId,
     invoiceId,
     invoiceNumber: String(invoice.invoiceNumber || invoiceId),
-    studentId: String(invoice.studentId || ""),
+    studentId,
     studentName: String(invoice.studentName || ""),
     provider,
     gatewayOrderId: orderResult.gatewayOrderId,
@@ -140,6 +191,7 @@ export async function createPaymentOrderServer(
     createdBy: input.actorName || "Gateway Order Service",
     createdAt: now,
     updatedAt: now,
+    expiresAt: new Date(nowMs + 30 * 60 * 1000).toISOString(),
   };
 
   await db.setDoc(
@@ -156,5 +208,6 @@ export async function createPaymentOrderServer(
     invoiceId,
     invoiceNumber: orderRecord.invoiceNumber,
     paymentSessionId: orderResult.paymentSessionId,
+    reused: false,
   };
 }

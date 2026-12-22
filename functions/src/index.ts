@@ -1,4 +1,5 @@
 import { initializeApp } from "firebase-admin/app";
+import { getAuth } from "firebase-admin/auth";
 import { getFirestore, type Firestore } from "firebase-admin/firestore";
 import { HttpsError, onCall, onRequest } from "firebase-functions/v2/https";
 import { onSchedule } from "firebase-functions/v2/scheduler";
@@ -15,6 +16,7 @@ import {
 
 initializeApp();
 const adminDb = getFirestore();
+const adminAuth = getAuth();
 
 function wrapAdminFirestore(firestore: Firestore): FirestoreLike {
   return {
@@ -84,6 +86,37 @@ function wrapAdminFirestore(firestore: Firestore): FirestoreLike {
 
 const dbAdapter = wrapAdminFirestore(adminDb);
 
+const ALLOWED_CORS_ORIGINS = process.env.APP_BASE_URL?.trim()
+  ? [process.env.APP_BASE_URL.trim(), "http://localhost:3000", "http://localhost:4173", "http://localhost:5173"]
+  : true;
+
+async function enforcePublicRateLimit(
+  bucketKey: string,
+  maxRequests: number,
+  windowMs: number
+): Promise<boolean> {
+  const safeKey = bucketKey.replace(/[^a-zA-Z0-9_-]/g, "_").slice(0, 80);
+  const limitRef = dbAdapter.doc(`rateLimits/${safeKey}`);
+  const nowMs = Date.now();
+
+  return dbAdapter.runTransaction(async (tx) => {
+    const snap = await tx.get(limitRef);
+    const data = snap.data() || {};
+    const windowStart = Number(data.windowStart || 0);
+    const count = Number(data.count || 0);
+
+    if (!snap.exists || nowMs - windowStart >= windowMs) {
+      tx.set(limitRef, { windowStart: nowMs, count: 1 });
+      return true;
+    }
+    if (count >= maxRequests) {
+      return false;
+    }
+    tx.set(limitRef, { windowStart, count: count + 1 });
+    return true;
+  });
+}
+
 async function requireHostelRole(uid: string | undefined, hostelId: string, ownerOnly = false) {
   if (!uid) {
     throw new HttpsError("unauthenticated", "Authentication is required.");
@@ -102,10 +135,21 @@ async function requireHostelRole(uid: string | undefined, hostelId: string, owne
   return user;
 }
 
-export const getPublicPaymentPage = onRequest({ cors: true }, async (req, res) => {
+export const getPublicPaymentPage = onRequest({ cors: ALLOWED_CORS_ORIGINS }, async (req, res) => {
+  if (req.method !== "GET") {
+    res.status(405).json({ error: "Method not allowed" });
+    return;
+  }
   try {
+    const clientIp = String(req.headers["x-forwarded-for"] || req.ip || "anon").split(",")[0].trim();
+    const allowed = await enforcePublicRateLimit(`pub_get_${clientIp}`, 60, 60_000);
+    if (!allowed) {
+      res.status(429).json({ error: "Too many requests. Please wait a moment and try again." });
+      return;
+    }
+
     const token = String(req.query.token || "").trim();
-    if (!token || token.length < 12) {
+    if (!token || token.length < 24 || token.length > 96) {
       res.status(400).json({ error: "Invalid payment token." });
       return;
     }
@@ -114,25 +158,90 @@ export const getPublicPaymentPage = onRequest({ cors: true }, async (req, res) =
       res.status(404).json({ error: "Payment link not found." });
       return;
     }
-    res.status(200).json(snap.data());
+    const view = snap.data() || {};
+    const expired =
+      view.status === "Expired" ||
+      (view.status === "Active" &&
+        typeof view.expiresAt === "string" &&
+        Date.parse(view.expiresAt) <= Date.now());
+    const effectiveStatus = view.status === "Revoked" ? "Revoked" : expired ? "Expired" : view.status;
+
+    if (effectiveStatus === "Revoked" || effectiveStatus === "Expired") {
+      res.status(410).json({
+        token: view.token,
+        hostelName: view.hostelName,
+        invoiceNumber: view.invoiceNumber,
+        billingPeriod: view.billingPeriod,
+        displayResidentName: view.displayResidentName,
+        status: effectiveStatus,
+        expiresAt: view.expiresAt,
+      });
+      return;
+    }
+
+    // Never expose raw student PII on public link responses
+    res.status(200).json({
+      token: view.token,
+      hostelName: view.hostelName,
+      invoiceNumber: view.invoiceNumber,
+      billingPeriod: view.billingPeriod,
+      displayResidentName: view.displayResidentName,
+      roomNumber: view.roomNumber,
+      amount: view.amount,
+      currency: view.currency || "INR",
+      dueDate: view.dueDate,
+      status: effectiveStatus,
+      expiresAt: view.expiresAt,
+      directUpiHandle: view.directUpiHandle,
+      directUpiPayeeName: view.directUpiPayeeName,
+      paidAt: view.paidAt,
+      receiptNumber: view.receiptNumber,
+    });
   } catch (err) {
     res.status(500).json({ error: err instanceof Error ? err.message : "Server error" });
   }
 });
 
-export const createGatewayPaymentOrder = onRequest({ cors: true }, async (req, res) => {
+export const createGatewayPaymentOrder = onRequest({ cors: ALLOWED_CORS_ORIGINS }, async (req, res) => {
   if (req.method !== "POST") {
     res.status(405).json({ error: "Method not allowed" });
     return;
   }
   try {
     const body = (req.body || {}) as Record<string, unknown>;
+    const token = typeof body.paymentLinkToken === "string" ? body.paymentLinkToken.trim() : undefined;
+    const clientIp = String(req.headers["x-forwarded-for"] || req.ip || "anon").split(",")[0].trim();
+
+    const allowed = await enforcePublicRateLimit(`ord_${token || clientIp}`, 15, 60_000);
+    if (!allowed) {
+      res.status(429).json({ error: "Rate limit exceeded for order creation. Please retry shortly." });
+      return;
+    }
+
+    let isAuthorizedStaff = false;
+    let staffActorName = "Student Payment Portal";
+    if (!token) {
+      const authHeader = String(req.headers.authorization || "");
+      const idToken = authHeader.startsWith("Bearer ") ? authHeader.slice(7).trim() : "";
+      if (!idToken) {
+        res.status(401).json({ error: "Authentication or active payment link token required." });
+        return;
+      }
+      const decoded = await adminAuth.verifyIdToken(idToken);
+      const hostelId = typeof body.hostelId === "string" ? body.hostelId : "";
+      const staff = await requireHostelRole(decoded.uid, hostelId, false);
+      isAuthorizedStaff = true;
+      staffActorName = String(staff.displayName || staff.email || decoded.uid);
+    }
+
     const result = await createPaymentOrderServer(dbAdapter, {
-      paymentLinkToken: typeof body.paymentLinkToken === "string" ? body.paymentLinkToken : undefined,
+      paymentLinkToken: token,
       hostelId: typeof body.hostelId === "string" ? body.hostelId : undefined,
       invoiceId: typeof body.invoiceId === "string" ? body.invoiceId : undefined,
       provider:
         body.provider === "razorpay" || body.provider === "cashfree" ? body.provider : undefined,
+      isAuthorizedStaff,
+      actorName: staffActorName,
       submittedAmount: typeof body.amount === "number" ? body.amount : undefined,
       submittedCurrency: typeof body.currency === "string" ? body.currency : undefined,
     });
@@ -143,10 +252,16 @@ export const createGatewayPaymentOrder = onRequest({ cors: true }, async (req, r
 });
 
 export const paymentWebhookRazorpay = onRequest(async (req, res) => {
+  if (req.method !== "POST") {
+    res.status(405).json({ error: "Method not allowed" });
+    return;
+  }
   try {
-    const rawBody = req.rawBody
-      ? req.rawBody.toString("utf8")
-      : JSON.stringify(req.body || {});
+    const rawBody = req.rawBody ? req.rawBody.toString("utf8") : "";
+    if (!rawBody) {
+      res.status(400).json({ error: "Missing raw webhook body." });
+      return;
+    }
     const result = await processGatewayWebhook(dbAdapter, {
       provider: "razorpay",
       rawBody,
@@ -159,10 +274,16 @@ export const paymentWebhookRazorpay = onRequest(async (req, res) => {
 });
 
 export const paymentWebhookCashfree = onRequest(async (req, res) => {
+  if (req.method !== "POST") {
+    res.status(405).json({ error: "Method not allowed" });
+    return;
+  }
   try {
-    const rawBody = req.rawBody
-      ? req.rawBody.toString("utf8")
-      : JSON.stringify(req.body || {});
+    const rawBody = req.rawBody ? req.rawBody.toString("utf8") : "";
+    if (!rawBody) {
+      res.status(400).json({ error: "Missing raw webhook body." });
+      return;
+    }
     const result = await processGatewayWebhook(dbAdapter, {
       provider: "cashfree",
       rawBody,
@@ -191,8 +312,16 @@ export const initiateGatewayRefund = onCall(async (request) => {
     throw new HttpsError("not-found", "Original payment record not found.");
   }
   const payment = paymentSnap.data() || {};
-  if (amount > Number(payment.amount || 0)) {
-    throw new HttpsError("invalid-argument", "Refund amount cannot exceed original payment.");
+  const priorRefundsSnap = await adminDb
+    .collection(`hostels/${hostelId}/refunds`)
+    .where("paymentId", "==", paymentId)
+    .get();
+  const alreadyRefunded = priorRefundsSnap.docs
+    .map((d) => d.data())
+    .filter((r) => r.status !== "Failed")
+    .reduce((sum, r) => sum + Number(r.amount || 0), 0);
+  if (alreadyRefunded + amount > Number(payment.amount || 0) + 0.01) {
+    throw new HttpsError("failed-precondition", "Refund amount exceeds remaining refundable balance.");
   }
 
   const provider = (payment.gatewayProvider || "razorpay") as PaymentGatewayProvider;
@@ -211,24 +340,94 @@ export const initiateGatewayRefund = onCall(async (request) => {
 
   const refundId = `RFND-${Date.now().toString(36).toUpperCase()}`;
   const now = new Date().toISOString();
-  await adminDb.doc(`hostels/${hostelId}/refunds/${refundId}`).set({
-    id: refundId,
-    hostelId,
-    paymentId,
-    invoiceId: payment.invoiceId,
-    invoiceNumber: payment.invoiceNumber,
-    studentId: payment.studentId,
-    studentName: payment.studentName,
-    amount,
-    currency: "INR",
-    reason,
-    status: refundRes.status,
-    gatewayProvider: provider,
-    gatewayRefundId: refundRes.gatewayRefundId,
-    initiatedBy: String(actor.displayName || actor.email || "Owner"),
-    initiatedByUid: request.auth?.uid,
-    initiatedAt: now,
-    processedAt: refundRes.status === "Processed" ? now : null,
+  const actorName = String(actor.displayName || actor.email || "Owner");
+  const invoiceId = String(payment.invoiceId || "");
+  const studentId = String(payment.studentId || "");
+
+  const ledgerSnap = await adminDb
+    .collection(`hostels/${hostelId}/ledgers`)
+    .where("studentId", "==", studentId)
+    .where("status", "==", "Active")
+    .get();
+  const primaryLedgerDoc = ledgerSnap.docs[0];
+
+  await adminDb.runTransaction(async (tx) => {
+    const invRef = adminDb.doc(`hostels/${hostelId}/invoices/${invoiceId}`);
+    const invSnap = await tx.get(invRef);
+    const stuRef = adminDb.doc(`hostels/${hostelId}/students/${studentId}`);
+    const stuSnap = await tx.get(stuRef);
+    const ldgSnap = primaryLedgerDoc ? await tx.get(primaryLedgerDoc.ref) : null;
+
+    tx.set(adminDb.doc(`hostels/${hostelId}/refunds/${refundId}`), {
+      id: refundId,
+      hostelId,
+      paymentId,
+      invoiceId,
+      invoiceNumber: payment.invoiceNumber,
+      studentId,
+      studentName: payment.studentName,
+      amount,
+      currency: "INR",
+      reason,
+      status: refundRes.status,
+      gatewayProvider: provider,
+      gatewayRefundId: refundRes.gatewayRefundId,
+      initiatedBy: actorName,
+      initiatedByUid: request.auth?.uid,
+      initiatedAt: now,
+      processedAt: refundRes.status === "Processed" ? now : null,
+    });
+
+    if (refundRes.status === "Processed" && invSnap.exists) {
+      const inv = invSnap.data() || {};
+      const nextRefunded = Number(inv.refundedAmount || 0) + amount;
+      const nextPaid = Math.max(0, Number(inv.paidAmount || 0) - amount);
+      const nextBalance = Math.max(0, Number(inv.totalAmount || 0) - nextPaid);
+      tx.update(invRef, {
+        refundedAmount: nextRefunded,
+        paidAmount: nextPaid,
+        balanceDue: nextBalance,
+        status: nextPaid === 0 ? "Refunded" : nextBalance === 0 ? "Paid" : "Partially Paid",
+        updatedAt: now,
+      });
+
+      const txnId = `TXN-RFND-${refundId}`;
+      const prevBal = ldgSnap?.exists ? Number(ldgSnap.data()?.currentBalance || 0) : 0;
+      const nextBal = prevBal + amount;
+      tx.set(adminDb.doc(`hostels/${hostelId}/transactions/${txnId}`), {
+        id: txnId,
+        ledgerId: ldgSnap?.id || `LDG-${studentId}`,
+        studentId,
+        studentName: String(payment.studentName || ""),
+        amount,
+        type: "Debit",
+        category: "Deposit Refund",
+        status: "Cleared",
+        timestamp: now,
+        createdBy: actorName,
+        invoiceId,
+        notes: `Refund processed for ${payment.invoiceNumber || invoiceId}: ${reason}`,
+        hostelId,
+      });
+      if (ldgSnap?.exists && primaryLedgerDoc) {
+        tx.update(primaryLedgerDoc.ref, { currentBalance: nextBal, lastTransactionId: txnId });
+      }
+      if (stuSnap.exists) {
+        tx.update(stuRef, { outstandingBalance: nextBal });
+      }
+    }
+
+    const auditId = `AUD-RFND-${Date.now()}`;
+    tx.set(adminDb.doc(`hostels/${hostelId}/auditLogs/${auditId}`), {
+      id: auditId,
+      action: "RefundProcessed",
+      module: "payments",
+      entityId: refundId,
+      summary: `Owner initiated ₹${amount} refund against ${payment.invoiceNumber || paymentId} (${refundRes.status}).`,
+      actorUid: request.auth?.uid || "owner",
+      actorName,
+      timestamp: now,
+    });
   });
 
   return { refundId, ...refundRes };
@@ -238,9 +437,14 @@ export const runScheduledRentBilling = onSchedule(
   { schedule: "0 2 * * *", timeZone: "Asia/Kolkata" },
   async () => {
     const hostelsSnap = await adminDb.collection("hostels").get();
-    const periodKey = formatPeriodKey(new Date());
+    const now = new Date();
+    const defaultPeriod = formatPeriodKey(now, "Asia/Kolkata");
     for (const h of hostelsSnap.docs) {
-      await runScheduledBillingForHostel(dbAdapter, h.id, periodKey);
+      try {
+        await runScheduledBillingForHostel(dbAdapter, h.id, undefined, now);
+      } catch (err) {
+        console.error(`[BILLING SCHEDULER] Hostel ${h.id} failed for ${defaultPeriod}:`, err);
+      }
     }
   }
 );
@@ -249,8 +453,13 @@ export const runScheduledRentReminders = onSchedule(
   { schedule: "0 9 * * *", timeZone: "Asia/Kolkata" },
   async () => {
     const hostelsSnap = await adminDb.collection("hostels").get();
+    const now = new Date();
     for (const h of hostelsSnap.docs) {
-      await runScheduledRemindersForHostel(dbAdapter, h.id, new Date());
+      try {
+        await runScheduledRemindersForHostel(dbAdapter, h.id, now);
+      } catch (err) {
+        console.error(`[REMINDER SCHEDULER] Hostel ${h.id} failed:`, err);
+      }
     }
   }
 );

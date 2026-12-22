@@ -18,6 +18,7 @@ export interface CreateGatewayOrderRequest {
   expiresAt?: string;
   paymentLinkToken?: string;
   customerName?: string;
+  customerPhone?: string;
   notes?: Record<string, string>;
 }
 

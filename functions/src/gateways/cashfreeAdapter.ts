@@ -49,6 +49,13 @@ export const cashfreeAdapter: PaymentGatewayAdapter = {
     const baseUrl =
       creds.mode === "live" ? "https://api.cashfree.com/pg" : "https://sandbox.cashfree.com/pg";
 
+    const cleanPhone = (req.customerPhone || "").replace(/\D/g, "").slice(-10);
+    if (!cleanPhone || cleanPhone.length < 10) {
+      throw new Error(
+        "A valid 10-digit resident phone number on file is required before creating a Cashfree order."
+      );
+    }
+
     const response = await fetch(`${baseUrl}/orders`, {
       method: "POST",
       headers: {
@@ -64,7 +71,7 @@ export const cashfreeAdapter: PaymentGatewayAdapter = {
         customer_details: {
           customer_id: req.studentId,
           customer_name: req.customerName || "Hostel Resident",
-          customer_phone: "9999999999",
+          customer_phone: cleanPhone,
         },
         order_tags: {
           hostelId: req.hostelId,
@@ -103,7 +110,15 @@ export const cashfreeAdapter: PaymentGatewayAdapter = {
     if (!webhookSecret || !rawBody) return false;
     const signature = getHeaderCaseInsensitive(headers, "x-webhook-signature");
     const timestamp = getHeaderCaseInsensitive(headers, "x-webhook-timestamp");
-    if (!signature || !timestamp) return false;
+    if (!signature || !timestamp || !/^\d{10,13}$/.test(timestamp.trim())) {
+      return false;
+    }
+
+    const tsNum = Number(timestamp.trim());
+    const tsMs = tsNum < 1e12 ? tsNum * 1000 : tsNum;
+    if (!Number.isFinite(tsMs) || Math.abs(Date.now() - tsMs) > 5 * 60 * 1000) {
+      return false;
+    }
 
     const signedPayload = `${timestamp}${rawBody}`;
     const expected = crypto
