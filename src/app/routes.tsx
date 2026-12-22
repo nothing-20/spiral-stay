@@ -15,6 +15,8 @@ import { WorkflowConsole } from "../pages/WorkflowConsole";
 import { StudentDirectory } from "../pages/StudentDirectory";
 import { EventConsole } from "../pages/EventConsole";
 import { FinanceConsole } from "../pages/FinanceConsole";
+import { SmartRentConsole } from "../pages/SmartRentConsole";
+import { PublicPaymentPage } from "../pages/PublicPaymentPage";
 import { KitchenConsole } from "../pages/KitchenConsole";
 import { AutomationConsole } from "../pages/AutomationConsole";
 import { AdmissionWizard } from "../pages/AdmissionWizard";
@@ -52,6 +54,10 @@ export const router = createBrowserRouter([
   {
     path: "/",
     element: <RootRedirect />,
+  },
+  {
+    path: "/pay/:token",
+    element: <PublicPaymentPage />,
   },
   {
     element: <AuthLayout />,
@@ -137,6 +143,10 @@ export const router = createBrowserRouter([
               {
                 path: "owner/finance",
                 element: <FinanceConsole />,
+              },
+              {
+                path: "owner/rent-collection",
+                element: <SmartRentConsole />,
               },
               {
                 path: "owner/rooms",

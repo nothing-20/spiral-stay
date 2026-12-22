@@ -1,0 +1,1530 @@
+import React, { useEffect, useMemo, useState } from "react";
+import { Card, CardContent, CardHeader, CardTitle } from "../components/ui/Card";
+import { Button } from "../components/ui/Button";
+import { Input } from "../components/ui/Input";
+import { Label } from "../components/ui/Label";
+import { BottomSheet } from "../components/ui/BottomSheet";
+import { EmptyState } from "../components/ui/EmptyState";
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "../components/ui/Table";
+import { HasPermission } from "../components/HasPermission";
+import { useAuth } from "../hooks/useAuth";
+import { useDialog } from "../hooks/useDialog";
+import { usePermission } from "../hooks/usePermission";
+import { useToast } from "../hooks/useToast";
+import { usePaymentSubmissionKey } from "../utils/paymentRequestKey";
+import { invoiceService } from "../services/invoiceService";
+import { paymentGatewayService } from "../services/paymentGatewayService";
+import { reminderService } from "../services/reminderService";
+import { studentService } from "../services/studentService";
+import {
+  Ban,
+  Bell,
+  CalendarClock,
+  Copy,
+  Download,
+  ExternalLink,
+  Link2,
+  Plus,
+  Printer,
+  RefreshCw,
+  RotateCcw,
+  Search,
+  Settings2,
+  ShieldAlert,
+} from "lucide-react";
+import { Bar, BarChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
+import type {
+  GatewaySettlement,
+  PaymentCommitment,
+  PaymentGatewayProvider,
+  PaymentLink,
+  PaymentOrder,
+  PaymentRecord,
+  PaymentRefund,
+  PaymentReminderLog,
+  PaymentSettings,
+  RentInvoice,
+} from "../types/payment";
+
+type ConsoleTab = "overview" | "invoices" | "links" | "promises" | "reminders" | "config";
+
+export const SmartRentConsole: React.FC = () => {
+  const { user } = useAuth();
+  const { hasPermission } = usePermission();
+  const toast = useToast();
+  const dialog = useDialog();
+  const isOwner = hasPermission("manage:finance");
+
+  const [activeTab, setActiveTab] = useState<ConsoleTab>("overview");
+  const [periodKey, setPeriodKey] = useState(() => new Date().toISOString().slice(0, 7));
+  const [searchQuery, setSearchQuery] = useState("");
+  const [invoiceFilter, setInvoiceFilter] = useState<string>("all");
+  const [fromDate, setFromDate] = useState("");
+  const [toDate, setToDate] = useState("");
+
+  const [invoices, setInvoices] = useState<RentInvoice[]>(() => invoiceService.getInvoices());
+  const [links, setLinks] = useState<PaymentLink[]>(() => paymentGatewayService.getPaymentLinks());
+  const [orders, setOrders] = useState<PaymentOrder[]>(() => paymentGatewayService.getPaymentOrders());
+  const [payments, setPayments] = useState<PaymentRecord[]>(() => paymentGatewayService.getPayments());
+  const [refunds, setRefunds] = useState<PaymentRefund[]>(() => paymentGatewayService.getRefunds());
+  const [commitments, setCommitments] = useState<PaymentCommitment[]>(() =>
+    paymentGatewayService.getCommitments()
+  );
+  const [reminders, setReminders] = useState<PaymentReminderLog[]>(() =>
+    reminderService.getReminders()
+  );
+  const [settlements, setSettlements] = useState<GatewaySettlement[]>(() =>
+    paymentGatewayService.getSettlements()
+  );
+  const [settings, setSettings] = useState<PaymentSettings>(() =>
+    paymentGatewayService.getPaymentSettings()
+  );
+
+  // Modals / BottomSheets
+  const [collectInvoice, setCollectInvoice] = useState<RentInvoice | null>(null);
+  const [collectAmount, setCollectAmount] = useState<number>(0);
+  const [collectMethod, setCollectMethod] = useState<"Cash" | "Direct UPI">("Cash");
+  const [upiReference, setUpiReference] = useState("");
+  const [upiVerifiedConfirmed, setUpiVerifiedConfirmed] = useState(false);
+  const [screenshotNote, setScreenshotNote] = useState("");
+  const [collectNotes, setCollectNotes] = useState("");
+
+  const [detailInvoice, setDetailInvoice] = useState<RentInvoice | null>(null);
+  const [chargeLabel, setChargeLabel] = useState("");
+  const [chargeAmount, setChargeAmount] = useState<number>(0);
+  const [discountLabel, setDiscountLabel] = useState("");
+  const [discountAmount, setDiscountAmount] = useState<number>(0);
+
+  const [isCustomInvOpen, setIsCustomInvOpen] = useState(false);
+  const [customStudentId, setCustomStudentId] = useState("");
+  const [customKind, setCustomKind] = useState<"Security Deposit" | "Additional Charge">("Security Deposit");
+  const [customAmount, setCustomAmount] = useState<number>(0);
+  const [customLabel, setCustomLabel] = useState("");
+  const [customDueDate, setCustomDueDate] = useState(() => new Date().toISOString().slice(0, 10));
+
+  const [promiseInvoice, setPromiseInvoice] = useState<RentInvoice | null>(null);
+  const [promisedAmount, setPromisedAmount] = useState<number>(0);
+  const [promisedDate, setPromisedDate] = useState(() => new Date().toISOString().slice(0, 10));
+  const [promiseNotes, setPromiseNotes] = useState("");
+
+  const [refundPayment, setRefundPayment] = useState<PaymentRecord | null>(null);
+  const [refundAmount, setRefundAmount] = useState<number>(0);
+  const [refundReason, setRefundReason] = useState("");
+
+  const manualPaySubmit = usePaymentSubmissionKey(
+    Boolean(collectInvoice),
+    collectInvoice?.id || "",
+    "MANPAY"
+  );
+
+  const reloadAll = () => {
+    setInvoices(invoiceService.getInvoices());
+    setLinks(paymentGatewayService.getPaymentLinks());
+    setOrders(paymentGatewayService.getPaymentOrders());
+    setPayments(paymentGatewayService.getPayments());
+    setRefunds(paymentGatewayService.getRefunds());
+    setCommitments(paymentGatewayService.getCommitments());
+    setReminders(reminderService.getReminders());
+    setSettlements(paymentGatewayService.getSettlements());
+    setSettings(paymentGatewayService.getPaymentSettings());
+  };
+
+  useEffect(() => {
+    const refresh = () => reloadAll();
+    window.addEventListener("hostelos_payments_updated", refresh);
+    window.addEventListener("hostelos_event_published", refresh);
+    return () => {
+      window.removeEventListener("hostelos_payments_updated", refresh);
+      window.removeEventListener("hostelos_event_published", refresh);
+    };
+  }, []);
+
+  const analytics = useMemo(() => {
+    return paymentGatewayService.computeRentAnalytics();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [invoices, payments, orders, commitments, settlements]);
+
+  const filteredInvoices = useMemo(() => {
+    return invoices.filter((inv) => {
+      if (invoiceFilter !== "all" && inv.status !== invoiceFilter) return false;
+      if (fromDate && inv.issueDate < fromDate) return false;
+      if (toDate && inv.issueDate > toDate) return false;
+      if (searchQuery) {
+        const q = searchQuery.toLowerCase();
+        if (
+          !inv.studentName.toLowerCase().includes(q) &&
+          !inv.invoiceNumber.toLowerCase().includes(q) &&
+          !(inv.roomNumber || "").toLowerCase().includes(q)
+        ) {
+          return false;
+        }
+      }
+      return true;
+    });
+  }, [invoices, invoiceFilter, fromDate, toDate, searchQuery]);
+
+  const trendChartData = useMemo(() => {
+    const buckets: Record<string, { period: string; collected: number; expected: number }> = {};
+    for (const inv of invoices) {
+      if (inv.status === "Cancelled") continue;
+      if (!buckets[inv.periodKey]) {
+        buckets[inv.periodKey] = { period: inv.periodKey, collected: 0, expected: 0 };
+      }
+      buckets[inv.periodKey].expected += inv.totalAmount;
+      buckets[inv.periodKey].collected += inv.paidAmount;
+    }
+    return Object.values(buckets).sort((a, b) => a.period.localeCompare(b.period));
+  }, [invoices]);
+
+  // Handlers
+  const handleGenerateMonthly = async () => {
+    try {
+      const res = await invoiceService.generateMonthlyInvoicesForPeriod(
+        periodKey,
+        user?.displayName || user?.email || "Owner"
+      );
+      reloadAll();
+      toast.success(
+        `Billing run (${periodKey}): ${res.generated.length} invoice(s) generated, ${res.skippedCount} existing skipped.`
+      );
+    } catch (err: unknown) {
+      toast.error(err instanceof Error ? err.message : "Failed to generate monthly invoices.");
+    }
+  };
+
+  const handleRefreshOverdue = () => {
+    const changed = invoiceService.refreshOverdueStatuses();
+    reloadAll();
+    toast.info(changed > 0 ? `Marked ${changed} invoice(s) as Overdue.` : "No newly overdue invoices.");
+  };
+
+  const handleCreatePaymentLink = async (inv: RentInvoice) => {
+    try {
+      const link = await paymentGatewayService.createPaymentLink({
+        invoiceId: inv.id,
+        actorName: user?.displayName || user?.email || "Staff",
+      });
+      reloadAll();
+      if (typeof navigator !== "undefined" && navigator.clipboard) {
+        await navigator.clipboard.writeText(link.url).catch(() => undefined);
+      }
+      toast.success(`Payment link created & copied for ${inv.invoiceNumber}`);
+    } catch (err: unknown) {
+      toast.error(err instanceof Error ? err.message : "Failed to generate payment link.");
+    }
+  };
+
+  const openCollectSheet = (inv: RentInvoice) => {
+    setCollectInvoice(inv);
+    setCollectAmount(inv.balanceDue);
+    setCollectMethod("Cash");
+    setUpiReference("");
+    setUpiVerifiedConfirmed(false);
+    setScreenshotNote("");
+    setCollectNotes("");
+  };
+
+  const handleManualPaySubmit = async () => {
+    if (!collectInvoice) return;
+    const reqId = manualPaySubmit.tryBeginSubmit();
+    if (!reqId) return;
+
+    try {
+      await paymentGatewayService.recordManualCollection({
+        invoiceId: collectInvoice.id,
+        amount: collectAmount,
+        method: collectMethod,
+        collectedBy: user?.displayName || user?.email || "Staff Desk",
+        upiReference,
+        upiVerifiedConfirmed,
+        screenshotAttachedNote: screenshotNote,
+        notes: collectNotes,
+        clientRequestId: reqId,
+      });
+      manualPaySubmit.markSucceeded();
+      toast.success(`Recorded ${collectMethod} ₹${collectAmount.toLocaleString()} for ${collectInvoice.invoiceNumber}`);
+      setCollectInvoice(null);
+      reloadAll();
+    } catch (err: unknown) {
+      manualPaySubmit.markFailed();
+      toast.error(err instanceof Error ? err.message : "Failed to record payment.");
+    }
+  };
+
+  const handleCreatePromise = async () => {
+    if (!promiseInvoice) return;
+    try {
+      await paymentGatewayService.createCommitment({
+        invoiceId: promiseInvoice.id,
+        promisedAmount,
+        promisedDate,
+        recordedBy: user?.displayName || user?.email || "Staff Desk",
+        notes: promiseNotes,
+      });
+      toast.success(`Promise-to-pay recorded for ${promiseInvoice.studentName}`);
+      setPromiseInvoice(null);
+      reloadAll();
+    } catch (err: unknown) {
+      toast.error(err instanceof Error ? err.message : "Failed to save commitment.");
+    }
+  };
+
+  const handleRunReminders = async () => {
+    try {
+      const res = await reminderService.runReminderBatch({
+        operator: user?.displayName || "Staff",
+      });
+      reloadAll();
+      toast.info(
+        `Reminders evaluated: ${res.dispatched} sent, ${res.failed} failed (unconfigured provider), ${res.skipped} skipped.`
+      );
+    } catch (err: unknown) {
+      toast.error(err instanceof Error ? err.message : "Reminder evaluation failed.");
+    }
+  };
+
+  const handleSaveSettings = async () => {
+    if (!isOwner) return;
+    try {
+      await paymentGatewayService.savePaymentSettings(
+        settings,
+        user?.displayName || user?.email || "Owner"
+      );
+      toast.success("Payment & automation settings saved.");
+      reloadAll();
+    } catch (err: unknown) {
+      toast.error(err instanceof Error ? err.message : "Failed saving settings.");
+    }
+  };
+
+  const handleIssueRefund = async () => {
+    if (!isOwner || !refundPayment) return;
+    try {
+      await paymentGatewayService.processRefund({
+        paymentId: refundPayment.id,
+        amount: refundAmount,
+        reason: refundReason,
+        initiatedBy: user?.displayName || user?.email || "Owner",
+      });
+      toast.success(`Refund of ₹${refundAmount.toLocaleString()} recorded.`);
+      setRefundPayment(null);
+      reloadAll();
+    } catch (err: unknown) {
+      toast.error(err instanceof Error ? err.message : "Refund failed.");
+    }
+  };
+
+  const handleExportCsv = () => {
+    const headers = [
+      "Invoice No",
+      "Resident",
+      "Room",
+      "Period",
+      "Total (INR)",
+      "Paid (INR)",
+      "Balance (INR)",
+      "Due Date",
+      "Status",
+    ];
+    const rows = filteredInvoices.map((inv) =>
+      [
+        inv.invoiceNumber,
+        `"${inv.studentName.replace(/"/g, '""')}"`,
+        inv.roomNumber || "",
+        inv.billingPeriod,
+        inv.totalAmount,
+        inv.paidAmount,
+        inv.balanceDue,
+        inv.dueDate,
+        inv.status,
+      ].join(",")
+    );
+    const blob = new Blob([[headers.join(","), ...rows].join("\n")], {
+      type: "text/csv;charset=utf-8;",
+    });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `spiral-stay-invoices-${periodKey}.csv`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
+  const toggleStudentReminderOptOut = (studentId: string, nextOptOut: boolean) => {
+    const student = studentService.getStudent(studentId);
+    if (!student) return;
+    studentService.updateStudent(
+      {
+        ...student,
+        communicationPreferences: {
+          ...student.communicationPreferences,
+          optOutReminders: nextOptOut,
+        },
+      },
+      user?.displayName || "Staff"
+    );
+    toast.success(
+      `${student.name} ${nextOptOut ? "opted out of" : "re-enabled for"} rent reminders.`
+    );
+    reloadAll();
+  };
+
+  return (
+    <div className="space-y-4 sm:space-y-6 pb-8">
+      {/* Header */}
+      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+        <div>
+          <h1 className="text-xl sm:text-2xl font-display font-bold text-foreground">
+            Smart Rent Collection & Payments
+          </h1>
+          <p className="text-xs text-muted-foreground mt-0.5">
+            Automated monthly invoices, shareable student payment links, verified UPI/cash collection, promises & reminders.
+          </p>
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          <Button
+            size="sm"
+            variant="outline"
+            onClick={handleExportCsv}
+            className="h-9 text-xs font-semibold space-x-1.5"
+          >
+            <Download className="h-3.5 w-3.5" />
+            <span>CSV</span>
+          </Button>
+          <Button
+            size="sm"
+            variant="outline"
+            onClick={() => window.print()}
+            className="h-9 text-xs font-semibold space-x-1.5"
+          >
+            <Printer className="h-3.5 w-3.5" />
+            <span>Print</span>
+          </Button>
+          <Button
+            size="sm"
+            onClick={() => {
+              setActiveTab("invoices");
+              void handleGenerateMonthly();
+            }}
+            className="h-9 text-xs font-bold space-x-1.5"
+          >
+            <RefreshCw className="h-3.5 w-3.5" />
+            <span>Generate {periodKey} Bills</span>
+          </Button>
+        </div>
+      </div>
+
+      {/* Responsive Tab Bar */}
+      <div className="flex items-center space-x-1.5 overflow-x-auto pb-1 scrollbar-none">
+        {(
+          [
+            { id: "overview", label: "Overview" },
+            { id: "invoices", label: `Invoices (${invoices.length})` },
+            { id: "links", label: `Links & Orders (${links.length}/${orders.length})` },
+            { id: "promises", label: `Promises (${commitments.length})` },
+            { id: "reminders", label: `Reminders (${reminders.length})` },
+            ...(isOwner ? [{ id: "config", label: "Refunds & Config" }] : []),
+          ] as Array<{ id: ConsoleTab; label: string }>
+        ).map((tab) => (
+          <button
+            key={tab.id}
+            onClick={() => setActiveTab(tab.id)}
+            className={`px-3.5 py-2 rounded-xl text-xs font-bold whitespace-nowrap transition-all border ${
+              activeTab === tab.id
+                ? "bg-primary text-primary-foreground border-primary shadow-sm"
+                : "bg-card text-muted-foreground border-border/60 hover:text-foreground"
+            }`}
+          >
+            {tab.label}
+          </button>
+        ))}
+      </div>
+
+      {/* TAB 1: OVERVIEW */}
+      {activeTab === "overview" && (
+        <div className="space-y-4">
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+            <Card className="border-border/70">
+              <CardContent className="p-3.5 space-y-1">
+                <span className="text-[10px] uppercase font-bold text-muted-foreground">Expected Rent</span>
+                <div className="text-lg font-display font-bold">₹{analytics.totalExpectedRent.toLocaleString()}</div>
+                <span className="text-[10px] text-muted-foreground">{analytics.partiallyPaidCount} partially paid</span>
+              </CardContent>
+            </Card>
+            <Card className="border-border/70">
+              <CardContent className="p-3.5 space-y-1">
+                <span className="text-[10px] uppercase font-bold text-emerald-600">Verified Collections</span>
+                <div className="text-lg font-display font-bold text-emerald-600">₹{analytics.totalVerifiedCollections.toLocaleString()}</div>
+                <span className="text-[10px] text-muted-foreground">Today: ₹{analytics.todayCollections.toLocaleString()}</span>
+              </CardContent>
+            </Card>
+            <Card className="border-border/70">
+              <CardContent className="p-3.5 space-y-1">
+                <span className="text-[10px] uppercase font-bold text-rose-600">Outstanding / Overdue</span>
+                <div className="text-lg font-display font-bold text-rose-600">₹{analytics.totalOutstanding.toLocaleString()}</div>
+                <span className="text-[10px] text-rose-500">Overdue: ₹{analytics.overdueAmount.toLocaleString()} ({analytics.overdueCount})</span>
+              </CardContent>
+            </Card>
+            <Card className="border-border/70">
+              <CardContent className="p-3.5 space-y-1">
+                <span className="text-[10px] uppercase font-bold text-blue-600">Gateway Success Rate</span>
+                <div className="text-lg font-display font-bold">{analytics.paymentSuccessRate}%</div>
+                <span className="text-[10px] text-muted-foreground">
+                  Pending: {analytics.pendingGatewayOrders} · Failed: {analytics.failedGatewayOrders}
+                </span>
+              </CardContent>
+            </Card>
+          </div>
+
+          <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
+            <Card className="lg:col-span-2 border-border/70">
+              <CardHeader className="py-3 px-4 border-b border-border/40">
+                <CardTitle className="text-xs font-bold">Monthly Expected vs Verified Collections</CardTitle>
+              </CardHeader>
+              <CardContent className="p-4 h-60">
+                {trendChartData.length === 0 ? (
+                  <EmptyState title="No Invoice History" description="Generate monthly invoices to view trends." />
+                ) : (
+                  <ResponsiveContainer width="100%" height="100%">
+                    <BarChart data={trendChartData}>
+                      <XAxis dataKey="period" tick={{ fontSize: 11 }} />
+                      <YAxis tick={{ fontSize: 11 }} />
+                      <Tooltip />
+                      <Bar dataKey="expected" name="Expected (INR)" fill="#94a3b8" radius={[4, 4, 0, 0]} />
+                      <Bar dataKey="collected" name="Collected (INR)" fill="#10b981" radius={[4, 4, 0, 0]} />
+                    </BarChart>
+                  </ResponsiveContainer>
+                )}
+              </CardContent>
+            </Card>
+
+            <Card className="border-border/70">
+              <CardHeader className="py-3 px-4 border-b border-border/40">
+                <CardTitle className="text-xs font-bold">Method Breakdown & Settlements</CardTitle>
+              </CardHeader>
+              <CardContent className="p-4 space-y-3 text-xs">
+                <div className="flex justify-between">
+                  <span className="text-muted-foreground">Manual Cash Collected</span>
+                  <span className="font-mono font-bold">₹{analytics.methodBreakdown.cash.toLocaleString()}</span>
+                </div>
+                <div className="flex justify-between">
+                  <span className="text-muted-foreground">Verified Direct UPI</span>
+                  <span className="font-mono font-bold">₹{analytics.methodBreakdown.directUpi.toLocaleString()}</span>
+                </div>
+                <div className="flex justify-between">
+                  <span className="text-muted-foreground">Gateway Verified Online</span>
+                  <span className="font-mono font-bold text-emerald-600">
+                    ₹{analytics.methodBreakdown.gatewayOnline.toLocaleString()}
+                  </span>
+                </div>
+                <div className="pt-2 border-t border-border/50 space-y-1.5">
+                  <div className="flex justify-between">
+                    <span className="text-muted-foreground">Upcoming Due Invoices</span>
+                    <span className="font-bold">{analytics.upcomingDueCount}</span>
+                  </div>
+                  <div className="flex justify-between">
+                    <span className="text-muted-foreground">Pending Promises-to-Pay</span>
+                    <span className="font-bold">
+                      {analytics.pendingPromisesCount} (₹{analytics.pendingPromisesAmount.toLocaleString()})
+                    </span>
+                  </div>
+                </div>
+                {isOwner && (
+                  <div className="pt-2 border-t border-border/50 space-y-1 bg-neutral-50 dark:bg-neutral-900/40 p-2.5 rounded-xl">
+                    <span className="text-[10px] font-bold uppercase text-muted-foreground block">
+                      Gateway Settlements (Not Business Profit)
+                    </span>
+                    <div className="flex justify-between">
+                      <span>Gross Gateway</span>
+                      <span className="font-mono">₹{analytics.grossGatewaySettled.toLocaleString()}</span>
+                    </div>
+                    <div className="flex justify-between text-rose-600">
+                      <span>Gateway Fees & GST</span>
+                      <span className="font-mono">-₹{analytics.totalGatewayFees.toLocaleString()}</span>
+                    </div>
+                    <div className="flex justify-between font-bold">
+                      <span>Net Gateway Settlement</span>
+                      <span className="font-mono text-emerald-600">₹{analytics.netGatewaySettlement.toLocaleString()}</span>
+                    </div>
+                  </div>
+                )}
+              </CardContent>
+            </Card>
+          </div>
+        </div>
+      )}
+
+      {/* TAB 2: INVOICES & BILLING */}
+      {activeTab === "invoices" && (
+        <div className="space-y-3">
+          <div className="flex flex-col md:flex-row gap-2 md:items-center justify-between bg-card p-3 rounded-2xl border border-border/70">
+            <div className="flex flex-wrap items-center gap-2">
+              <Input
+                type="month"
+                aria-label="Billing Period"
+                value={periodKey}
+                onChange={(e) => setPeriodKey(e.target.value)}
+                className="h-9 w-40 text-xs"
+              />
+              <Button size="sm" onClick={() => void handleGenerateMonthly()} className="h-9 text-xs font-bold">
+                Generate Monthly Invoices
+              </Button>
+              <Button size="sm" variant="outline" onClick={handleRefreshOverdue} className="h-9 text-xs">
+                Mark Overdue
+              </Button>
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={() => setIsCustomInvOpen(true)}
+                className="h-9 text-xs space-x-1"
+              >
+                <Plus className="h-3.5 w-3.5" />
+                <span>Custom / Deposit</span>
+              </Button>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="relative">
+                <Search className="h-3.5 w-3.5 text-muted-foreground absolute left-2.5 top-2.5" />
+                <Input
+                  placeholder="Resident or invoice..."
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  className="h-9 pl-8 text-xs w-44"
+                />
+              </div>
+              <Input type="date" value={fromDate} onChange={(e) => setFromDate(e.target.value)} className="h-9 w-34 text-xs" />
+              <Input type="date" value={toDate} onChange={(e) => setToDate(e.target.value)} className="h-9 w-34 text-xs" />
+            </div>
+          </div>
+
+          <div className="flex items-center space-x-1.5 overflow-x-auto pb-1 scrollbar-none">
+            {["all", "Pending", "Partially Paid", "Overdue", "Paid", "Cancelled", "Refunded"].map((st) => (
+              <button
+                key={st}
+                onClick={() => setInvoiceFilter(st)}
+                className={`px-3 py-1.5 rounded-full text-[11px] font-bold border whitespace-nowrap ${
+                  invoiceFilter === st
+                    ? "bg-primary text-primary-foreground border-primary"
+                    : "bg-card text-muted-foreground border-border/60"
+                }`}
+              >
+                {st === "all" ? `All (${invoices.length})` : st}
+              </button>
+            ))}
+          </div>
+
+          {/* Mobile Cards */}
+          <div className="md:hidden space-y-2.5">
+            {filteredInvoices.length === 0 ? (
+              <EmptyState title="No Invoices" description="Adjust filters or generate monthly rent invoices." />
+            ) : (
+              filteredInvoices.map((inv) => (
+                <div key={inv.id} className="p-3.5 rounded-2xl bg-card border border-border/70 space-y-2.5 text-xs">
+                  <div className="flex justify-between items-start">
+                    <div>
+                      <span className="font-bold text-sm block">{inv.studentName}</span>
+                      <span className="text-[11px] font-mono text-muted-foreground">
+                        {inv.invoiceNumber} · {inv.billingPeriod}
+                      </span>
+                    </div>
+                    <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-secondary">
+                      {inv.status}
+                    </span>
+                  </div>
+                  <div className="flex justify-between text-[11px]">
+                    <span>Total: ₹{inv.totalAmount.toLocaleString()}</span>
+                    <span className="font-bold text-rose-600">Due: ₹{inv.balanceDue.toLocaleString()}</span>
+                  </div>
+                  <div className="flex flex-wrap gap-1.5 pt-1">
+                    {inv.balanceDue > 0 && inv.status !== "Cancelled" && (
+                      <>
+                        <Button size="sm" className="h-8 text-[11px]" onClick={() => openCollectSheet(inv)}>
+                          Collect Cash/UPI
+                        </Button>
+                        <Button size="sm" variant="outline" className="h-8 text-[11px]" onClick={() => void handleCreatePaymentLink(inv)}>
+                          Payment Link
+                        </Button>
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          className="h-8 text-[11px]"
+                          onClick={() => {
+                            setPromiseInvoice(inv);
+                            setPromisedAmount(inv.balanceDue);
+                          }}
+                        >
+                          Promise
+                        </Button>
+                      </>
+                    )}
+                    <Button size="sm" variant="ghost" className="h-8 text-[11px]" onClick={() => setDetailInvoice(inv)}>
+                      Details
+                    </Button>
+                  </div>
+                </div>
+              ))
+            )}
+          </div>
+
+          {/* Desktop Table */}
+          <div className="hidden md:block">
+            <Card className="p-0 overflow-hidden border-border/70">
+              {filteredInvoices.length === 0 ? (
+                <EmptyState title="No Invoices" description="Adjust filters or generate monthly rent invoices." />
+              ) : (
+                <Table>
+                  <TableHeader>
+                    <TableRow>
+                      <TableHead>Invoice</TableHead>
+                      <TableHead>Resident</TableHead>
+                      <TableHead>Period</TableHead>
+                      <TableHead>Total</TableHead>
+                      <TableHead>Paid</TableHead>
+                      <TableHead>Balance Due</TableHead>
+                      <TableHead>Status</TableHead>
+                      <TableHead className="text-right">Actions</TableHead>
+                    </TableRow>
+                  </TableHeader>
+                  <TableBody>
+                    {filteredInvoices.map((inv) => (
+                      <TableRow key={inv.id}>
+                        <TableCell className="font-mono text-xs">{inv.invoiceNumber}</TableCell>
+                        <TableCell>
+                          <div className="font-semibold text-xs">{inv.studentName}</div>
+                          <div className="text-[10px] text-muted-foreground">
+                            {inv.roomNumber ? `Room ${inv.roomNumber}` : inv.kind}
+                          </div>
+                        </TableCell>
+                        <TableCell className="text-xs">{inv.billingPeriod}</TableCell>
+                        <TableCell className="font-mono text-xs">₹{inv.totalAmount.toLocaleString()}</TableCell>
+                        <TableCell className="font-mono text-xs text-emerald-600">₹{inv.paidAmount.toLocaleString()}</TableCell>
+                        <TableCell className="font-mono text-xs font-bold text-rose-600">₹{inv.balanceDue.toLocaleString()}</TableCell>
+                        <TableCell>
+                          <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-secondary">
+                            {inv.status}
+                          </span>
+                        </TableCell>
+                        <TableCell className="text-right space-x-1">
+                          {inv.balanceDue > 0 && inv.status !== "Cancelled" && (
+                            <>
+                              <Button size="sm" className="h-7 text-[11px]" onClick={() => openCollectSheet(inv)}>
+                                Collect
+                              </Button>
+                              <Button size="sm" variant="outline" className="h-7 text-[11px]" onClick={() => void handleCreatePaymentLink(inv)}>
+                                Link
+                              </Button>
+                              <Button
+                                size="sm"
+                                variant="outline"
+                                className="h-7 text-[11px]"
+                                onClick={() => {
+                                  setPromiseInvoice(inv);
+                                  setPromisedAmount(inv.balanceDue);
+                                }}
+                              >
+                                Promise
+                              </Button>
+                            </>
+                          )}
+                          <Button size="sm" variant="ghost" className="h-7 text-[11px]" onClick={() => setDetailInvoice(inv)}>
+                            View
+                          </Button>
+                        </TableCell>
+                      </TableRow>
+                    ))}
+                  </TableBody>
+                </Table>
+              )}
+            </Card>
+          </div>
+        </div>
+      )}
+
+      {/* TAB 3: PAYMENT LINKS & GATEWAY ORDERS */}
+      {activeTab === "links" && (
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+          <Card className="border-border/70">
+            <CardHeader className="py-3 px-4 border-b border-border/40">
+              <CardTitle className="text-xs font-bold flex items-center space-x-2">
+                <Link2 className="h-4 w-4 text-primary" />
+                <span>Generated Student Payment Links</span>
+              </CardTitle>
+            </CardHeader>
+            <CardContent className="p-4 space-y-2.5 text-xs">
+              {links.length === 0 ? (
+                <EmptyState title="No Payment Links" description="Generate a link from any pending invoice." />
+              ) : (
+                links.map((link) => (
+                  <div key={link.id} className="p-3 rounded-xl border border-border/60 space-y-2">
+                    <div className="flex justify-between items-start">
+                      <div>
+                        <span className="font-bold block">{link.displayResidentName} · {link.invoiceNumber}</span>
+                        <span className="text-[10px] font-mono text-muted-foreground">
+                          ₹{link.amount.toLocaleString()} · Expires {link.expiresAt.slice(0, 10)}
+                        </span>
+                      </div>
+                      <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-secondary">{link.status}</span>
+                    </div>
+                    <div className="flex flex-wrap gap-1.5">
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        className="h-7 text-[11px]"
+                        onClick={() => {
+                          if (typeof navigator !== "undefined" && navigator.clipboard) {
+                            void navigator.clipboard.writeText(link.url);
+                            toast.success("Link copied to clipboard.");
+                          }
+                        }}
+                      >
+                        <Copy className="h-3 w-3 mr-1" /> Copy URL
+                      </Button>
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        className="h-7 text-[11px]"
+                        onClick={() => window.open(`/pay/${link.token}`, "_blank", "noopener,noreferrer")}
+                      >
+                        <ExternalLink className="h-3 w-3 mr-1" /> Open Page
+                      </Button>
+                      {link.status === "Active" && (
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          className="h-7 text-[11px] text-rose-600"
+                          onClick={() =>
+                            void paymentGatewayService
+                              .revokePaymentLink(link.token, user?.displayName || "Staff")
+                              .then(() => {
+                                toast.info("Payment link revoked.");
+                                reloadAll();
+                              })
+                          }
+                        >
+                          <Ban className="h-3 w-3 mr-1" /> Revoke
+                        </Button>
+                      )}
+                    </div>
+                  </div>
+                ))
+              )}
+            </CardContent>
+          </Card>
+
+          <Card className="border-border/70">
+            <CardHeader className="py-3 px-4 border-b border-border/40">
+              <CardTitle className="text-xs font-bold">Gateway Payment Orders & Verification</CardTitle>
+            </CardHeader>
+            <CardContent className="p-4 space-y-2.5 text-xs">
+              {orders.length === 0 ? (
+                <EmptyState title="No Gateway Orders" description="Orders appear when students or sandbox tests start online checkout." />
+              ) : (
+                orders.map((ord) => (
+                  <div key={ord.id} className="p-3 rounded-xl border border-border/60 flex justify-between items-center">
+                    <div>
+                      <span className="font-mono font-bold block">{ord.gatewayOrderId}</span>
+                      <span className="text-[11px] text-muted-foreground">
+                        {ord.studentName} · {ord.invoiceNumber} · {ord.provider}
+                      </span>
+                    </div>
+                    <div className="text-right">
+                      <span className="font-mono font-bold block">₹{ord.amount.toLocaleString()}</span>
+                      <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-secondary">{ord.status}</span>
+                    </div>
+                  </div>
+                ))
+              )}
+            </CardContent>
+          </Card>
+        </div>
+      )}
+
+      {/* TAB 4: PROMISES TO PAY */}
+      {activeTab === "promises" && (
+        <div className="space-y-3">
+          <div className="p-3 rounded-xl bg-amber-500/10 border border-amber-500/20 text-xs flex items-center space-x-2">
+            <CalendarClock className="h-4 w-4 text-amber-600 shrink-0" />
+            <span>
+              Promise-to-Pay entries track committed dates and follow-ups cleanly. They never credit ledger balances until verified Cash, Direct UPI, or Gateway payment settles.
+            </span>
+          </div>
+          {commitments.length === 0 ? (
+            <EmptyState title="No Payment Promises" description="Record a resident commitment from any pending invoice." />
+          ) : (
+            <div className="space-y-2.5">
+              {commitments.map((c) => (
+                <div key={c.id} className="p-3.5 rounded-2xl bg-card border border-border/70 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs">
+                  <div>
+                    <span className="font-bold text-sm block">{c.studentName} · {c.invoiceNumber}</span>
+                    <span className="text-[11px] text-muted-foreground">
+                      Promised ₹{c.promisedAmount.toLocaleString()} by <strong>{c.promisedDate}</strong> · Follow-up: {c.followUpDate}
+                    </span>
+                    {c.notes && <p className="text-[11px] text-muted-foreground mt-0.5">{c.notes}</p>}
+                  </div>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-secondary">{c.status}</span>
+                    {c.status === "Pending" && (
+                      <>
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          className="h-7 text-[11px]"
+                          onClick={() =>
+                            void paymentGatewayService
+                              .updateCommitmentStatus(c.id, "Broken", user?.displayName || "Staff")
+                              .then(reloadAll)
+                          }
+                        >
+                          Mark Broken
+                        </Button>
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          className="h-7 text-[11px] text-rose-600"
+                          onClick={() =>
+                            void paymentGatewayService
+                              .updateCommitmentStatus(c.id, "Cancelled", user?.displayName || "Staff")
+                              .then(reloadAll)
+                          }
+                        >
+                          Cancel
+                        </Button>
+                      </>
+                    )}
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* TAB 5: REMINDERS */}
+      {activeTab === "reminders" && (
+        <div className="space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-2 p-3.5 rounded-2xl bg-card border border-border/70">
+            <div className="text-xs">
+              <span className="font-bold block">Automated Rent Reminders</span>
+              <span className="text-muted-foreground">
+                Polite, rate-limited schedule ({settings.reminderSchedule.upcomingDaysBefore}d before, due date, overdue every {settings.reminderSchedule.overdueIntervalDays}d)
+              </span>
+            </div>
+            <Button size="sm" onClick={() => void handleRunReminders()} className="h-9 text-xs font-bold space-x-1.5">
+              <Bell className="h-3.5 w-3.5" />
+              <span>Evaluate Due & Overdue Reminders</span>
+            </Button>
+          </div>
+
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+            <Card className="border-border/70">
+              <CardHeader className="py-3 px-4 border-b border-border/40">
+                <CardTitle className="text-xs font-bold">Resident Opt-Out Preferences</CardTitle>
+              </CardHeader>
+              <CardContent className="p-4 space-y-2 text-xs">
+                {studentService
+                  .getStudents()
+                  .filter((s) => s.status === "Active")
+                  .map((s) => {
+                    const optedOut = Boolean(s.communicationPreferences?.optOutReminders);
+                    return (
+                      <div key={s.id} className="flex items-center justify-between p-2 rounded-lg border border-border/50">
+                        <span>{s.name} ({s.id})</span>
+                        <Button
+                          size="sm"
+                          variant={optedOut ? "destructive" : "outline"}
+                          className="h-7 text-[11px]"
+                          onClick={() => toggleStudentReminderOptOut(s.id, !optedOut)}
+                        >
+                          {optedOut ? "Opted Out" : "Reminders Active"}
+                        </Button>
+                      </div>
+                    );
+                  })}
+              </CardContent>
+            </Card>
+
+            <Card className="border-border/70">
+              <CardHeader className="py-3 px-4 border-b border-border/40">
+                <CardTitle className="text-xs font-bold">Delivery Logs</CardTitle>
+              </CardHeader>
+              <CardContent className="p-4 space-y-2 text-xs">
+                {reminders.length === 0 ? (
+                  <EmptyState title="No Reminders Attempted" description="Run reminder evaluation to view delivery logs." />
+                ) : (
+                  reminders.map((log) => (
+                    <div key={log.id} className="p-2.5 rounded-xl border border-border/60 space-y-1">
+                      <div className="flex justify-between">
+                        <span className="font-bold">{log.studentName} · {log.type}</span>
+                        <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-secondary">{log.status}</span>
+                      </div>
+                      <p className="text-[11px] text-muted-foreground">{log.messagePreview}</p>
+                      {log.failureReason && (
+                        <p className="text-[10px] text-rose-600">{log.failureReason}</p>
+                      )}
+                    </div>
+                  ))
+                )}
+              </CardContent>
+            </Card>
+          </div>
+        </div>
+      )}
+
+      {/* TAB 6: OWNER-ONLY REFUNDS & GATEWAY CONFIG */}
+      {activeTab === "config" && isOwner && (
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+          <Card className="border-border/70">
+            <CardHeader className="py-3 px-4 border-b border-border/40">
+              <CardTitle className="text-xs font-bold flex items-center space-x-2">
+                <Settings2 className="h-4 w-4 text-primary" />
+                <span>Billing Policy & Gateway Settings (Owner Only)</span>
+              </CardTitle>
+            </CardHeader>
+            <CardContent className="p-4 space-y-3 text-xs">
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <Label className="mb-1 block">Default Gateway Provider</Label>
+                  <select
+                    value={settings.defaultProvider}
+                    onChange={(e) =>
+                      setSettings((prev) => ({
+                        ...prev,
+                        defaultProvider: e.target.value as PaymentGatewayProvider,
+                      }))
+                    }
+                    className="w-full h-9 px-2.5 rounded-xl border border-border bg-background text-xs"
+                  >
+                    <option value="razorpay">Razorpay</option>
+                    <option value="cashfree">Cashfree</option>
+                  </select>
+                </div>
+                <div>
+                  <Label className="mb-1 block">Gateway Mode</Label>
+                  <select
+                    value={settings.gatewayMode}
+                    onChange={(e) =>
+                      setSettings((prev) => ({
+                        ...prev,
+                        gatewayMode: e.target.value as "sandbox" | "live",
+                      }))
+                    }
+                    className="w-full h-9 px-2.5 rounded-xl border border-border bg-background text-xs"
+                  >
+                    <option value="sandbox">Sandbox / Test</option>
+                    <option value="live">Live Production</option>
+                  </select>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <Label className="mb-1 block">Direct UPI Handle</Label>
+                  <Input
+                    value={settings.directUpiHandle}
+                    onChange={(e) =>
+                      setSettings((prev) => ({ ...prev, directUpiHandle: e.target.value }))
+                    }
+                    placeholder="hostel@okicici"
+                    className="h-9"
+                  />
+                </div>
+                <div>
+                  <Label className="mb-1 block">Link Expiry (Hours)</Label>
+                  <Input
+                    type="number"
+                    value={settings.defaultLinkExpiryHours}
+                    onChange={(e) =>
+                      setSettings((prev) => ({
+                        ...prev,
+                        defaultLinkExpiryHours: Number(e.target.value || 72),
+                      }))
+                    }
+                    className="h-9"
+                  />
+                </div>
+              </div>
+
+              <label className="flex items-center space-x-2 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={settings.prorateMidCycleAdmissions}
+                  onChange={(e) =>
+                    setSettings((prev) => ({ ...prev, prorateMidCycleAdmissions: e.target.checked }))
+                  }
+                />
+                <span>Prorate rent automatically for mid-cycle admissions</span>
+              </label>
+              <label className="flex items-center space-x-2 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={settings.reminderSchedule.enabled}
+                  onChange={(e) =>
+                    setSettings((prev) => ({
+                      ...prev,
+                      reminderSchedule: { ...prev.reminderSchedule, enabled: e.target.checked },
+                    }))
+                  }
+                />
+                <span>Enable scheduled rent reminders</span>
+              </label>
+
+              <div className="p-3 rounded-xl bg-amber-500/10 border border-amber-500/20 text-[11px] space-y-1">
+                <div className="flex items-center space-x-1.5 font-bold text-amber-800 dark:text-amber-300">
+                  <ShieldAlert className="h-3.5 w-3.5" />
+                  <span>Gateway Secrets Never Stored Here</span>
+                </div>
+                <p className="text-muted-foreground">
+                  Configure <code>RAZORPAY_KEY_ID</code>, <code>RAZORPAY_KEY_SECRET</code>, <code>RAZORPAY_WEBHOOK_SECRET</code> (or Cashfree equivalents) only in Firebase Cloud Functions Secrets.
+                </p>
+              </div>
+
+              <Button size="sm" onClick={() => void handleSaveSettings()} className="w-full h-9 font-bold">
+                Save Payment Settings
+              </Button>
+            </CardContent>
+          </Card>
+
+          <Card className="border-border/70">
+            <CardHeader className="py-3 px-4 border-b border-border/40">
+              <CardTitle className="text-xs font-bold flex items-center space-x-2">
+                <RotateCcw className="h-4 w-4 text-rose-600" />
+                <span>Verified Payments & Owner Refunds</span>
+              </CardTitle>
+            </CardHeader>
+            <CardContent className="p-4 space-y-3 text-xs">
+              {payments.map((pay) => (
+                <div key={pay.id} className="p-2.5 rounded-xl border border-border/60 flex justify-between items-center">
+                  <div>
+                    <span className="font-bold block">{pay.studentName} · {pay.method}</span>
+                    <span className="text-[10px] font-mono text-muted-foreground">
+                      {pay.receiptNumber} · ₹{pay.amount.toLocaleString()} ·{" "}
+                      {pay.gatewayVerified ? "Gateway Verified" : "Manually Verified"}
+                    </span>
+                  </div>
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    className="h-7 text-[11px]"
+                    onClick={() => {
+                      setRefundPayment(pay);
+                      setRefundAmount(pay.amount);
+                      setRefundReason("");
+                    }}
+                  >
+                    Refund
+                  </Button>
+                </div>
+              ))}
+              {refunds.length > 0 && (
+                <div className="pt-2 border-t border-border/40 space-y-1.5">
+                  <span className="text-[10px] font-bold uppercase text-muted-foreground block">
+                    Refund History ({refunds.length})
+                  </span>
+                  {refunds.map((rf) => (
+                    <div key={rf.id} className="flex justify-between text-[11px]">
+                      <span>{rf.studentName} ({rf.reason})</span>
+                      <span className="font-mono font-bold">₹{rf.amount.toLocaleString()} · {rf.status}</span>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </CardContent>
+          </Card>
+        </div>
+      )}
+
+      {/* COLLECT MANUAL CASH / VERIFIED DIRECT UPI BOTTOM SHEET */}
+      <BottomSheet
+        isOpen={Boolean(collectInvoice)}
+        onClose={() => setCollectInvoice(null)}
+        title="Collect Payment Against Invoice"
+        description={collectInvoice ? `${collectInvoice.invoiceNumber} · ${collectInvoice.studentName}` : ""}
+        footer={
+          <div className="w-full flex space-x-2">
+            <Button variant="outline" className="flex-1 h-10" onClick={() => setCollectInvoice(null)}>
+              Cancel
+            </Button>
+            <Button
+              className="flex-1 h-10 font-bold"
+              disabled={manualPaySubmit.isSubmitting}
+              onClick={() => void handleManualPaySubmit()}
+            >
+              {manualPaySubmit.isSubmitting ? "Posting..." : "Confirm Verified Entry"}
+            </Button>
+          </div>
+        }
+      >
+        <div className="space-y-3 text-xs">
+          <div>
+            <Label className="mb-1 block">Amount Received (₹)</Label>
+            <Input
+              type="number"
+              value={collectAmount || ""}
+              onChange={(e) => setCollectAmount(Number(e.target.value))}
+              className="h-10 font-mono font-bold"
+            />
+          </div>
+          <div className="grid grid-cols-2 gap-2">
+            {(["Cash", "Direct UPI"] as const).map((m) => (
+              <button
+                key={m}
+                type="button"
+                onClick={() => setCollectMethod(m)}
+                className={`py-2 rounded-xl border font-bold ${
+                  collectMethod === m
+                    ? "bg-primary text-primary-foreground border-primary"
+                    : "bg-secondary/50 text-muted-foreground border-border"
+                }`}
+              >
+                {m}
+              </button>
+            ))}
+          </div>
+          {collectMethod === "Direct UPI" && (
+            <div className="space-y-2 p-3 rounded-xl border border-amber-500/30 bg-amber-500/5">
+              <div>
+                <Label className="mb-1 block">UPI Transaction / UTR Reference *</Label>
+                <Input
+                  value={upiReference}
+                  onChange={(e) => setUpiReference(e.target.value)}
+                  placeholder="12-digit UTR / Ref ID"
+                  className="h-9 font-mono"
+                />
+              </div>
+              <label className="flex items-start space-x-2 cursor-pointer text-[11px]">
+                <input
+                  type="checkbox"
+                  checked={upiVerifiedConfirmed}
+                  onChange={(e) => setUpiVerifiedConfirmed(e.target.checked)}
+                />
+                <span>
+                  I verified this Direct UPI credit in the hostel bank/UPI statement (screenshots alone do not verify payment).
+                </span>
+              </label>
+              <Input
+                value={screenshotNote}
+                onChange={(e) => setScreenshotNote(e.target.value)}
+                placeholder="Optional screenshot file note (informational only)"
+                className="h-8 text-[11px]"
+              />
+            </div>
+          )}
+          <div>
+            <Label className="mb-1 block">Notes</Label>
+            <Input
+              value={collectNotes}
+              onChange={(e) => setCollectNotes(e.target.value)}
+              placeholder="Desk receipt notes"
+              className="h-9"
+            />
+          </div>
+        </div>
+      </BottomSheet>
+
+      {/* INVOICE DETAIL & OWNER ADJUSTMENTS BOTTOM SHEET */}
+      <BottomSheet
+        isOpen={Boolean(detailInvoice)}
+        onClose={() => setDetailInvoice(null)}
+        title={detailInvoice ? `Invoice ${detailInvoice.invoiceNumber}` : "Invoice Detail"}
+        description={detailInvoice ? `${detailInvoice.studentName} · ${detailInvoice.billingPeriod}` : ""}
+      >
+        {detailInvoice && (
+          <div className="space-y-4 text-xs">
+            <div className="space-y-1.5 border border-border/60 rounded-xl p-3">
+              {detailInvoice.lineItems.map((item) => (
+                <div key={item.id} className="flex justify-between">
+                  <span>{item.label}</span>
+                  <span className="font-mono font-bold">₹{item.amount.toLocaleString()}</span>
+                </div>
+              ))}
+              {detailInvoice.prorationNote && (
+                <p className="text-[11px] text-blue-600 pt-1">{detailInvoice.prorationNote}</p>
+              )}
+              <div className="flex justify-between pt-2 border-t border-border/40 font-bold">
+                <span>Balance Due</span>
+                <span className="font-mono text-rose-600">₹{detailInvoice.balanceDue.toLocaleString()}</span>
+              </div>
+            </div>
+
+            {detailInvoice.status !== "Cancelled" && (
+              <div className="space-y-2 p-3 rounded-xl border border-border/60">
+                <Label className="font-bold block">Add Additional Charge</Label>
+                <div className="flex gap-2">
+                  <Input
+                    value={chargeLabel}
+                    onChange={(e) => setChargeLabel(e.target.value)}
+                    placeholder="Electricity / Damage"
+                    className="h-9 flex-1"
+                  />
+                  <Input
+                    type="number"
+                    value={chargeAmount || ""}
+                    onChange={(e) => setChargeAmount(Number(e.target.value))}
+                    placeholder="₹"
+                    className="h-9 w-24 font-mono"
+                  />
+                  <Button
+                    size="sm"
+                    className="h-9"
+                    onClick={() =>
+                      void invoiceService
+                        .addChargeToInvoice(
+                          detailInvoice.id,
+                          chargeLabel,
+                          "Utility Charge",
+                          chargeAmount,
+                          user?.displayName || "Staff"
+                        )
+                        .then((updated) => {
+                          setDetailInvoice(updated);
+                          setChargeLabel("");
+                          setChargeAmount(0);
+                          reloadAll();
+                          toast.success("Additional charge added.");
+                        })
+                        .catch((err) => toast.error(err.message))
+                    }
+                  >
+                    Add
+                  </Button>
+                </div>
+              </div>
+            )}
+
+            <HasPermission permission="manage:finance">
+              {detailInvoice.balanceDue > 0 && detailInvoice.status !== "Cancelled" && (
+                <div className="space-y-2 p-3 rounded-xl border border-border/60">
+                  <Label className="font-bold block">Apply Authorized Discount (Owner)</Label>
+                  <div className="flex gap-2">
+                    <Input
+                      value={discountLabel}
+                      onChange={(e) => setDiscountLabel(e.target.value)}
+                      placeholder="Discount reason"
+                      className="h-9 flex-1"
+                    />
+                    <Input
+                      type="number"
+                      value={discountAmount || ""}
+                      onChange={(e) => setDiscountAmount(Number(e.target.value))}
+                      placeholder="₹"
+                      className="h-9 w-24 font-mono"
+                    />
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      className="h-9"
+                      onClick={() =>
+                        void invoiceService
+                          .applyDiscountToInvoice(
+                            detailInvoice.id,
+                            discountLabel,
+                            discountAmount,
+                            user?.displayName || "Owner"
+                          )
+                          .then((updated) => {
+                            setDetailInvoice(updated);
+                            setDiscountLabel("");
+                            setDiscountAmount(0);
+                            reloadAll();
+                            toast.success("Discount applied.");
+                          })
+                          .catch((err) => toast.error(err.message))
+                      }
+                    >
+                      Apply
+                    </Button>
+                  </div>
+                </div>
+              )}
+
+              {detailInvoice.paidAmount === 0 && detailInvoice.status !== "Cancelled" && (
+                <Button
+                  size="sm"
+                  variant="destructive"
+                  className="w-full h-9"
+                  onClick={async () => {
+                    const ok = await dialog.confirm({
+                      title: "Cancel Invoice?",
+                      message: `Cancel ${detailInvoice.invoiceNumber}? Paid invoices cannot be cancelled.`,
+                      confirmLabel: "Cancel Invoice",
+                      variant: "destructive",
+                    });
+                    if (!ok) return;
+                    await invoiceService.cancelInvoice(
+                      detailInvoice.id,
+                      "Owner cancelled unpaid invoice",
+                      user?.displayName || "Owner"
+                    );
+                    setDetailInvoice(null);
+                    reloadAll();
+                    toast.info("Invoice cancelled.");
+                  }}
+                >
+                  Cancel Unpaid Invoice
+                </Button>
+              )}
+            </HasPermission>
+          </div>
+        )}
+      </BottomSheet>
+
+      {/* CUSTOM / DEPOSIT INVOICE SHEET */}
+      <BottomSheet
+        isOpen={isCustomInvOpen}
+        onClose={() => setIsCustomInvOpen(false)}
+        title="Create Custom / Deposit Invoice"
+        footer={
+          <div className="w-full flex space-x-2">
+            <Button variant="outline" className="flex-1 h-10" onClick={() => setIsCustomInvOpen(false)}>
+              Cancel
+            </Button>
+            <Button
+              className="flex-1 h-10 font-bold"
+              onClick={() =>
+                void invoiceService
+                  .createCustomInvoice({
+                    studentId: customStudentId,
+                    kind: customKind,
+                    amount: customAmount,
+                    label: customLabel || customKind,
+                    dueDate: customDueDate,
+                    operator: user?.displayName || "Staff",
+                  })
+                  .then(() => {
+                    setIsCustomInvOpen(false);
+                    reloadAll();
+                    toast.success("Invoice created.");
+                  })
+                  .catch((err) => toast.error(err.message))
+              }
+            >
+              Create Invoice
+            </Button>
+          </div>
+        }
+      >
+        <div className="space-y-3 text-xs">
+          <div>
+            <Label className="mb-1 block">Resident</Label>
+            <select
+              value={customStudentId}
+              onChange={(e) => setCustomStudentId(e.target.value)}
+              className="w-full h-10 px-3 rounded-xl border border-border bg-background"
+            >
+              <option value="">-- Choose Resident --</option>
+              {studentService.getStudents().filter((s) => s.status === "Active").map((s) => (
+                <option key={s.id} value={s.id}>{s.name} ({s.id})</option>
+              ))}
+            </select>
+          </div>
+          <div className="grid grid-cols-2 gap-2">
+            <div>
+              <Label className="mb-1 block">Kind</Label>
+              <select
+                value={customKind}
+                onChange={(e) => setCustomKind(e.target.value as typeof customKind)}
+                className="w-full h-10 px-2 rounded-xl border border-border bg-background"
+              >
+                <option value="Security Deposit">Security Deposit</option>
+                <option value="Additional Charge">Additional Charge</option>
+              </select>
+            </div>
+            <div>
+              <Label className="mb-1 block">Amount (₹)</Label>
+              <Input
+                type="number"
+                value={customAmount || ""}
+                onChange={(e) => setCustomAmount(Number(e.target.value))}
+                className="h-10 font-mono font-bold"
+              />
+            </div>
+          </div>
+          <Input value={customLabel} onChange={(e) => setCustomLabel(e.target.value)} placeholder="Description" className="h-10" />
+          <Input type="date" value={customDueDate} onChange={(e) => setCustomDueDate(e.target.value)} className="h-10" />
+        </div>
+      </BottomSheet>
+
+      {/* PROMISE TO PAY SHEET */}
+      <BottomSheet
+        isOpen={Boolean(promiseInvoice)}
+        onClose={() => setPromiseInvoice(null)}
+        title="Record Promise-to-Pay"
+        description={promiseInvoice ? `${promiseInvoice.studentName} · ${promiseInvoice.invoiceNumber}` : ""}
+        footer={
+          <div className="w-full flex space-x-2">
+            <Button variant="outline" className="flex-1 h-10" onClick={() => setPromiseInvoice(null)}>
+              Cancel
+            </Button>
+            <Button className="flex-1 h-10 font-bold" onClick={() => void handleCreatePromise()}>
+              Save Commitment
+            </Button>
+          </div>
+        }
+      >
+        <div className="space-y-3 text-xs">
+          <div>
+            <Label className="mb-1 block">Promised Amount (₹)</Label>
+            <Input
+              type="number"
+              value={promisedAmount || ""}
+              onChange={(e) => setPromisedAmount(Number(e.target.value))}
+              className="h-10 font-mono"
+            />
+          </div>
+          <div>
+            <Label className="mb-1 block">Promised Payment Date</Label>
+            <Input
+              type="date"
+              value={promisedDate}
+              onChange={(e) => setPromisedDate(e.target.value)}
+              className="h-10"
+            />
+          </div>
+          <div>
+            <Label className="mb-1 block">Notes</Label>
+            <Input value={promiseNotes} onChange={(e) => setPromiseNotes(e.target.value)} placeholder="Reason / follow-up context" className="h-10" />
+          </div>
+        </div>
+      </BottomSheet>
+
+      {/* OWNER REFUND SHEET */}
+      <BottomSheet
+        isOpen={Boolean(refundPayment)}
+        onClose={() => setRefundPayment(null)}
+        title="Process Payment Refund (Owner Only)"
+        description={refundPayment ? `${refundPayment.studentName} · ${refundPayment.receiptNumber}` : ""}
+        footer={
+          <div className="w-full flex space-x-2">
+            <Button variant="outline" className="flex-1 h-10" onClick={() => setRefundPayment(null)}>
+              Cancel
+            </Button>
+            <Button variant="destructive" className="flex-1 h-10 font-bold" onClick={() => void handleIssueRefund()}>
+              Confirm Refund
+            </Button>
+          </div>
+        }
+      >
+        <div className="space-y-3 text-xs">
+          <div>
+            <Label className="mb-1 block">Refund Amount (₹)</Label>
+            <Input
+              type="number"
+              value={refundAmount || ""}
+              onChange={(e) => setRefundAmount(Number(e.target.value))}
+              className="h-10 font-mono font-bold"
+            />
+          </div>
+          <div>
+            <Label className="mb-1 block">Reason</Label>
+            <Input
+              value={refundReason}
+              onChange={(e) => setRefundReason(e.target.value)}
+              placeholder="Excess payment / checkout settlement adjustment"
+              className="h-10"
+            />
+          </div>
+        </div>
+      </BottomSheet>
+    </div>
+  );
+};

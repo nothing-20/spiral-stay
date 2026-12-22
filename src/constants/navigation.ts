@@ -2,6 +2,7 @@ import {
   LayoutDashboard,
   Users,
   IndianRupee,
+  CreditCard,
   BedDouble,
   Settings,
   Activity,
@@ -58,6 +59,12 @@ export const navigationItems: NavItem[] = [
     title: "Finance & Rent",
     path: "/dashboard/owner/finance",
     icon: IndianRupee,
+    roles: ["owner", "operations", "super_admin"],
+  },
+  {
+    title: "Smart Rent & Links",
+    path: "/dashboard/owner/rent-collection",
+    icon: CreditCard,
     roles: ["owner", "operations", "super_admin"],
   },
   {

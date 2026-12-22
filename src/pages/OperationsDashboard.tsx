@@ -210,6 +210,11 @@ export const OperationsDashboard: React.FC = () => {
           <Button size="sm" variant="outline" className="justify-start space-x-2 border-border/80 text-neutral-800 h-10 font-bold" onClick={() => setIsPayModalOpen(true)}>
             <IndianRupee className="h-4 w-4 shrink-0" /> <span>Collect Rent</span>
           </Button>
+          <Link to="/dashboard/owner/rent-collection">
+            <Button size="sm" variant="outline" className="w-full justify-start space-x-2 border-border/80 text-neutral-800 h-10 font-bold">
+              <IndianRupee className="h-4 w-4 shrink-0 text-emerald-600" /> <span>Payment Links</span>
+            </Button>
+          </Link>
           <Link to="/dashboard/owner/finance">
             <Button size="sm" variant="outline" className="w-full justify-start space-x-2 border-border/80 text-neutral-800 h-10 font-bold">
               <ArrowUpRight className="h-4 w-4 shrink-0" /> <span>Record Expense</span>

@@ -38,6 +38,11 @@ export interface Student {
   rentPlanId: string;
   depositPaid: number;
   outstandingBalance: number;
+  communicationPreferences?: {
+    optOutReminders?: boolean;
+    preferredChannel?: "whatsapp" | "email" | "sms";
+    whatsappOptIn?: boolean;
+  };
 
   // Documents checklists
   aadhaarUploaded: boolean;

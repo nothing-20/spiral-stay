@@ -529,7 +529,7 @@ export const OwnerDashboard: React.FC = () => {
                   <span className="text-muted-foreground">Pending Rent Balance:</span>
                   <span className="font-bold font-mono text-rose-600">₹{financialStats.outstandingRent.toLocaleString()}</span>
                 </div>
-                <div className="grid grid-cols-2 gap-2 pt-1">
+                <div className="grid grid-cols-3 gap-2 pt-1">
                   <Button
                     size="sm"
                     onClick={() => setDrillDownType("pending-rent")}
@@ -537,6 +537,14 @@ export const OwnerDashboard: React.FC = () => {
                     variant="outline"
                   >
                     Dues ({financialStats.overdueResidents.length})
+                  </Button>
+                  <Button
+                    size="sm"
+                    onClick={() => navigate("/dashboard/owner/rent-collection")}
+                    className="w-full text-xs font-semibold h-9"
+                    variant="outline"
+                  >
+                    Smart Links
                   </Button>
                   <Button
                     size="sm"

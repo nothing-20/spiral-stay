@@ -215,6 +215,10 @@ async function run() {
   // 6. Real-time synchronization listener across Owner -> Receptionist devices (collection-level, matching cloudSyncService)
   let syncedStudentName = null;
   let unsubscribe = () => {};
+  let resolveReady = () => {};
+  const listenerReady = new Promise((res) => {
+    resolveReady = res;
+  });
   const syncedPromise = new Promise((resolve, reject) => {
     const timer = setTimeout(() => {
       reject(new Error(`Timed out waiting for cross-client onSnapshot (value=${syncedStudentName})`));
@@ -222,6 +226,7 @@ async function run() {
     unsubscribe = onSnapshot(
       collection(opsA.db, "hostels", hostelA, "students"),
       (snap) => {
+        resolveReady();
         const hit = snap.docs.find((d) => d.id === "STU-LIVE-1");
         if (hit && hit.data().name === "Live Synced Resident") {
           syncedStudentName = hit.data().name;
@@ -230,12 +235,14 @@ async function run() {
         }
       },
       (err) => {
+        resolveReady();
         clearTimeout(timer);
         reject(err);
       }
     );
   });
 
+  await listenerReady;
   await setDoc(doc(ownerA.db, "hostels", hostelA, "students", "STU-LIVE-1"), {
     id: "STU-LIVE-1",
     name: "Live Synced Resident",
@@ -861,6 +868,156 @@ async function run() {
   assert.equal(afterDeleteRoom.data().bedCount, 1, "Atomic bed delete must decrement room bedCount to 1");
   await signOut(ownerA2.auth);
   console.log("✔ Concurrent Owner bed creation race, bypass denial & room bedCount consistency verified");
+
+  // 7E. Phase 4 Smart Rent Invoices, Public Payment Links, Secrets & Webhook Immutability
+  await setDoc(doc(ownerA.db, "hostels", hostelA, "invoices", "INV-P4-1"), {
+    id: "INV-P4-1",
+    invoiceNumber: "SS-202609-P4",
+    hostelId: hostelA,
+    studentId: "STU-LIVE-1",
+    studentName: "Live Synced Resident",
+    totalAmount: 9500,
+    paidAmount: 0,
+    balanceDue: 9500,
+    currency: "INR",
+    status: "Pending",
+  });
+
+  // Public payment link cannot include sensitive student PII
+  await expectDenied(
+    "public payment link with PII phone denied",
+    setDoc(doc(opsA.db, "publicPaymentLinks", "pl_token_pii_bad"), {
+      token: "pl_token_pii_bad",
+      hostelId: hostelA,
+      invoiceId: "INV-P4-1",
+      amount: 9500,
+      currency: "INR",
+      status: "Active",
+      phone: "+91 99999 00000",
+    })
+  );
+
+  // Ops creates valid tokenized public link view (zero PII)
+  await setDoc(doc(opsA.db, "publicPaymentLinks", "pl_token_p4_001"), {
+    token: "pl_token_p4_001",
+    hostelId: hostelA,
+    hostelName: "Hostel Alpha",
+    invoiceId: "INV-P4-1",
+    invoiceNumber: "SS-202609-P4",
+    displayResidentName: "Live R.",
+    amount: 9500,
+    currency: "INR",
+    status: "Active",
+    expiresAt: "2027-01-01T00:00:00Z",
+  });
+
+  // Unauthenticated student CAN read specific token doc but CANNOT list/enumerate or read private invoices
+  const anonPaySnap = await getDoc(doc(anon.db, "publicPaymentLinks", "pl_token_p4_001"));
+  assert.equal(anonPaySnap.exists(), true);
+  assert.equal(anonPaySnap.data().amount, 9500);
+  await expectDenied(
+    "anon list publicPaymentLinks denied",
+    getDocsFromServer(collection(anon.db, "publicPaymentLinks"))
+  );
+  await expectDenied(
+    "anon read private invoice denied",
+    getDoc(doc(anon.db, "hostels", hostelA, "invoices", "INV-P4-1"))
+  );
+
+  // Cross-tenant invoice access denied
+  await expectDenied(
+    "cross-tenant read invoice denied",
+    getDoc(doc(ownerB.db, "hostels", hostelA, "invoices", "INV-P4-1"))
+  );
+
+  // Receptionist manual cash payment allowed (gatewayVerified: false), spoofed gatewayVerified: true denied
+  await setDoc(doc(opsA.db, "hostels", hostelA, "payments", "PAY-OPS-MANUAL-1"), {
+    id: "PAY-OPS-MANUAL-1",
+    hostelId: hostelA,
+    invoiceId: "INV-P4-1",
+    studentId: "STU-LIVE-1",
+    amount: 3000,
+    currency: "INR",
+    method: "Cash",
+    verificationSource: "manual_cash",
+    gatewayVerified: false,
+    collectedByUid: opsAUid,
+  });
+  await expectDenied(
+    "ops spoof gatewayVerified payment denied",
+    setDoc(doc(opsA.db, "hostels", hostelA, "payments", "PAY-OPS-SPOOF"), {
+      id: "PAY-OPS-SPOOF",
+      hostelId: hostelA,
+      invoiceId: "INV-P4-1",
+      studentId: "STU-LIVE-1",
+      amount: 6500,
+      currency: "INR",
+      method: "Razorpay",
+      verificationSource: "gateway_webhook",
+      gatewayVerified: true,
+      gatewayPaymentId: "pay_forged",
+    })
+  );
+  await expectDenied(
+    "owner client spoof gatewayVerified payment denied",
+    setDoc(doc(ownerA.db, "hostels", hostelA, "payments", "PAY-OWNER-SPOOF"), {
+      id: "PAY-OWNER-SPOOF",
+      hostelId: hostelA,
+      invoiceId: "INV-P4-1",
+      studentId: "STU-LIVE-1",
+      amount: 6500,
+      currency: "INR",
+      method: "Razorpay",
+      verificationSource: "gateway_webhook",
+      gatewayVerified: true,
+      gatewayPaymentId: "pay_forged_owner",
+    })
+  );
+
+  // Client cannot mark gateway order Paid, write server-only webhookEvents/settlements, or store secrets
+  await setDoc(doc(opsA.db, "hostels", hostelA, "paymentOrders", "ORD-P4-1"), {
+    id: "ORD-P4-1",
+    hostelId: hostelA,
+    invoiceId: "INV-P4-1",
+    studentId: "STU-LIVE-1",
+    amount: 6500,
+    currency: "INR",
+    status: "Created",
+  });
+  await expectDenied(
+    "owner client mark paymentOrder Paid denied",
+    updateDoc(doc(ownerA.db, "hostels", hostelA, "paymentOrders", "ORD-P4-1"), { status: "Paid" })
+  );
+  await expectDenied(
+    "ops create refund denied (Owner only)",
+    setDoc(doc(opsA.db, "hostels", hostelA, "refunds", "RFND-OPS-1"), {
+      id: "RFND-OPS-1",
+      amount: 1000,
+      currency: "INR",
+      status: "Pending",
+    })
+  );
+  await expectDenied(
+    "owner write webhookEvents denied",
+    setDoc(doc(ownerA.db, "hostels", hostelA, "webhookEvents", "evt_spoof"), { id: "evt_spoof" })
+  );
+  await expectDenied(
+    "owner write gatewaySettlements denied",
+    setDoc(doc(ownerA.db, "hostels", hostelA, "gatewaySettlements", "stl_spoof"), { netSettlement: 9500 })
+  );
+  await expectDenied(
+    "owner store gateway secretKey in paymentSettings denied",
+    setDoc(doc(ownerA.db, "hostels", hostelA, "paymentSettings", "main"), {
+      defaultProvider: "razorpay",
+      webhookSecret: "whsec_leak",
+    })
+  );
+  await setDoc(doc(ownerA.db, "hostels", hostelA, "paymentSettings", "main"), {
+    defaultProvider: "razorpay",
+    gatewayMode: "sandbox",
+    webhookConfigured: false,
+  });
+  console.log("✔ Phase 4 Invoices, Tokenized Links, Gateway Spoof Block & Server-Only Collections verified");
 
   // 8. Live disabled-account enforcement & cross-account logout isolation
   await updateDoc(doc(ownerA.db, "users", opsAUid), { status: "disabled" });

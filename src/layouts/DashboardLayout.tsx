@@ -554,7 +554,20 @@ export const DashboardLayout: React.FC = () => {
             <span className="text-[10px] text-muted-foreground mt-0.5">Manage layouts & pricing</span>
           </Link>
 
-          {/* Tile 2: Admission Wizard */}
+          {/* Tile 2: Smart Rent & Links */}
+          <Link
+            to="/dashboard/owner/rent-collection"
+            onClick={() => setIsMoreSheetOpen(false)}
+            className="flex flex-col items-start p-3.5 rounded-2xl bg-neutral-100/70 dark:bg-neutral-800/60 hover:bg-primary/10 border border-border/60 transition-all group"
+          >
+            <div className="p-2 rounded-xl bg-emerald-500/10 text-emerald-600 mb-2">
+              <IndianRupee className="h-5 w-5" />
+            </div>
+            <span className="font-semibold text-xs text-foreground group-hover:text-primary">Smart Rent & Links</span>
+            <span className="text-[10px] text-muted-foreground mt-0.5">Invoices, UPI & pay links</span>
+          </Link>
+
+          {/* Tile 3: Admission Wizard */}
           <Link
             to="/dashboard/operations/admission-wizard"
             onClick={() => setIsMoreSheetOpen(false)}

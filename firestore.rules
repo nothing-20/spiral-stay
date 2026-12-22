@@ -166,6 +166,28 @@ service cloud.firestore {
     }
 
     // =========================================================
+    // PUBLIC STUDENT PAYMENT LINKS (token-gated, non-enumerable, zero PII)
+    // =========================================================
+    match /publicPaymentLinks/{token} {
+      allow get: if true;
+      allow list: if false;
+      allow create, update: if isSignedIn()
+        && hasProfile()
+        && request.resource.data.token == token
+        && request.resource.data.hostelId is string
+        && isOpsOrOwner(request.resource.data.hostelId)
+        && request.resource.data.amount is number
+        && request.resource.data.amount >= 0
+        && request.resource.data.currency == 'INR'
+        && request.resource.data.status in ['Active', 'Paid', 'Expired', 'Revoked']
+        && !('phone' in request.resource.data)
+        && !('email' in request.resource.data)
+        && !('aadhaarNumber' in request.resource.data)
+        && !('parentPhone' in request.resource.data);
+      allow delete: if isSignedIn() && hasProfile() && isOwner(resource.data.hostelId);
+    }
+
+    // =========================================================
     // USER PROFILES (users/{uid})
     // =========================================================
     match /users/{uid} {
@@ -576,6 +598,146 @@ service cloud.firestore {
       match /sopInstances/{instId} {
         allow read, create, update: if isOpsOrOwner(hostelId);
         allow delete: if isOwner(hostelId);
+      }
+
+      // -------------------------------------------------------
+      // PHASE 4: SMART RENT INVOICES, PAYMENT LINKS, ORDERS & VERIFIED PAYMENTS
+      // -------------------------------------------------------
+      match /invoices/{invoiceId} {
+        allow read: if isOpsOrOwner(hostelId);
+        allow create: if isOpsOrOwner(hostelId)
+          && request.resource.data.id == invoiceId
+          && request.resource.data.studentId is string
+          && request.resource.data.studentId.size() > 0
+          && request.resource.data.currency == 'INR'
+          && request.resource.data.totalAmount is number
+          && request.resource.data.totalAmount >= 0
+          && request.resource.data.paidAmount is number
+          && request.resource.data.paidAmount >= 0
+          && request.resource.data.balanceDue is number
+          && request.resource.data.balanceDue >= 0
+          && request.resource.data.status in ['Draft', 'Pending', 'Partially Paid', 'Paid', 'Overdue']
+          && (!('hostelId' in request.resource.data) || request.resource.data.hostelId == hostelId);
+        allow update: if isOpsOrOwner(hostelId)
+          && request.resource.data.id == resource.data.id
+          && request.resource.data.studentId == resource.data.studentId
+          && request.resource.data.currency == 'INR'
+          && request.resource.data.totalAmount is number
+          && request.resource.data.totalAmount >= 0
+          && request.resource.data.paidAmount is number
+          && request.resource.data.paidAmount >= 0
+          && request.resource.data.balanceDue is number
+          && request.resource.data.balanceDue >= 0
+          && request.resource.data.status in ['Draft', 'Pending', 'Partially Paid', 'Paid', 'Overdue', 'Cancelled', 'Refunded']
+          && (
+            isOwner(hostelId)
+            || (
+              !(request.resource.data.status in ['Cancelled', 'Refunded'])
+              && request.resource.data.totalAmount >= resource.data.totalAmount
+            )
+          );
+        allow delete: if false;
+      }
+
+      match /paymentLinks/{linkId} {
+        allow read: if isOpsOrOwner(hostelId);
+        allow create, update: if isOpsOrOwner(hostelId)
+          && request.resource.data.id == linkId
+          && request.resource.data.invoiceId is string
+          && request.resource.data.amount is number
+          && request.resource.data.amount >= 0
+          && request.resource.data.currency == 'INR'
+          && request.resource.data.status in ['Active', 'Paid', 'Expired', 'Revoked'];
+        allow delete: if isOwner(hostelId);
+      }
+
+      // Gateway orders cannot be marked Paid by client writes; only server webhook Admin SDK can transition Paid.
+      match /paymentOrders/{orderId} {
+        allow read: if isOpsOrOwner(hostelId);
+        allow create: if isOpsOrOwner(hostelId)
+          && request.resource.data.id == orderId
+          && request.resource.data.amount is number
+          && request.resource.data.amount > 0
+          && request.resource.data.currency == 'INR'
+          && request.resource.data.status in ['Created', 'Pending'];
+        allow update: if isOpsOrOwner(hostelId)
+          && request.resource.data.id == resource.data.id
+          && request.resource.data.amount == resource.data.amount
+          && request.resource.data.currency == resource.data.currency
+          && request.resource.data.status in ['Created', 'Pending', 'Failed', 'Expired'];
+        allow delete: if false;
+      }
+
+      // Clients may only write verified manual cash or verified direct UPI entries with gatewayVerified == false.
+      match /payments/{paymentId} {
+        allow read: if isOpsOrOwner(hostelId);
+        allow create: if isOpsOrOwner(hostelId)
+          && request.resource.data.id == paymentId
+          && request.resource.data.amount is number
+          && request.resource.data.amount > 0
+          && request.resource.data.amount <= 10000000
+          && request.resource.data.currency == 'INR'
+          && request.resource.data.gatewayVerified == false
+          && request.resource.data.verificationSource in ['manual_cash', 'manual_upi_verified']
+          && !('gatewayPaymentId' in request.resource.data)
+          && (!('collectedByUid' in request.resource.data) || request.resource.data.collectedByUid == request.auth.uid)
+          && (!('hostelId' in request.resource.data) || request.resource.data.hostelId == hostelId);
+        allow update, delete: if false;
+      }
+
+      // Webhook idempotency records are strictly server-only (Admin SDK bypasses rules).
+      match /webhookEvents/{eventId} {
+        allow read, write: if false;
+      }
+
+      // Refunds are strictly Owner-initiated and append/process tracked without deletion.
+      match /refunds/{refundId} {
+        allow read: if isOpsOrOwner(hostelId);
+        allow create, update: if isOwner(hostelId)
+          && request.resource.data.id == refundId
+          && request.resource.data.amount is number
+          && request.resource.data.amount > 0
+          && request.resource.data.currency == 'INR'
+          && request.resource.data.status in ['Pending', 'Processed', 'Failed'];
+        allow delete: if false;
+      }
+
+      match /paymentReminders/{reminderId} {
+        allow read, create, update: if isOpsOrOwner(hostelId);
+        allow delete: if false;
+      }
+
+      match /paymentCommitments/{commitmentId} {
+        allow read: if isOpsOrOwner(hostelId);
+        allow create, update: if isOpsOrOwner(hostelId)
+          && request.resource.data.id == commitmentId
+          && request.resource.data.promisedAmount is number
+          && request.resource.data.promisedAmount > 0
+          && request.resource.data.status in ['Pending', 'Fulfilled', 'Broken', 'Rescheduled', 'Cancelled'];
+        allow delete: if isOwner(hostelId);
+      }
+
+      // Settlements are read-only for Owner and written exclusively by trusted backend jobs/webhooks.
+      match /gatewaySettlements/{settlementId} {
+        allow read: if isOwner(hostelId);
+        allow write: if false;
+      }
+
+      // Payment settings NEVER permit client-stored secret keys or webhook secrets.
+      match /paymentSettings/{docId} {
+        allow read: if isOpsOrOwner(hostelId);
+        allow write: if isOwner(hostelId)
+          && !('secretKey' in request.resource.data)
+          && !('webhookSecret' in request.resource.data)
+          && !('razorpayKeySecret' in request.resource.data)
+          && !('cashfreeSecretKey' in request.resource.data)
+          && !('apiSecret' in request.resource.data);
+      }
+
+      match /billingRuns/{runId} {
+        allow read: if isOpsOrOwner(hostelId);
+        allow create, update: if isOwner(hostelId);
+        allow delete: if false;
       }
     }
   }
