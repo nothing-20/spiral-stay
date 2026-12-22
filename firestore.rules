@@ -71,6 +71,100 @@ service cloud.firestore {
         );
     }
 
+    function roomDocPath(hostelId, roomId) {
+      return /databases/$(database)/documents/hostels/$(hostelId)/rooms/$(roomId);
+    }
+
+    function roomBedPath(hostelId, bedId) {
+      return /databases/$(database)/documents/hostels/$(hostelId)/beds/$(bedId);
+    }
+
+    function currentRoomBedCount(roomData) {
+      return ('bedCount' in roomData && roomData.bedCount is int)
+        ? roomData.bedCount
+        : roomData.capacity;
+    }
+
+    function validRoomCreate(roomId) {
+      return request.resource.data.id == roomId
+        && request.resource.data.capacity is int
+        && request.resource.data.capacity >= 0
+        && request.resource.data.capacity <= 50
+        && (!('bedCount' in request.resource.data)
+          || (
+            request.resource.data.bedCount is int
+            && request.resource.data.bedCount >= 0
+            && request.resource.data.bedCount <= request.resource.data.capacity
+          ));
+    }
+
+    function validRoomUpdate(hostelId, roomId) {
+      let prevCount = currentRoomBedCount(resource.data);
+      let nextCount = ('bedCount' in request.resource.data && request.resource.data.bedCount is int)
+        ? request.resource.data.bedCount
+        : prevCount;
+      return request.resource.data.id == resource.data.id
+        && request.resource.data.capacity is int
+        && request.resource.data.capacity >= 0
+        && request.resource.data.capacity <= 50
+        && nextCount is int
+        && nextCount >= 0
+        && nextCount <= request.resource.data.capacity
+        && (
+          nextCount == prevCount
+          || (
+            nextCount == prevCount + 1
+            && 'lastBedOpId' in request.resource.data
+            && request.resource.data.lastBedOpId is string
+            && !exists(roomBedPath(hostelId, request.resource.data.lastBedOpId))
+            && existsAfter(roomBedPath(hostelId, request.resource.data.lastBedOpId))
+            && getAfter(roomBedPath(hostelId, request.resource.data.lastBedOpId)).data.roomId == roomId
+          )
+          || (
+            nextCount == prevCount - 1
+            && 'lastBedOpId' in request.resource.data
+            && request.resource.data.lastBedOpId is string
+            && exists(roomBedPath(hostelId, request.resource.data.lastBedOpId))
+            && !existsAfter(roomBedPath(hostelId, request.resource.data.lastBedOpId))
+            && get(roomBedPath(hostelId, request.resource.data.lastBedOpId)).data.roomId == roomId
+          )
+        );
+    }
+
+    function validBedCreate(hostelId, bedId) {
+      let roomPath = roomDocPath(hostelId, request.resource.data.roomId);
+      let roomAfter = getAfter(roomPath).data;
+      return request.resource.data.id == bedId
+        && request.resource.data.roomId is string
+        && request.resource.data.roomId.size() > 0
+        && request.resource.data.status in ['Available', 'Occupied', 'Reserved', 'Maintenance', 'Blocked', 'Cleaning']
+        && existsAfter(roomPath)
+        && roomAfter.capacity is int
+        && roomAfter.capacity >= 1
+        && roomAfter.bedCount is int
+        && roomAfter.bedCount >= 1
+        && roomAfter.bedCount <= roomAfter.capacity
+        && (
+          !exists(roomPath)
+          || roomAfter.bedCount == currentRoomBedCount(get(roomPath).data) + 1
+        );
+    }
+
+    function validBedDelete(hostelId) {
+      let roomPath = roomDocPath(hostelId, resource.data.roomId);
+      return resource.data.status != 'Occupied'
+        && (
+          !existsAfter(roomPath)
+          || (
+            exists(roomPath)
+            && existsAfter(roomPath)
+            && getAfter(roomPath).data.bedCount is int
+            && getAfter(roomPath).data.bedCount >= 0
+            && getAfter(roomPath).data.bedCount == currentRoomBedCount(get(roomPath).data) - 1
+          )
+        );
+    }
+
     // =========================================================
     // USER PROFILES (users/{uid})
     // =========================================================
@@ -353,14 +447,18 @@ service cloud.firestore {
       }
 
       match /rooms/{roomId} {
-        allow read, create, update: if isOpsOrOwner(hostelId);
+        allow read: if isOpsOrOwner(hostelId);
+        allow create: if isOpsOrOwner(hostelId) && validRoomCreate(roomId);
+        allow update: if isOpsOrOwner(hostelId) && validRoomUpdate(hostelId, roomId);
         allow delete: if isOwner(hostelId);
       }
 
       match /beds/{bedId} {
-        allow read, create: if isOpsOrOwner(hostelId);
+        allow read: if isOpsOrOwner(hostelId);
+        allow create: if isOpsOrOwner(hostelId) && validBedCreate(hostelId, bedId);
         allow update: if isOpsOrOwner(hostelId)
           && request.resource.data.id == resource.data.id
+          && request.resource.data.roomId == resource.data.roomId
           && request.resource.data.status in ['Available', 'Occupied', 'Reserved', 'Maintenance', 'Blocked', 'Cleaning']
           && (
             request.resource.data.status != 'Occupied'
@@ -376,7 +474,7 @@ service cloud.firestore {
               )
             )
           );
-        allow delete: if isOwner(hostelId);
+        allow delete: if isOwner(hostelId) && validBedDelete(hostelId);
       }
 
       match /inventoryItems/{itemId} {

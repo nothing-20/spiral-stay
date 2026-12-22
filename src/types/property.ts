@@ -44,6 +44,8 @@ export interface Room {
   roomNumber: string;
   roomType: string; // e.g. "Single", "Double Sharing", "Triple Sharing"
   capacity: number;
+  bedCount?: number;
+  lastBedOpId?: string;
   rent: number; // Monthly default rent
   attachedBathroom: boolean;
   ac: boolean;
