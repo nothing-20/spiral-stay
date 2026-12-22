@@ -24,6 +24,9 @@ export interface Transaction {
   mode?: string;
   timestamp: string;
   createdBy: string;
+  createdByUid?: string;
+  verificationSource?: "manual";
+  gatewayVerified?: false;
   workflowRef?: string;
   eventRef?: string;
   notes?: string;

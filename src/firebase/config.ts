@@ -1,4 +1,4 @@
-import { initializeApp, getApps, getApp, FirebaseApp } from 'firebase/app';
+import { initializeApp, getApps, getApp, deleteApp, FirebaseApp } from 'firebase/app';
 import { getAuth, connectAuthEmulator, Auth } from 'firebase/auth';
 import {
   getFirestore,
@@ -6,6 +6,8 @@ import {
   persistentLocalCache,
   persistentMultipleTabManager,
   connectFirestoreEmulator,
+  terminate,
+  clearIndexedDbPersistence,
   Firestore,
 } from 'firebase/firestore';
 import { getStorage, connectStorageEmulator, FirebaseStorage } from 'firebase/storage';
@@ -49,8 +51,8 @@ let db: Firestore | null = null;
 let storage: FirebaseStorage | null = null;
 export let analytics: Analytics | null = null;
 
-if (isFirebaseConfigured) {
-  const firebaseConfig = useFirebaseEmulators && !hasRealValue(projectId)
+function buildFirebaseOptions() {
+  return useFirebaseEmulators && !hasRealValue(projectId)
     ? {
         apiKey: 'demo-emulator-api-key',
         authDomain: 'localhost',
@@ -67,13 +69,18 @@ if (isFirebaseConfigured) {
         appId,
         ...(hasRealValue(measurementId) ? { measurementId } : {}),
       };
+}
 
+function initializeFirebaseInstances(): void {
+  if (!isFirebaseConfigured) return;
+
+  const firebaseConfig = buildFirebaseOptions();
   const isFirstInit = getApps().length === 0;
   app = isFirstInit ? initializeApp(firebaseConfig) : getApp();
   auth = getAuth(app);
 
   // Enable multi-tab offline IndexedDB persistence when in browser
-  if (isFirstInit && typeof window !== 'undefined') {
+  if (isFirstInit && typeof window !== 'undefined' && typeof indexedDB !== 'undefined') {
     try {
       db = initializeFirestore(app, {
         localCache: persistentLocalCache({
@@ -105,6 +112,84 @@ if (isFirebaseConfigured) {
       .catch(() => {
         analytics = null;
       });
+  }
+}
+
+initializeFirebaseInstances();
+
+async function wipeFirestoreIndexedDbFallbacks(): Promise<void> {
+  if (typeof indexedDB === 'undefined' || typeof indexedDB.databases !== 'function') return;
+  try {
+    const databases = await indexedDB.databases();
+    for (const entry of databases) {
+      if (entry.name && entry.name.startsWith('firestore')) {
+        await new Promise<void>((resolve) => {
+          const req = indexedDB.deleteDatabase(entry.name!);
+          req.onsuccess = () => resolve();
+          req.onerror = () => resolve();
+          req.onblocked = () => resolve();
+        });
+      }
+    }
+  } catch {
+    // Browser blocked indexedDB enumeration; clearIndexedDbPersistence handled primary cleanup
+  }
+}
+
+export async function terminateFirestoreInstance(): Promise<void> {
+  if (!db) return;
+  try {
+    await terminate(db);
+  } catch {
+    // Ignore if already terminated
+  }
+}
+
+export async function purgeFirestorePersistenceAndReset(options?: {
+  reinitialize?: boolean;
+}): Promise<void> {
+  if (!isFirebaseConfigured) return;
+
+  const currentDb = db;
+  const currentApp = app;
+
+  if (currentDb) {
+    try {
+      await terminate(currentDb);
+    } catch {
+      // Ignore already-terminated errors
+    }
+    try {
+      await clearIndexedDbPersistence(currentDb);
+    } catch {
+      // Fallback deletion below handles multi-tab or locked scenarios when possible
+    }
+  }
+
+  await wipeFirestoreIndexedDbFallbacks();
+
+  if (currentApp) {
+    try {
+      await deleteApp(currentApp);
+    } catch {
+      // Ignore deleteApp error
+    }
+  }
+
+  app = null;
+  auth = null;
+  db = null;
+  storage = null;
+
+  if (options?.reinitialize !== false) {
+    initializeFirebaseInstances();
+    const restoredAuth = auth as Auth | null;
+    if (restoredAuth && typeof restoredAuth.authStateReady === 'function') {
+      await restoredAuth.authStateReady().catch(() => undefined);
+    }
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new Event('hostelos_firebase_reinit'));
+    }
   }
 }
 

@@ -216,17 +216,22 @@ export const SystemSettings: React.FC = () => {
     }
   };
 
-  const handleExportBackup = () => {
-    const bundle = backupService.exportBackup(activeHostelId, actorName);
-    const blob = new Blob([JSON.stringify(bundle, null, 2)], { type: "application/json" });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement("a");
-    link.href = url;
-    link.download = `hostelos-backup-${activeHostelId}-${new Date().toISOString().split("T")[0]}.json`;
-    link.click();
-    URL.revokeObjectURL(url);
-    toast.success("Backup archive downloaded.");
-    setAuditLogs(auditService.getAuditLogs());
+  const handleExportBackup = async () => {
+    setCloudBusy(true);
+    try {
+      const bundle = await backupService.exportBackupAsync(activeHostelId, actorName);
+      const blob = new Blob([JSON.stringify(bundle, null, 2)], { type: "application/json" });
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = `hostelos-backup-${activeHostelId}-${new Date().toISOString().split("T")[0]}.json`;
+      link.click();
+      URL.revokeObjectURL(url);
+      toast.success("Backup archive downloaded (includes staff & Storage asset manifest).");
+      setAuditLogs(auditService.getAuditLogs());
+    } finally {
+      setCloudBusy(false);
+    }
   };
 
   const handleImportBackup = async (file: File) => {
@@ -1214,9 +1219,23 @@ export const SystemSettings: React.FC = () => {
                   </div>
 
                   <div className="flex flex-wrap gap-2 pt-1">
-                    <Button size="sm" variant="outline" onClick={handleExportBackup}>
+                    <Button size="sm" variant="outline" disabled={cloudBusy} onClick={() => void handleExportBackup()}>
                       <Download className="h-3.5 w-3.5 mr-1.5" /> Export Full JSON Backup
                     </Button>
+                    {backupService.getRestoreCheckpoint(activeHostelId)?.status === "failed" && (
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        onClick={() => {
+                          if (backupService.rollbackLastRestore()) {
+                            toast.info("Rolled back local browser state to pre-restore snapshot.");
+                            void refreshCloudPanels();
+                          }
+                        }}
+                      >
+                        Rollback Failed Restore
+                      </Button>
+                    )}
                     <HasPermission permission="manage:system">
                       <label className="inline-flex items-center h-8 px-3 rounded-md border border-border bg-background text-xs font-semibold cursor-pointer hover:bg-neutral-50">
                         <Upload className="h-3.5 w-3.5 mr-1.5" /> Restore JSON Backup

@@ -156,14 +156,44 @@ service cloud.firestore {
 
         // Owner can post any valid transaction (credits, debits, adjustments, refunds, billing).
         // Operations/Receptionist can ONLY post positive payment Credits (Monthly Rent / Security Deposit).
+        // No client may mark a payment record as gateway-verified (reserved for trusted Phase 4 server webhooks).
         allow create: if isOpsOrOwner(hostelId)
+          && request.resource.data.id is string
+          && request.resource.data.id == txnId
+          && request.resource.data.studentId is string
+          && request.resource.data.studentId.size() > 0
+          && request.resource.data.ledgerId is string
+          && request.resource.data.ledgerId.size() > 0
           && request.resource.data.amount is number
           && request.resource.data.amount > 0
+          && request.resource.data.amount <= 10000000
+          && request.resource.data.type in ['Debit', 'Credit']
+          && request.resource.data.category in [
+            'Monthly Rent',
+            'Security Deposit',
+            'Deposit Refund',
+            'Utility Charge',
+            'Food Charge',
+            'Penalty',
+            'Discount',
+            'Miscellaneous Charge',
+            'Expense Allocation',
+            'Manual Adjustment'
+          ]
+          && request.resource.data.status in ['Pending', 'Cleared', 'Failed']
+          && (!('hostelId' in request.resource.data) || request.resource.data.hostelId == hostelId)
+          && (!('gatewayVerified' in request.resource.data) || request.resource.data.gatewayVerified == false)
+          && !('gatewayPaymentId' in request.resource.data)
+          && !('gatewayOrderId' in request.resource.data)
+          && !('webhookVerifiedAt' in request.resource.data)
+          && !('gatewaySignature' in request.resource.data)
+          && (!('verificationSource' in request.resource.data) || request.resource.data.verificationSource == 'manual')
           && (
             isOwner(hostelId)
             || (
               request.resource.data.type == 'Credit'
               && request.resource.data.category in ['Monthly Rent', 'Security Deposit']
+              && (!('createdByUid' in request.resource.data) || request.resource.data.createdByUid == request.auth.uid)
             )
           );
 
@@ -176,9 +206,22 @@ service cloud.firestore {
       // -------------------------------------------------------
       match /ledgers/{ledgerId} {
         allow read: if isOpsOrOwner(hostelId);
-        allow create, update: if isOpsOrOwner(hostelId)
+        allow create: if isOpsOrOwner(hostelId)
+          && request.resource.data.id is string
+          && request.resource.data.id == ledgerId
+          && request.resource.data.studentId is string
+          && request.resource.data.studentId.size() > 0
           && request.resource.data.currentBalance is number
-          && request.resource.data.currentBalance >= 0;
+          && request.resource.data.currentBalance >= 0
+          && (!('status' in request.resource.data) || request.resource.data.status in ['Active', 'Closed'])
+          && (!('hostelId' in request.resource.data) || request.resource.data.hostelId == hostelId);
+        allow update: if isOpsOrOwner(hostelId)
+          && request.resource.data.id == resource.data.id
+          && request.resource.data.studentId == resource.data.studentId
+          && request.resource.data.currentBalance is number
+          && request.resource.data.currentBalance >= 0
+          && (!('status' in request.resource.data) || request.resource.data.status in ['Active', 'Closed'])
+          && (!('hostelId' in request.resource.data) || request.resource.data.hostelId == hostelId);
         allow delete: if false;
       }
 
@@ -188,7 +231,14 @@ service cloud.firestore {
       match /auditLogs/{auditId} {
         allow read: if isOwner(hostelId);
         allow create: if isOpsOrOwner(hostelId)
-          && request.resource.data.actorUid == request.auth.uid;
+          && request.resource.data.id is string
+          && request.resource.data.id == auditId
+          && request.resource.data.actorUid == request.auth.uid
+          && request.resource.data.action is string
+          && request.resource.data.action.size() > 0
+          && request.resource.data.module is string
+          && request.resource.data.entityId is string
+          && request.resource.data.summary is string;
         allow update, delete: if false;
       }
 

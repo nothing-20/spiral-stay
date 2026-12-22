@@ -74,6 +74,15 @@ export function stripUndefinedDeep<T>(value: T): T {
   return value;
 }
 
+const CACHE_OWNER_KEY = "hostelos_cache_owner";
+export const LEGACY_MIGRATION_PENDING_KEY = "hostelos_migration_pending_review";
+
+export interface CacheOwnerDescriptor {
+  hostelId: string;
+  uid: string;
+  updatedAt: string;
+}
+
 const NOTIFY_MAP: Partial<Record<SyncedCollectionName | SingletonName, string[]>> = {
   documents: ["hostelos_dms_updated", "hostelos_event_published"],
   docTypes: ["hostelos_dms_updated"],
@@ -140,6 +149,44 @@ export const cloudSyncService = {
     return { ...statusState };
   },
 
+  getCacheOwner(): CacheOwnerDescriptor | null {
+    if (typeof localStorage === "undefined") return null;
+    try {
+      const raw = localStorage.getItem(CACHE_OWNER_KEY);
+      if (!raw) return null;
+      const parsed = JSON.parse(raw) as Partial<CacheOwnerDescriptor>;
+      if (typeof parsed.hostelId === "string" && typeof parsed.uid === "string") {
+        return {
+          hostelId: parsed.hostelId,
+          uid: parsed.uid,
+          updatedAt: typeof parsed.updatedAt === "string" ? parsed.updatedAt : "",
+        };
+      }
+      return null;
+    } catch {
+      return null;
+    }
+  },
+
+  setCacheOwner(hostelId: string, uid: string): void {
+    if (typeof localStorage === "undefined") return;
+    localStorage.setItem(
+      CACHE_OWNER_KEY,
+      JSON.stringify({ hostelId, uid, updatedAt: new Date().toISOString() })
+    );
+  },
+
+  clearCacheOwner(): void {
+    if (typeof localStorage === "undefined") return;
+    localStorage.removeItem(CACHE_OWNER_KEY);
+  },
+
+  hasCacheOwnerMismatch(hostelId: string, uid: string): boolean {
+    const owner = cloudSyncService.getCacheOwner();
+    if (!owner) return false;
+    return owner.hostelId !== hostelId || owner.uid !== uid;
+  },
+
   setSessionContext(hostelId: string | null, uid: string | null, role: string | null): void {
     activeHostelId = hostelId;
     activeActorUid = uid;
@@ -160,6 +207,10 @@ export const cloudSyncService = {
 
   startRealtimeSync(hostelId: string, uid: string, role: string): void {
     cloudSyncService.stopRealtimeSync();
+    if (cloudSyncService.hasCacheOwnerMismatch(hostelId, uid)) {
+      cloudSyncService.clearLocalTenantCache();
+    }
+    cloudSyncService.setCacheOwner(hostelId, uid);
     cloudSyncService.setSessionContext(hostelId, uid, role);
 
     if (!isFirebaseConfigured || !db) return;
@@ -168,12 +219,15 @@ export const cloudSyncService = {
     const newUnsubs: Unsubscribe[] = [];
     updateStatus({ syncState: "syncing", lastError: null });
 
+    const isStillActiveSession = () => activeHostelId === hostelId && activeActorUid === uid;
+
     // 1. Hostel root document listener -> maps to hostelos_db_hostels ([hostel])
     const hostelRef = doc(firestore, "hostels", hostelId);
     newUnsubs.push(
       onSnapshot(
         hostelRef,
         (snap) => {
+          if (!isStillActiveSession()) return;
           if (snap.exists()) {
             const clean = stripCloudMeta(snap.data() as Record<string, unknown>);
             localStorage.setItem(COLLECTION_CACHE_MAP.hostels, JSON.stringify([clean]));
@@ -205,6 +259,7 @@ export const cloudSyncService = {
         onSnapshot(
           colRef,
           (snapshot) => {
+            if (!isStillActiveSession()) return;
             const docs = snapshot.docs.map((d) =>
               stripCloudMeta({ id: d.id, ...d.data() } as Record<string, unknown>)
             );
@@ -241,6 +296,7 @@ export const cloudSyncService = {
         onSnapshot(
           ref,
           (snap) => {
+            if (!isStillActiveSession()) return;
             if (snap.exists()) {
               const data = stripCloudMeta(snap.data() as Record<string, unknown>);
               if (s.name === "docTypes" && Array.isArray(data.types)) {
@@ -294,6 +350,11 @@ export const cloudSyncService = {
     for (const key of Object.values(SINGLETON_CACHE_MAP)) {
       localStorage.removeItem(key);
     }
+    localStorage.removeItem(LEGACY_MIGRATION_PENDING_KEY);
+    localStorage.removeItem("hostelos_db_mock_invites");
+    window.dispatchEvent(new Event("hostelos_event_published"));
+    window.dispatchEvent(new Event("hostelos_dms_updated"));
+    window.dispatchEvent(new Event("hostelos_settings_updated"));
   },
 
   async persistDoc(
@@ -413,7 +474,10 @@ export const cloudSyncService = {
       pathSegments: string[];
       data: Record<string, unknown>;
       merge?: boolean;
-    }>
+    }>,
+    options?: {
+      onChunkCommitted?: (completedCount: number, totalCount: number) => void;
+    }
   ): Promise<number> {
     if (!isFirebaseConfigured || !db || operations.length === 0) return 0;
     const firestore = db;
@@ -436,6 +500,7 @@ export const cloudSyncService = {
       }
       await batch.commit();
       committed += slice.length;
+      options?.onChunkCommitted?.(committed, operations.length);
     }
 
     updateStatus({

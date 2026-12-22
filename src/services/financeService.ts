@@ -214,11 +214,30 @@ export const financeService = {
   },
 
   postTransaction: async (tx: Omit<Transaction, "id" | "timestamp">): Promise<Transaction> => {
+    if (!Number.isFinite(tx.amount) || tx.amount <= 0) {
+      throw new Error("Transaction amount must be a positive finite number.");
+    }
+    if (!tx.studentId || !tx.ledgerId) {
+      throw new Error("Transaction requires valid studentId and ledgerId references.");
+    }
+    const rawTx = tx as Record<string, unknown>;
+    if (
+      rawTx.gatewayVerified === true ||
+      "gatewayPaymentId" in rawTx ||
+      "webhookVerifiedAt" in rawTx ||
+      "gatewaySignature" in rawTx
+    ) {
+      throw new Error("Payment records cannot be marked as gateway-verified by client applications.");
+    }
+
     const transactions = financeService.getTransactions();
     const newTx: Transaction = {
       ...tx,
       id: `TXN-${Math.floor(Math.random() * 90000) + 10000}`,
       timestamp: new Date().toISOString(),
+      createdByUid: tx.createdByUid || cloudSyncService.getActorUid() || undefined,
+      verificationSource: "manual",
+      gatewayVerified: false,
     };
 
     localStorage.setItem(TRANSACTIONS_KEY, JSON.stringify([newTx, ...transactions]));

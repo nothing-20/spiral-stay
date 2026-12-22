@@ -1,13 +1,21 @@
-import React, { createContext, useContext, useEffect, useState } from 'react';
+import React, { createContext, useContext, useEffect, useRef, useState } from 'react';
 import { onAuthStateChanged, signOut, User as FirebaseUser } from 'firebase/auth';
-import { doc, getDoc, updateDoc } from 'firebase/firestore';
-import { auth, db, isFirebaseConfigured } from '../firebase/config';
+import { doc, getDoc, onSnapshot, updateDoc } from 'firebase/firestore';
+import {
+  auth,
+  db,
+  isFirebaseConfigured,
+  purgeFirestorePersistenceAndReset,
+  terminateFirestoreInstance,
+} from '../firebase/config';
 import { UserProfile, UserRole } from '../types/user';
 import { cloudSyncService } from '../services/cloudSyncService';
 import { migrationService } from '../services/migrationService';
 
 const MOCK_USER_KEY = 'hostelos_mock_user';
 const MOCK_ACCOUNTS_KEY = 'hostelos_mock_accounts';
+const ACTIVE_SESSION_KEY = 'hostelos_active_session';
+const SESSION_CHANNEL_NAME = 'hostelos_session_channel';
 export const REGISTRATION_LOCK_KEY = 'hostelos_registration_in_progress';
 
 export interface MockAccountRecord {
@@ -108,14 +116,48 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const [loading, setLoading] = useState<boolean>(() => !isMockMode);
   const [profileLoading, setProfileLoading] = useState<boolean>(false);
   const [authError, setAuthError] = useState<string | null>(null);
+  const [firebaseEpoch, setFirebaseEpoch] = useState<number>(0);
+  const activeProfileUnsubRef = useRef<(() => void) | null>(null);
+  const activeSessionRef = useRef<{ uid: string; hostelId?: string } | null>(null);
+
+  const broadcastSessionEvent = (payload: {
+    type: 'SESSION_LOGOUT' | 'SESSION_PURGE' | 'SESSION_ACTIVE';
+    uid?: string;
+    hostelId?: string;
+  }) => {
+    try {
+      if (typeof BroadcastChannel !== 'undefined') {
+        const channel = new BroadcastChannel(SESSION_CHANNEL_NAME);
+        channel.postMessage(payload);
+        channel.close();
+      }
+    } catch {
+      // BroadcastChannel unavailable in restricted contexts; localStorage storage event still fires
+    }
+  };
 
   const setSessionUser = (profile: UserProfile) => {
     setAuthError(null);
+    activeSessionRef.current = { uid: profile.uid, hostelId: profile.hostelId };
     setUser(profile);
     if (isMockMode) {
       localStorage.setItem(MOCK_USER_KEY, JSON.stringify(profile));
-    } else if (profile.hostelId && cloudSyncService.getActiveHostelId() !== profile.hostelId) {
-      cloudSyncService.startRealtimeSync(profile.hostelId, profile.uid, profile.role);
+    } else {
+      localStorage.setItem(
+        ACTIVE_SESSION_KEY,
+        JSON.stringify({ uid: profile.uid, hostelId: profile.hostelId || '', role: profile.role })
+      );
+      if (profile.hostelId) {
+        cloudSyncService.setCacheOwner(profile.hostelId, profile.uid);
+        if (cloudSyncService.getActiveHostelId() !== profile.hostelId) {
+          cloudSyncService.startRealtimeSync(profile.hostelId, profile.uid, profile.role);
+        }
+      }
+      broadcastSessionEvent({
+        type: 'SESSION_ACTIVE',
+        uid: profile.uid,
+        hostelId: profile.hostelId,
+      });
     }
   };
 
@@ -132,22 +174,40 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     });
   };
 
+  const clearClientSessionState = (reason?: string | null) => {
+    if (activeProfileUnsubRef.current) {
+      activeProfileUnsubRef.current();
+      activeProfileUnsubRef.current = null;
+    }
+    cloudSyncService.stopRealtimeSync();
+    cloudSyncService.clearLocalTenantCache();
+    cloudSyncService.clearCacheOwner();
+    activeSessionRef.current = null;
+    localStorage.removeItem(MOCK_USER_KEY);
+    localStorage.removeItem(ACTIVE_SESSION_KEY);
+    localStorage.removeItem('pending_registration_role');
+    localStorage.removeItem(REGISTRATION_LOCK_KEY);
+    Object.keys(localStorage).forEach((key) => {
+      if (key.startsWith('role_')) {
+        localStorage.removeItem(key);
+      }
+    });
+    setUser(null);
+    if (reason !== undefined) {
+      setAuthError(reason);
+    }
+  };
+
   const logout = async () => {
     try {
-      cloudSyncService.stopRealtimeSync();
-      if (!isMockMode) {
-        cloudSyncService.clearLocalTenantCache();
-      }
-      localStorage.removeItem(MOCK_USER_KEY);
-      localStorage.removeItem('pending_registration_role');
-      localStorage.removeItem(REGISTRATION_LOCK_KEY);
-      Object.keys(localStorage).forEach((key) => {
-        if (key.startsWith('role_')) {
-          localStorage.removeItem(key);
-        }
-      });
+      broadcastSessionEvent({ type: 'SESSION_LOGOUT' });
+      clearClientSessionState(null);
       if (auth) {
         await signOut(auth);
+      }
+      if (!isMockMode) {
+        await new Promise((resolve) => setTimeout(resolve, 120));
+        await purgeFirestorePersistenceAndReset({ reinitialize: true });
       }
     } catch (err) {
       console.error('[AUTH] Logout error:', err);
@@ -156,6 +216,85 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       setAuthError(null);
     }
   };
+
+  // Coordinate session switches and logouts cleanly across multiple open browser tabs
+  useEffect(() => {
+    if (isMockMode) return;
+
+    const handleCrossTabSignal = async (eventData: {
+      type?: string;
+      uid?: string;
+      hostelId?: string;
+    }) => {
+      if (eventData.type === 'SESSION_LOGOUT') {
+        if (activeProfileUnsubRef.current) {
+          activeProfileUnsubRef.current();
+          activeProfileUnsubRef.current = null;
+        }
+        cloudSyncService.stopRealtimeSync();
+        cloudSyncService.clearLocalTenantCache();
+        activeSessionRef.current = null;
+        await terminateFirestoreInstance();
+        setUser(null);
+      } else if (eventData.type === 'SESSION_PURGE') {
+        cloudSyncService.stopRealtimeSync();
+        await terminateFirestoreInstance();
+      } else if (eventData.type === 'SESSION_ACTIVE') {
+        const current = activeSessionRef.current;
+        if (current && (current.uid !== eventData.uid || current.hostelId !== eventData.hostelId)) {
+          cloudSyncService.stopRealtimeSync();
+          cloudSyncService.clearLocalTenantCache();
+          await terminateFirestoreInstance();
+          setUser(null);
+          setAuthError('Signed in with a different operator account in another tab.');
+        }
+      }
+    };
+
+    const onStorage = (e: StorageEvent) => {
+      if (e.key !== ACTIVE_SESSION_KEY) return;
+      if (!e.newValue) {
+        void handleCrossTabSignal({ type: 'SESSION_LOGOUT' });
+      } else {
+        try {
+          const parsed = JSON.parse(e.newValue) as { uid?: string; hostelId?: string };
+          void handleCrossTabSignal({
+            type: 'SESSION_ACTIVE',
+            uid: parsed.uid,
+            hostelId: parsed.hostelId,
+          });
+        } catch {
+          // ignore malformed payload
+        }
+      }
+    };
+
+    let channel: BroadcastChannel | null = null;
+    if (typeof BroadcastChannel !== 'undefined') {
+      try {
+        channel = new BroadcastChannel(SESSION_CHANNEL_NAME);
+        channel.onmessage = (msg) => {
+          if (msg?.data && typeof msg.data === 'object') {
+            void handleCrossTabSignal(msg.data as { type?: string; uid?: string; hostelId?: string });
+          }
+        };
+      } catch {
+        channel = null;
+      }
+    }
+
+    const onFirebaseReinit = () => {
+      setFirebaseEpoch((prev) => prev + 1);
+    };
+
+    window.addEventListener('storage', onStorage);
+    window.addEventListener('hostelos_firebase_reinit', onFirebaseReinit);
+    return () => {
+      channel?.close();
+      window.removeEventListener('storage', onStorage);
+      window.removeEventListener('hostelos_firebase_reinit', onFirebaseReinit);
+    };
+  }, [isMockMode]);
 
   useEffect(() => {
     if (isMockMode || !auth || !db) {
@@ -166,6 +305,11 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     const firebaseAuth = auth;
     const unsubscribe = onAuthStateChanged(firebaseAuth, async (firebaseUser: FirebaseUser | null) => {
       setAuthError(null);
+      if (activeProfileUnsubRef.current) {
+        activeProfileUnsubRef.current();
+        activeProfileUnsubRef.current = null;
+      }
+
       if (firebaseUser) {
         setProfileLoading(true);
         try {
@@ -182,21 +326,18 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
           }
 
           if (!userDoc.exists()) {
-            cloudSyncService.stopRealtimeSync();
-            await signOut(firebaseAuth);
-            setAuthError(
+            clearClientSessionState(
               'No hostel membership profile was found for this account. Please register a new Hostel/PG or sign up with a staff invite code.'
             );
-            setUser(null);
+            await signOut(firebaseAuth);
             return;
           }
 
           const profileData = userDoc.data() as Omit<UserProfile, 'uid'>;
           if (profileData.status === 'disabled') {
-            cloudSyncService.stopRealtimeSync();
+            clearClientSessionState('This operator account has been disabled by the hostel owner.');
             await signOut(firebaseAuth);
-            setAuthError('This operator account has been disabled by the hostel owner.');
-            setUser(null);
+            await purgeFirestorePersistenceAndReset({ reinitialize: true });
             return;
           }
 
@@ -208,6 +349,18 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
           };
 
           if (resolvedProfile.hostelId) {
+            // If cached data on disk/localStorage belongs to a different tenant or operator, purge IndexedDB + local cache BEFORE reading/syncing!
+            if (cloudSyncService.hasCacheOwnerMismatch(resolvedProfile.hostelId, resolvedProfile.uid)) {
+              broadcastSessionEvent({ type: 'SESSION_PURGE' });
+              cloudSyncService.stopRealtimeSync();
+              cloudSyncService.clearLocalTenantCache();
+              cloudSyncService.setCacheOwner(resolvedProfile.hostelId, resolvedProfile.uid);
+              await new Promise((resolve) => setTimeout(resolve, 120));
+              await purgeFirestorePersistenceAndReset({ reinitialize: true });
+              return;
+            }
+
+            cloudSyncService.setCacheOwner(resolvedProfile.hostelId, resolvedProfile.uid);
             await migrationService.inspectAndAutoMigrate(
               resolvedProfile.hostelId,
               resolvedProfile.displayName || resolvedProfile.email,
@@ -220,8 +373,42 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
             );
           }
 
+          // Live listener on users/{uid}: immediately revoke access if owner disables this account mid-session
+          activeProfileUnsubRef.current = onSnapshot(userDocRef, async (snap) => {
+            if (!snap.exists()) {
+              clearClientSessionState('Your operator profile was removed by the administrator.');
+              await signOut(firebaseAuth).catch(() => undefined);
+              await purgeFirestorePersistenceAndReset({ reinitialize: true });
+              return;
+            }
+            const liveData = snap.data() as Omit<UserProfile, 'uid'>;
+            if (liveData.status === 'disabled') {
+              clearClientSessionState('Your operator account has been disabled by the hostel owner.');
+              await signOut(firebaseAuth).catch(() => undefined);
+              await purgeFirestorePersistenceAndReset({ reinitialize: true });
+            }
+          });
+
           updateDoc(userDocRef, { lastLogin: new Date().toISOString() }).catch(() => {
             // Non-critical login timestamp update
+          });
+
+          activeSessionRef.current = {
+            uid: resolvedProfile.uid,
+            hostelId: resolvedProfile.hostelId,
+          };
+          localStorage.setItem(
+            ACTIVE_SESSION_KEY,
+            JSON.stringify({
+              uid: resolvedProfile.uid,
+              hostelId: resolvedProfile.hostelId || '',
+              role: resolvedProfile.role,
+            })
+          );
+          broadcastSessionEvent({
+            type: 'SESSION_ACTIVE',
+            uid: resolvedProfile.uid,
+            hostelId: resolvedProfile.hostelId,
           });
 
           setUser(resolvedProfile);
@@ -238,14 +425,21 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         }
       } else {
         cloudSyncService.stopRealtimeSync();
+        activeSessionRef.current = null;
         setUser(null);
         setLoading(false);
         setProfileLoading(false);
       }
     });
 
-    return () => unsubscribe();
-  }, [isMockMode]);
+    return () => {
+      unsubscribe();
+      if (activeProfileUnsubRef.current) {
+        activeProfileUnsubRef.current();
+        activeProfileUnsubRef.current = null;
+      }
+    };
+  }, [isMockMode, firebaseEpoch]);
 
   return (
     <AuthContext.Provider

@@ -4,6 +4,7 @@ import {
   getAuth,
   connectAuthEmulator,
   createUserWithEmailAndPassword,
+  signOut,
 } from "firebase/auth";
 import {
   getFirestore,
@@ -11,6 +12,7 @@ import {
   collection,
   doc,
   getDoc,
+  getDocsFromServer,
   setDoc,
   updateDoc,
   deleteDoc,
@@ -244,26 +246,62 @@ async function run() {
   assert.equal(syncedStudentName, "Live Synced Resident", "Expected cross-client onSnapshot sync");
   console.log("✔ Real-time cross-client Firestore synchronization verified");
 
-  // 7. Receptionist vs Owner permissions (Transactions, Audit Logs, Settings, Documents, Storage)
+  // 7. Receptionist vs Owner permissions (Transactions, Ledgers, Gateway Tamper Block, Audit Logs, Documents, Storage)
+  await setDoc(doc(ownerA.db, "hostels", hostelA, "ledgers", "LDG-1"), {
+    id: "LDG-1",
+    studentId: "STU-LIVE-1",
+    studentName: "Live Synced Resident",
+    currentBalance: 9500,
+    status: "Active",
+    hostelId: hostelA,
+  });
+
   // Receptionist CAN post positive Monthly Rent Credit
   await setDoc(doc(opsA.db, "hostels", hostelA, "transactions", "TXN-RENT-1"), {
     id: "TXN-RENT-1",
+    ledgerId: "LDG-1",
     studentId: "STU-LIVE-1",
+    studentName: "Live Synced Resident",
     type: "Credit",
     category: "Monthly Rent",
     amount: 9500,
     status: "Cleared",
+    verificationSource: "manual",
+    gatewayVerified: false,
+    createdByUid: opsAUid,
+    hostelId: hostelA,
     timestamp: now,
   });
 
-  // Receptionist CANNOT post Debit or update/delete transaction or write settings
+  // Receptionist CANNOT post Debit, negative/zero amount, reassign ledger studentId, or delete transaction
   await expectDenied(
     "ops debit adjustment denied",
     setDoc(doc(opsA.db, "hostels", hostelA, "transactions", "TXN-ADJ-1"), {
       id: "TXN-ADJ-1",
+      ledgerId: "LDG-1",
+      studentId: "STU-LIVE-1",
       type: "Debit",
       category: "Manual Adjustment",
       amount: 500,
+      status: "Cleared",
+    })
+  );
+  await expectDenied(
+    "ops zero amount denied",
+    setDoc(doc(opsA.db, "hostels", hostelA, "transactions", "TXN-ZERO"), {
+      id: "TXN-ZERO",
+      ledgerId: "LDG-1",
+      studentId: "STU-LIVE-1",
+      type: "Credit",
+      category: "Monthly Rent",
+      amount: 0,
+      status: "Cleared",
+    })
+  );
+  await expectDenied(
+    "ops tamper ledger studentId denied",
+    updateDoc(doc(opsA.db, "hostels", hostelA, "ledgers", "LDG-1"), {
+      studentId: "STU-OTHER",
     })
   );
   await expectDenied(
@@ -275,12 +313,31 @@ async function run() {
     setDoc(doc(opsA.db, "hostels", hostelA, "settings", "main"), { modified: true })
   );
 
-  // Storage upload by Receptionist succeeds; delete denied
+  // Even OWNER cannot client-assert trusted gateway verification before Phase 4 server webhooks
+  await expectDenied(
+    "owner client gatewayVerified spoof denied",
+    setDoc(doc(ownerA.db, "hostels", hostelA, "transactions", "TXN-GW-SPOOF"), {
+      id: "TXN-GW-SPOOF",
+      ledgerId: "LDG-1",
+      studentId: "STU-LIVE-1",
+      type: "Credit",
+      category: "Monthly Rent",
+      amount: 9500,
+      status: "Cleared",
+      gatewayVerified: true,
+      gatewayPaymentId: "pay_spoofed",
+    })
+  );
+
+  // Storage upload by Receptionist succeeds; oversized / invalid or delete denied
   const docStorageRef = ref(opsA.storage, `hostels/${hostelA}/documents/DOC-1_kyc.pdf`);
   await uploadBytes(docStorageRef, new Uint8Array([37, 80, 68, 70]), { contentType: "application/pdf" });
   const downloadUrl = await getDownloadURL(docStorageRef);
   assert.ok(downloadUrl.includes("DOC-1_kyc.pdf"));
-  await expectDenied("ops delete storage file denied", deleteObject(ref(opsA.storage, `hostels/${hostelA}/documents/DOC-1_kyc.pdf`)));
+  await expectDenied(
+    "ops delete storage file denied",
+    deleteObject(ref(opsA.storage, `hostels/${hostelA}/documents/DOC-1_kyc.pdf`))
+  );
 
   // Owner verifies document, writes settings, writes audit log, cannot tamper with transactions or auditLogs
   await setDoc(doc(ownerA.db, "hostels", hostelA, "settings", "main"), { currency: "INR (₹)" });
@@ -300,11 +357,24 @@ async function run() {
   await setDoc(doc(ownerA.db, "hostels", hostelA, "auditLogs", "AUD-1"), {
     id: "AUD-1",
     action: "SettingsUpdated",
+    module: "settings",
+    entityId: "main",
     actorUid: ownerAUid,
     actorName: "Owner A",
     summary: "Updated settings",
     timestamp: now,
   });
+  await expectDenied(
+    "spoof audit actorUid denied",
+    setDoc(doc(opsA.db, "hostels", hostelA, "auditLogs", "AUD-SPOOF"), {
+      id: "AUD-SPOOF",
+      action: "FakeAction",
+      module: "finance",
+      entityId: "TXN-1",
+      actorUid: ownerAUid,
+      summary: "Spoofed",
+    })
+  );
   await expectDenied(
     "owner mutate immutable txn denied",
     updateDoc(doc(ownerA.db, "hostels", hostelA, "transactions", "TXN-RENT-1"), { amount: 1 })
@@ -317,7 +387,127 @@ async function run() {
   // Owner can delete storage object and document record
   await deleteObject(ref(ownerA.storage, `hostels/${hostelA}/documents/DOC-1_kyc.pdf`));
   await deleteDoc(doc(ownerA.db, "hostels", hostelA, "documents", "DOC-1"));
-  console.log("✔ Server-enforced Finance, Document, Storage & Audit immutability verified");
+  console.log("✔ Server-enforced Finance, Gateway-Spoof, Document, Storage & Audit immutability verified");
+
+  // 8. Live disabled-account enforcement & cross-account logout isolation
+  await updateDoc(doc(ownerA.db, "users", opsAUid), { status: "disabled" });
+  await expectDenied(
+    "disabled receptionist blocked from reading hostel students",
+    getDoc(doc(opsA.db, "hostels", hostelA, "students", "STU-LIVE-1"))
+  );
+  await expectDenied(
+    "disabled receptionist blocked from posting rent",
+    setDoc(doc(opsA.db, "hostels", hostelA, "transactions", "TXN-DISABLED"), {
+      id: "TXN-DISABLED",
+      ledgerId: "LDG-1",
+      studentId: "STU-LIVE-1",
+      type: "Credit",
+      category: "Monthly Rent",
+      amount: 1000,
+      status: "Cleared",
+    })
+  );
+  await signOut(opsA.auth);
+  await expectDenied(
+    "signed-out client cannot read hostel",
+    getDoc(doc(opsA.db, "hostels", hostelA, "students", "STU-LIVE-1"))
+  );
+  console.log("✔ Disabled operator revocation and signed-out session isolation verified");
+
+  // 9. Backup/Restore & Partial Migration Recovery into a clean test Hostel C (append-only safe!)
+  const restoreClient = makeClient("owner-restore-client");
+  const restoreCred = await createUserWithEmailAndPassword(
+    restoreClient.auth,
+    "ownerC@example.com",
+    "Secret123!"
+  );
+  const ownerCUid = restoreCred.user.uid;
+  const hostelC = `HST-RESTORE-${Date.now()}`;
+  const cBatch = writeBatch(restoreClient.db);
+  cBatch.set(doc(restoreClient.db, "hostels", hostelC), {
+    id: hostelC,
+    name: "Hostel Restore Env",
+    ownerUid: ownerCUid,
+    createdAt: now,
+  });
+  cBatch.set(doc(restoreClient.db, "users", ownerCUid), {
+    uid: ownerCUid,
+    email: "ownerc@example.com",
+    role: "owner",
+    hostelId: hostelC,
+    status: "active",
+    createdAt: now,
+  });
+  await cBatch.commit();
+
+  // First commit simulates partial migration / pre-existing immutable transaction in Hostel C
+  await setDoc(doc(restoreClient.db, "hostels", hostelC, "transactions", "TXN-RESTORE-1"), {
+    id: "TXN-RESTORE-1",
+    ledgerId: "LDG-C1",
+    studentId: "STU-C1",
+    type: "Credit",
+    category: "Monthly Rent",
+    amount: 9500,
+    status: "Cleared",
+    hostelId: hostelC,
+    timestamp: now,
+  });
+
+  // Recovery batch checks existing immutable transactions, skips duplicates, restores remaining entities safely
+  const existingTxSnap = await getDocsFromServer(collection(restoreClient.db, "hostels", hostelC, "transactions"));
+  const existingTxIds = new Set(existingTxSnap.docs.map((d) => d.id));
+  const backupTransactions = [
+    {
+      id: "TXN-RESTORE-1",
+      ledgerId: "LDG-C1",
+      studentId: "STU-C1",
+      type: "Credit",
+      category: "Monthly Rent",
+      amount: 9500,
+      status: "Cleared",
+      hostelId: hostelC,
+      timestamp: now,
+    },
+    {
+      id: "TXN-RESTORE-2",
+      ledgerId: "LDG-C1",
+      studentId: "STU-C1",
+      type: "Debit",
+      category: "Monthly Rent",
+      amount: 9500,
+      status: "Cleared",
+      hostelId: hostelC,
+      timestamp: now,
+    },
+  ];
+  const recoveryBatch = writeBatch(restoreClient.db);
+  recoveryBatch.set(doc(restoreClient.db, "hostels", hostelC, "students", "STU-C1"), {
+    id: "STU-C1",
+    name: "Restored Resident",
+    status: "Active",
+  });
+  recoveryBatch.set(doc(restoreClient.db, "hostels", hostelC, "ledgers", "LDG-C1"), {
+    id: "LDG-C1",
+    studentId: "STU-C1",
+    currentBalance: 0,
+    status: "Active",
+    hostelId: hostelC,
+  });
+  recoveryBatch.set(doc(restoreClient.db, "hostels", hostelC, "settings", "main"), {
+    currency: "INR (₹)",
+  });
+  for (const tx of backupTransactions) {
+    if (!existingTxIds.has(tx.id)) {
+      recoveryBatch.set(doc(restoreClient.db, "hostels", hostelC, "transactions", tx.id), tx);
+    }
+  }
+  await recoveryBatch.commit();
+
+  const restoredTxSnap = await getDocsFromServer(collection(restoreClient.db, "hostels", hostelC, "transactions"));
+  assert.equal(restoredTxSnap.size, 2, "Expected idempotent recovery with all 2 transactions and zero duplicates");
+  const restoredStu = await getDoc(doc(restoreClient.db, "hostels", hostelC, "students", "STU-C1"));
+  assert.equal(restoredStu.exists(), true);
+  console.log("✔ Separate test-env restore, interrupted recovery, and immutable duplicate-skip verified");
   console.log("=== ALL FIREBASE EMULATOR SECURITY & SYNC CHECKS PASSED ===");
   process.exit(0);
 }
