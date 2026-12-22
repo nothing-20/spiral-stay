@@ -11,6 +11,7 @@ export type HostelEventType =
   | "InventoryPurchased"
   | "InventoryLowStock"
   | "ComplaintCreated"
+  | "ComplaintUpdated"
   | "ComplaintResolved"
   // Maintenance events
   | "MaintenanceRequested"

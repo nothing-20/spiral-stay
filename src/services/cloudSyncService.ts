@@ -46,6 +46,9 @@ export const COLLECTION_CACHE_MAP = {
   events: "hostelos_db_event_history",
   opsTasks: "hostelos_db_ops_tasks",
   auditLogs: "hostelos_db_audit_logs",
+  expenses: "hostelos_db_expenses",
+  complaints: "hostelos_db_complaints",
+  staffProfiles: "hostelos_db_staff_profiles",
 } as const;
 
 export type SyncedCollectionName = keyof typeof COLLECTION_CACHE_MAP;

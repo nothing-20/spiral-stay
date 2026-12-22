@@ -213,24 +213,42 @@ export const propertyService = {
     return newR;
   },
   updateRoom: (r: Room): void => {
+    const bedsInRoom = getCollection<Bed>(KEYS.BEDS).filter((b) => b.roomId === r.id);
+    const occupiedCount = bedsInRoom.filter((b) => b.status === "Occupied").length;
+    if (r.capacity < occupiedCount) {
+      throw new Error(
+        `Cannot reduce capacity of Room ${r.roomNumber} below ${occupiedCount} currently occupied bed(s).`
+      );
+    }
     const list = getCollection<Room>(KEYS.ROOMS);
     setCollection(KEYS.ROOMS, list.map((item) => (item.id === r.id ? r : item)));
     void cloudSyncService.persistDoc("rooms", r.id, { ...r });
   },
   deleteRoom: (id: string): void => {
+    const bedsInRoom = getCollection<Bed>(KEYS.BEDS).filter((b) => b.roomId === id);
+    if (bedsInRoom.some((b) => b.status === "Occupied")) {
+      throw new Error("Cannot delete a room that has occupied beds. Transfer or checkout residents first.");
+    }
     const list = getCollection<Room>(KEYS.ROOMS);
     setCollection(KEYS.ROOMS, list.filter((item) => item.id !== id));
     void cloudSyncService.removeDoc("rooms", id);
 
     // Cascade delete Beds
-    const beds = getCollection<Bed>(KEYS.BEDS).filter((b) => b.roomId === id);
-    beds.forEach((b) => propertyService.deleteBed(b.id));
+    bedsInRoom.forEach((b) => propertyService.deleteBed(b.id));
   },
 
   // BED CRUD
   getBeds: (): Bed[] => getCollection<Bed>(KEYS.BEDS),
   addBed: (b: Omit<Bed, "id">): Bed => {
+    const rooms = getCollection<Room>(KEYS.ROOMS);
+    const targetRoom = rooms.find((r) => r.id === b.roomId);
     const list = getCollection<Bed>(KEYS.BEDS);
+    const roomBeds = list.filter((existing) => existing.roomId === b.roomId);
+    if (targetRoom && roomBeds.length >= targetRoom.capacity) {
+      throw new Error(
+        `Room ${targetRoom.roomNumber} has already reached its capacity of ${targetRoom.capacity} bed(s). Increase room capacity first.`
+      );
+    }
     const newB: Bed = { ...b, id: `BD-${Math.random().toString(36).substring(2, 9).toUpperCase()}` };
     setCollection(KEYS.BEDS, [...list, newB]);
     void cloudSyncService.persistDoc("beds", newB.id, { ...newB });
@@ -249,6 +267,10 @@ export const propertyService = {
   },
   deleteBed: (id: string): void => {
     const list = getCollection<Bed>(KEYS.BEDS);
+    const target = list.find((b) => b.id === id);
+    if (target?.status === "Occupied") {
+      throw new Error(`Bed ${target.bedNumber} is occupied. Transfer or checkout resident before deleting.`);
+    }
     setCollection(KEYS.BEDS, list.filter((item) => item.id !== id));
     void cloudSyncService.removeDoc("beds", id);
   },

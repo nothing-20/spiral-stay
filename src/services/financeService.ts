@@ -1,12 +1,39 @@
-import { StudentLedger, Transaction, TransactionType } from "../types/finance";
+import { HostelExpense, StudentLedger, Transaction, TransactionType } from "../types/finance";
 import { studentService } from "./studentService";
 import { eventBus } from "./eventBus";
 import { HostelEventType } from "../types/event";
-import { cloudSyncService } from "./cloudSyncService";
+import { cloudSyncService, COLLECTION_CACHE_MAP } from "./cloudSyncService";
 import { auditService } from "./auditService";
 
 const LEDGERS_KEY = "hostelos_db_ledgers";
 const TRANSACTIONS_KEY = "hostelos_db_transactions";
+const EXPENSES_KEY = COLLECTION_CACHE_MAP.expenses;
+
+const SEED_EXPENSES: HostelExpense[] = [
+  {
+    id: "EXP-501",
+    title: "Monthly Electricity Utility Bill (BESCOM)",
+    category: "Electricity",
+    amount: 14800,
+    paymentMode: "UPI",
+    vendorName: "BESCOM Utility Board",
+    notes: "June meter reading cycle",
+    expenseDate: "2026-07-10",
+    recordedBy: "Geetha Krishna (Owner)",
+    createdAt: "2026-07-10T11:00:00Z",
+  },
+  {
+    id: "EXP-502",
+    title: "Water Tanker & RO Filter Service",
+    category: "Water & Utilities",
+    amount: 3200,
+    paymentMode: "Cash",
+    vendorName: "Sri Sai Water Supply",
+    expenseDate: "2026-07-14",
+    recordedBy: "Operations Staff",
+    createdAt: "2026-07-14T15:30:00Z",
+  },
+];
 
 // Pre-seeded Ledgers
 const SEED_LEDGERS: StudentLedger[] = [
@@ -142,6 +169,9 @@ const initializeFinanceLocalStorage = () => {
 
     localStorage.setItem(LEDGERS_KEY, JSON.stringify(SEED_LEDGERS));
     localStorage.setItem(TRANSACTIONS_KEY, JSON.stringify(SEED_TRANSACTIONS));
+  }
+  if (!localStorage.getItem(EXPENSES_KEY)) {
+    localStorage.setItem(EXPENSES_KEY, JSON.stringify(SEED_EXPENSES));
   }
 };
 
@@ -462,6 +492,85 @@ export const financeService = {
       entityId: ledger.id,
       payloadSummary: `Ledger closed for vacating student ${ledger.studentName}.`,
       payload: { ledgerId: ledger.id, studentId },
+    });
+  },
+
+  // ---------------- OPERATING EXPENSES ----------------
+  getExpenses: (): HostelExpense[] => {
+    const data = localStorage.getItem(EXPENSES_KEY);
+    if (data) return JSON.parse(data) as HostelExpense[];
+    return cloudSyncService.isCloudEnabled() ? [] : SEED_EXPENSES;
+  },
+
+  addExpense: async (input: {
+    title: string;
+    category: string;
+    amount: number;
+    paymentMode: "Cash" | "UPI" | "Bank Transfer" | "Card";
+    vendorName?: string;
+    notes?: string;
+    expenseDate?: string;
+    recordedBy: string;
+  }): Promise<HostelExpense> => {
+    const cleanTitle = input.title.trim();
+    if (!cleanTitle) {
+      throw new Error("Expense title is required.");
+    }
+    if (!Number.isFinite(input.amount) || input.amount <= 0) {
+      throw new Error("Expense amount must be a positive finite number.");
+    }
+
+    const now = new Date().toISOString();
+    const expense: HostelExpense = {
+      id: `EXP-${Math.floor(Math.random() * 90000) + 10000}`,
+      title: cleanTitle,
+      category: input.category.trim() || "Miscellaneous",
+      amount: input.amount,
+      paymentMode: input.paymentMode,
+      vendorName: input.vendorName?.trim() || undefined,
+      notes: input.notes?.trim() || undefined,
+      expenseDate: input.expenseDate || now.split("T")[0],
+      recordedBy: input.recordedBy || "Operator",
+      recordedByUid: cloudSyncService.getActorUid() || undefined,
+      createdAt: now,
+    };
+
+    const current = financeService.getExpenses();
+    localStorage.setItem(EXPENSES_KEY, JSON.stringify([expense, ...current]));
+    await cloudSyncService.persistDoc("expenses", expense.id, { ...expense });
+
+    auditService.recordAudit({
+      action: "ExpenseRecorded",
+      module: "finance",
+      entityId: expense.id,
+      summary: `Recorded ₹${expense.amount.toLocaleString()} expense (${expense.category}): ${expense.title}.`,
+      actorName: expense.recordedBy,
+    });
+
+    await eventBus.publish({
+      eventType: "ExpenseRecorded",
+      user: expense.recordedBy,
+      module: "finance",
+      entityId: expense.id,
+      payloadSummary: `Expense ₹${expense.amount.toLocaleString()} (${expense.category}): ${expense.title}`,
+      payload: { ...expense },
+    });
+
+    return expense;
+  },
+
+  deleteExpense: async (expenseId: string, operator = "Owner"): Promise<void> => {
+    const current = financeService.getExpenses();
+    const target = current.find((e) => e.id === expenseId);
+    localStorage.setItem(EXPENSES_KEY, JSON.stringify(current.filter((e) => e.id !== expenseId)));
+    await cloudSyncService.removeDoc("expenses", expenseId);
+
+    auditService.recordAudit({
+      action: "ExpenseDeleted",
+      module: "finance",
+      entityId: expenseId,
+      summary: `Removed expense entry (${target?.title || expenseId}).`,
+      actorName: operator,
     });
   },
 };

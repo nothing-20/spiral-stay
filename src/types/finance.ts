@@ -54,6 +54,21 @@ export interface Receipt {
   operator: string;
 }
 
+export interface HostelExpense {
+  id: string; // e.g. "EXP-83921"
+  title: string;
+  category: string;
+  amount: number;
+  paymentMode: "Cash" | "UPI" | "Bank Transfer" | "Card";
+  vendorName?: string;
+  notes?: string;
+  expenseDate: string; // YYYY-MM-DD
+  recordedBy: string;
+  recordedByUid?: string;
+  receiptRef?: string;
+  createdAt: string;
+}
+
 export interface FinanceDashboardMetrics {
   todayCollections: number;
   pendingRent: number;

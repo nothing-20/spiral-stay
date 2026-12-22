@@ -1,9 +1,38 @@
 import { collection, doc, getDocs, query, setDoc, updateDoc, where } from "firebase/firestore";
 import { db, isFirebaseConfigured } from "../firebase/config";
-import { StaffInvite, UserProfile, UserRole } from "../types/user";
+import { StaffInvite, StaffProfileRecord, UserProfile, UserRole } from "../types/user";
 import { auditService } from "./auditService";
+import { cloudSyncService, COLLECTION_CACHE_MAP } from "./cloudSyncService";
 
 const MOCK_INVITES_KEY = "hostelos_db_mock_invites";
+const STAFF_PROFILES_KEY = COLLECTION_CACHE_MAP.staffProfiles;
+
+const SEED_STAFF_PROFILES: StaffProfileRecord[] = [
+  {
+    id: "STF-001",
+    uid: "mock-uid-owner",
+    displayName: "Geetha Krishna",
+    email: "owner@hostelos.com",
+    phone: "+91 98765 43210",
+    role: "owner",
+    jobTitle: "Property Owner / Director",
+    shift: "Executive Oversight",
+    joinedAt: "2026-07-01",
+    status: "active",
+  },
+  {
+    id: "STF-002",
+    uid: "mock-uid-ops",
+    displayName: "Operations Staff",
+    email: "ops@hostelos.com",
+    phone: "+91 98111 45678",
+    role: "operations",
+    jobTitle: "Front Desk Warden & Receptionist",
+    shift: "Morning Shift (07:00 - 15:00)",
+    joinedAt: "2026-07-02",
+    status: "active",
+  },
+];
 
 function generateInviteCode(): string {
   const chars = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
@@ -103,11 +132,29 @@ export const staffService = {
 
   async updateStaffMember(
     targetUid: string,
-    updates: { role?: UserRole; status?: "active" | "disabled" },
+    updates: {
+      role?: UserRole;
+      status?: "active" | "disabled";
+      phone?: string;
+      jobTitle?: string;
+      shift?: string;
+      displayName?: string;
+    },
     actorName: string
   ): Promise<void> {
     if (isFirebaseConfigured && db) {
       await updateDoc(doc(db, "users", targetUid), updates);
+    } else {
+      try {
+        const raw = localStorage.getItem("hostelos_mock_accounts");
+        if (raw) {
+          const all = JSON.parse(raw) as UserProfile[];
+          const next = all.map((u) => (u.uid === targetUid ? { ...u, ...updates } : u));
+          localStorage.setItem("hostelos_mock_accounts", JSON.stringify(next));
+        }
+      } catch {
+        // ignore parse errors
+      }
     }
 
     auditService.recordAudit({
@@ -115,6 +162,65 @@ export const staffService = {
       module: "staff",
       entityId: targetUid,
       summary: `Updated staff member ${targetUid}: ${JSON.stringify(updates)}.`,
+      actorName,
+    });
+  },
+
+  getStaffProfiles(): StaffProfileRecord[] {
+    try {
+      const raw = localStorage.getItem(STAFF_PROFILES_KEY);
+      if (raw) return JSON.parse(raw) as StaffProfileRecord[];
+      if (!cloudSyncService.isCloudEnabled()) {
+        localStorage.setItem(STAFF_PROFILES_KEY, JSON.stringify(SEED_STAFF_PROFILES));
+        return SEED_STAFF_PROFILES;
+      }
+      return [];
+    } catch {
+      return [];
+    }
+  },
+
+  async upsertStaffProfile(
+    profile: Omit<StaffProfileRecord, "id"> & { id?: string },
+    actorName: string
+  ): Promise<StaffProfileRecord> {
+    const record: StaffProfileRecord = {
+      ...profile,
+      id: profile.id || `STF-${Math.floor(Math.random() * 9000) + 1000}`,
+    };
+    const list = staffService.getStaffProfiles();
+    const exists = list.some((s) => s.id === record.id);
+    const updated = exists
+      ? list.map((s) => (s.id === record.id ? record : s))
+      : [record, ...list];
+    localStorage.setItem(STAFF_PROFILES_KEY, JSON.stringify(updated));
+    await cloudSyncService.persistDoc("staffProfiles", record.id, { ...record });
+
+    auditService.recordAudit({
+      action: "StaffUpdated",
+      module: "staff",
+      entityId: record.id,
+      summary: `${exists ? "Updated" : "Added"} staff profile: ${record.displayName} (${record.jobTitle}).`,
+      actorName,
+    });
+
+    return record;
+  },
+
+  async deleteStaffProfile(profileId: string, actorName: string): Promise<void> {
+    const list = staffService.getStaffProfiles();
+    const target = list.find((s) => s.id === profileId);
+    localStorage.setItem(
+      STAFF_PROFILES_KEY,
+      JSON.stringify(list.filter((s) => s.id !== profileId))
+    );
+    await cloudSyncService.removeDoc("staffProfiles", profileId);
+
+    auditService.recordAudit({
+      action: "StaffUpdated",
+      module: "staff",
+      entityId: profileId,
+      summary: `Removed staff roster profile (${target?.displayName || profileId}).`,
       actorName,
     });
   },

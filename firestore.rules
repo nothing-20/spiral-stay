@@ -324,8 +324,66 @@ service cloud.firestore {
       }
 
       match /inventoryItems/{itemId} {
-        allow read, create, update: if isOpsOrOwner(hostelId);
+        allow read: if isOpsOrOwner(hostelId);
+        allow create, update: if isOpsOrOwner(hostelId)
+          && request.resource.data.currentStock is number
+          && request.resource.data.currentStock >= 0;
         allow delete: if isOwner(hostelId);
+      }
+
+      // -------------------------------------------------------
+      // HOSTEL OPERATING EXPENSES
+      // -------------------------------------------------------
+      match /expenses/{expenseId} {
+        allow read: if isOpsOrOwner(hostelId);
+        allow create: if isOpsOrOwner(hostelId)
+          && request.resource.data.id is string
+          && request.resource.data.id == expenseId
+          && request.resource.data.amount is number
+          && request.resource.data.amount > 0
+          && request.resource.data.amount <= 10000000
+          && request.resource.data.title is string
+          && request.resource.data.title.size() > 0
+          && request.resource.data.category is string
+          && request.resource.data.category.size() > 0
+          && (!('recordedByUid' in request.resource.data) || request.resource.data.recordedByUid == request.auth.uid)
+          && (!('hostelId' in request.resource.data) || request.resource.data.hostelId == hostelId);
+        allow update, delete: if isOwner(hostelId);
+      }
+
+      // -------------------------------------------------------
+      // MAINTENANCE & COMPLAINTS
+      // -------------------------------------------------------
+      match /complaints/{complaintId} {
+        allow read: if isOpsOrOwner(hostelId);
+        allow create: if isOpsOrOwner(hostelId)
+          && request.resource.data.id is string
+          && request.resource.data.id == complaintId
+          && request.resource.data.title is string
+          && request.resource.data.title.size() > 0
+          && request.resource.data.status in ['Open', 'In Progress', 'Resolved', 'Closed']
+          && request.resource.data.priority in ['Low', 'Medium', 'High', 'Urgent']
+          && (!('hostelId' in request.resource.data) || request.resource.data.hostelId == hostelId);
+        allow update: if isOpsOrOwner(hostelId)
+          && request.resource.data.id == resource.data.id
+          && request.resource.data.status in ['Open', 'In Progress', 'Resolved', 'Closed']
+          && request.resource.data.priority in ['Low', 'Medium', 'High', 'Urgent'];
+        allow delete: if isOwner(hostelId);
+      }
+
+      // -------------------------------------------------------
+      // STAFF DIRECTORY PROFILES & SHIFT ROSTER
+      // -------------------------------------------------------
+      match /staffProfiles/{staffId} {
+        allow read: if isOpsOrOwner(hostelId);
+        allow create, delete: if isOwner(hostelId);
+        allow update: if isOwner(hostelId)
+          || (
+            isOpsOrOwner(hostelId)
+            && resource.data.uid == request.auth.uid
+            && request.resource.data.role == resource.data.role
+            && request.resource.data.status == resource.data.status
+          );
       }
 
       match /suppliers/{supplierId} {

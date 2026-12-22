@@ -18,12 +18,18 @@ export type AuditAction =
   | "StaffUpdated"
   | "BackupExported"
   | "BackupRestored"
-  | "LocalDataMigrated";
+  | "LocalDataMigrated"
+  | "ExpenseRecorded"
+  | "ExpenseDeleted"
+  | "ComplaintCreated"
+  | "ComplaintUpdated"
+  | "ComplaintResolved"
+  | "ResidentUpdated";
 
 export interface AuditLogEntry {
   id: string;
   action: AuditAction;
-  module: "finance" | "student" | "documents" | "settings" | "staff" | "backup" | "migration";
+  module: "finance" | "student" | "documents" | "settings" | "staff" | "backup" | "migration" | "maintenance";
   entityId: string;
   summary: string;
   actorUid: string;

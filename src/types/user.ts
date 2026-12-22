@@ -12,6 +12,25 @@ export interface UserProfile {
   status?: 'active' | 'disabled';
   inviteCode?: string;
   lastLogin?: string;
+  phone?: string;
+  jobTitle?: string;
+  joinedAt?: string;
+  shift?: string;
+}
+
+export interface StaffProfileRecord {
+  id: string;
+  uid?: string;
+  displayName: string;
+  email: string;
+  phone?: string;
+  role: UserRole;
+  jobTitle: string;
+  shift: string;
+  joinedAt: string;
+  status: 'active' | 'disabled';
+  hostelId?: string;
+  notes?: string;
 }
 
 export interface StaffInvite {
