@@ -6,7 +6,9 @@ import { Login } from "../pages/Login";
 import { Register } from "../pages/Register";
 import { OwnerDashboard } from "../pages/OwnerDashboard";
 import { OperationsDashboard } from "../pages/OperationsDashboard";
-import { ModuleTemplateDemo } from "../components/module/ModuleTemplateDemo";
+import { MaintenanceConsole } from "../pages/MaintenanceConsole";
+import { StaffConsole } from "../pages/StaffConsole";
+import { ReportsConsole } from "../pages/ReportsConsole";
 import { PropertyManagement } from "../pages/PropertyManagement";
 import { SystemSettings } from "../pages/SystemSettings";
 import { WorkflowConsole } from "../pages/WorkflowConsole";
@@ -90,6 +92,10 @@ export const router = createBrowserRouter([
                 element: <AutomationConsole />,
               },
               {
+                path: "owner/reports",
+                element: <ReportsConsole />,
+              },
+              {
                 path: "settings",
                 element: <SystemSettings />,
               },
@@ -105,8 +111,16 @@ export const router = createBrowserRouter([
                 element: <OperationsDashboard />,
               },
               {
+                path: "operations/maintenance",
+                element: <MaintenanceConsole />,
+              },
+              {
+                path: "owner/staff",
+                element: <StaffConsole />,
+              },
+              {
                 path: "operations/shifts",
-                element: <ModuleTemplateDemo />,
+                element: <StaffConsole />,
               },
               {
                 path: "operations/workflows",

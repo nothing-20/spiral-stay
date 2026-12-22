@@ -250,10 +250,14 @@ export const PropertyManagement: React.FC = () => {
   };
 
   const saveEditRoom = () => {
-    propertyService.updateRoom(roomForm);
-    toast.success("Room configurations updated.");
-    setActiveModal(null);
-    reload();
+    try {
+      propertyService.updateRoom(roomForm);
+      toast.success("Room configurations updated.");
+      setActiveModal(null);
+      reload();
+    } catch (err: unknown) {
+      toast.error(err instanceof Error ? err.message : "Failed to update room.");
+    }
   };
 
   const handleDeleteRoom = async (id: string, number: string) => {
@@ -264,16 +268,24 @@ export const PropertyManagement: React.FC = () => {
       variant: "destructive",
     });
     if (confirmed) {
-      propertyService.deleteRoom(id);
-      toast.success(`Room ${number} and its beds retired.`);
-      setActiveRoomId(null);
-      reload();
+      try {
+        propertyService.deleteRoom(id);
+        toast.success(`Room ${number} and its beds retired.`);
+        setActiveRoomId(null);
+        reload();
+      } catch (err: unknown) {
+        toast.error(err instanceof Error ? err.message : "Cannot retire occupied room.");
+      }
     }
   };
 
-  // Bed Status Switch Action
+  // Bed Status Switch Action (Blocks manually overriding occupied beds without resident transfer/checkout)
   const toggleBedStatus = (bed: BedModel) => {
-    const statuses: BedStatus[] = ["Available", "Occupied", "Reserved", "Maintenance", "Blocked"];
+    if (bed.status === "Occupied") {
+      toast.warning("Bed is Occupied by an active resident. Process Transfer or Checkout from Residents page.");
+      return;
+    }
+    const statuses: BedStatus[] = ["Available", "Reserved", "Maintenance", "Cleaning", "Blocked"];
     const currentIdx = statuses.indexOf(bed.status);
     const nextStatus = statuses[(currentIdx + 1) % statuses.length];
     

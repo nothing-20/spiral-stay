@@ -199,25 +199,45 @@ export const OperationsDashboard: React.FC = () => {
       <Card className="border-border/60">
         <CardHeader>
           <CardTitle className="text-sm">Operations Quick Actions</CardTitle>
-          <CardDescription>Large targets optimized for receptionist tables.</CardDescription>
+          <CardDescription>Daily reception workflows optimized for mobile, tablet, and desktop desks.</CardDescription>
         </CardHeader>
         <CardContent className="grid grid-cols-2 sm:grid-cols-4 gap-3 pt-0">
           <Link to="/dashboard/operations/admission-wizard">
-            <Button size="sm" className="w-full justify-start space-x-2 font-bold bg-primary hover:bg-primary/90 text-white h-9 border-0">
-              <Plus className="h-4 w-4" /> <span>Onboard Resident</span>
+            <Button size="sm" className="w-full justify-start space-x-2 font-bold bg-primary hover:bg-primary/90 text-white h-10 border-0">
+              <Plus className="h-4 w-4 shrink-0" /> <span>Onboard Resident</span>
             </Button>
           </Link>
-          <Button size="sm" variant="outline" className="justify-start space-x-2 border-border/80 text-neutral-800 h-9 font-bold" onClick={() => setIsPayModalOpen(true)}>
-            <IndianRupee className="h-4 w-4" /> <span>Collect Dues Cash</span>
+          <Button size="sm" variant="outline" className="justify-start space-x-2 border-border/80 text-neutral-800 h-10 font-bold" onClick={() => setIsPayModalOpen(true)}>
+            <IndianRupee className="h-4 w-4 shrink-0" /> <span>Collect Rent</span>
           </Button>
+          <Link to="/dashboard/owner/finance">
+            <Button size="sm" variant="outline" className="w-full justify-start space-x-2 border-border/80 text-neutral-800 h-10 font-bold">
+              <ArrowUpRight className="h-4 w-4 shrink-0" /> <span>Record Expense</span>
+            </Button>
+          </Link>
           <Link to="/dashboard/owner/residents">
-            <Button size="sm" variant="outline" className="w-full justify-start space-x-2 border-border/80 text-neutral-800 h-9 font-bold">
-              <ArrowRightLeft className="h-4 w-4" /> <span>Process Room Transfer</span>
+            <Button size="sm" variant="outline" className="w-full justify-start space-x-2 border-border/80 text-neutral-800 h-10 font-bold">
+              <ArrowRightLeft className="h-4 w-4 shrink-0" /> <span>Room Transfer</span>
             </Button>
           </Link>
           <Link to="/dashboard/operations/kitchen">
-            <Button size="sm" variant="outline" className="w-full justify-start space-x-2 border-border/80 text-neutral-800 h-9 font-bold">
-              <ShoppingCart className="h-4 w-4" /> <span>Deduct Food Stocks</span>
+            <Button size="sm" variant="outline" className="w-full justify-start space-x-2 border-border/80 text-neutral-800 h-10 font-bold">
+              <ShoppingCart className="h-4 w-4 shrink-0" /> <span>Kitchen Stock</span>
+            </Button>
+          </Link>
+          <Link to="/dashboard/operations/maintenance">
+            <Button size="sm" variant="outline" className="w-full justify-start space-x-2 border-border/80 text-neutral-800 h-10 font-bold">
+              <ClipboardList className="h-4 w-4 shrink-0" /> <span>Log Complaint</span>
+            </Button>
+          </Link>
+          <Link to="/dashboard/owner/documents">
+            <Button size="sm" variant="outline" className="w-full justify-start space-x-2 border-border/80 text-neutral-800 h-10 font-bold">
+              <UserPlus className="h-4 w-4 shrink-0" /> <span>Upload Document</span>
+            </Button>
+          </Link>
+          <Link to="/dashboard/owner/rooms">
+            <Button size="sm" variant="outline" className="w-full justify-start space-x-2 border-border/80 text-neutral-800 h-10 font-bold">
+              <CheckCircle className="h-4 w-4 shrink-0" /> <span>Beds & Rooms</span>
             </Button>
           </Link>
         </CardContent>

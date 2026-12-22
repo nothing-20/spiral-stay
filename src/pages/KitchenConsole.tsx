@@ -21,10 +21,10 @@ import { InventoryItem, Supplier, ConsumptionRecord, WasteRecord } from "../type
 export const KitchenConsole: React.FC = () => {
   const toast = useToast();
 
-  const [items, setItems] = useState<InventoryItem[]>([]);
-  const [suppliers, setSuppliers] = useState<Supplier[]>([]);
-  const [consumptionLogs, setConsumptionLogs] = useState<ConsumptionRecord[]>([]);
-  const [wasteLogs, setWasteLogs] = useState<WasteRecord[]>([]);
+  const [items, setItems] = useState<InventoryItem[]>(() => inventoryService.getItems());
+  const [suppliers, setSuppliers] = useState<Supplier[]>(() => inventoryService.getSuppliers());
+  const [consumptionLogs, setConsumptionLogs] = useState<ConsumptionRecord[]>(() => inventoryService.getConsumptionHistory());
+  const [wasteLogs, setWasteLogs] = useState<WasteRecord[]>(() => inventoryService.getWasteHistory());
 
   // Workspace layout states
   const [activeTab, setActiveTab] = useState<"inventory" | "consumption" | "suppliers" | "waste">("inventory");
@@ -35,6 +35,22 @@ export const KitchenConsole: React.FC = () => {
   const [isConsumeOpen, setIsConsumeOpen] = useState(false);
   const [isWasteOpen, setIsWasteOpen] = useState(false);
   const [isAddItemOpen, setIsAddItemOpen] = useState(false);
+  const [isPurchaseOpen, setIsPurchaseOpen] = useState(false);
+  const [isAddSupplierOpen, setIsAddSupplierOpen] = useState(false);
+
+  // Purchase Refill state
+  const [purchaseItemName, setPurchaseItemName] = useState("");
+  const [purchaseCategory, setPurchaseCategory] = useState("Groceries");
+  const [purchaseQty, setPurchaseQty] = useState<number>(1);
+  const [purchaseUnitCost, setPurchaseUnitCost] = useState<number>(0);
+  const [purchaseSupplier, setPurchaseSupplier] = useState("");
+
+  // Add Supplier state
+  const [supName, setSupName] = useState("");
+  const [supContact, setSupContact] = useState("");
+  const [supPhone, setSupPhone] = useState("");
+  const [supEmail, setSupEmail] = useState("");
+  const [supProducts, setSupProducts] = useState("");
 
   // Form states
   const [consumeItemId, setConsumeItemId] = useState("");
@@ -206,6 +222,53 @@ export const KitchenConsole: React.FC = () => {
     }
   };
 
+  const handlePurchaseSubmit = async () => {
+    if (!purchaseItemName.trim() || purchaseQty <= 0) {
+      toast.warning("Select item and enter positive purchase quantity.");
+      return;
+    }
+    try {
+      await inventoryService.receivePurchasedItem(
+        purchaseItemName.trim(),
+        purchaseCategory,
+        purchaseQty,
+        purchaseUnitCost,
+        purchaseSupplier || "Direct Market",
+        "Kitchen Desk"
+      );
+      toast.success(`Added ${purchaseQty} units of ${purchaseItemName} to inventory.`);
+      setIsPurchaseOpen(false);
+      setPurchaseItemName("");
+      setPurchaseQty(1);
+      setPurchaseUnitCost(0);
+      loadData();
+    } catch (err: unknown) {
+      toast.error(err instanceof Error ? err.message : "Failed to record purchase.");
+    }
+  };
+
+  const handleAddSupplierSubmit = () => {
+    if (!supName.trim() || !supPhone.trim()) {
+      toast.warning("Supplier business name and phone are required.");
+      return;
+    }
+    inventoryService.addSupplier({
+      name: supName.trim(),
+      contactName: supContact.trim() || supName.trim(),
+      phone: supPhone.trim(),
+      email: supEmail.trim(),
+      productsSupplied: supProducts.split(",").map((p) => p.trim()).filter(Boolean),
+    });
+    toast.success(`Supplier ${supName.trim()} registered.`);
+    setIsAddSupplierOpen(false);
+    setSupName("");
+    setSupContact("");
+    setSupPhone("");
+    setSupEmail("");
+    setSupProducts("");
+    loadData();
+  };
+
   const quickConsumeItem = (item: InventoryItem) => {
     setConsumeItemId(item.id);
     setConsumeQty(1);
@@ -267,6 +330,22 @@ export const KitchenConsole: React.FC = () => {
         <Button
           size="sm"
           variant="outline"
+          onClick={() => {
+            setPurchaseItemName(items[0]?.name || "");
+            setPurchaseCategory(items[0]?.category || "Groceries");
+            setPurchaseSupplier(suppliers[0]?.name || "");
+            setPurchaseUnitCost(items[0]?.purchaseCost || 0);
+            setIsPurchaseOpen(true);
+          }}
+          className="rounded-full text-xs font-semibold space-x-1.5 border-border/80 text-emerald-700 shrink-0 h-9 px-3.5"
+        >
+          <Plus className="h-3.5 w-3.5" />
+          <span>Add Stock Purchase</span>
+        </Button>
+
+        <Button
+          size="sm"
+          variant="outline"
           onClick={() => setIsAddItemOpen(true)}
           className="rounded-full text-xs font-semibold space-x-1.5 border-border/80 shrink-0 h-9 px-3.5"
         >
@@ -277,11 +356,30 @@ export const KitchenConsole: React.FC = () => {
         <Button
           size="sm"
           variant="outline"
+          onClick={() => setIsAddSupplierOpen(true)}
+          className="rounded-full text-xs font-semibold space-x-1.5 border-border/80 shrink-0 h-9 px-3.5"
+        >
+          <Plus className="h-3.5 w-3.5 text-primary" />
+          <span>Add Supplier</span>
+        </Button>
+
+        <Button
+          size="sm"
+          variant="outline"
           onClick={() => setIsWasteOpen(true)}
           className="rounded-full text-xs font-semibold space-x-1.5 border-border/80 text-rose-600 shrink-0 h-9 px-3.5"
         >
           <Trash2 className="h-3.5 w-3.5" />
           <span>Log Food Waste</span>
+        </Button>
+
+        <Button
+          size="sm"
+          variant="outline"
+          onClick={() => window.print()}
+          className="rounded-full text-xs font-semibold border-border/80 shrink-0 h-9 px-3.5"
+        >
+          Print Stock Report
         </Button>
       </div>
 
@@ -346,7 +444,7 @@ export const KitchenConsole: React.FC = () => {
             </div>
 
             <div className="flex items-center space-x-1.5 overflow-x-auto pb-1 scrollbar-none select-none">
-              {["all", "Grocery", "Dairy", "Vegetables", "Cleaning", "Beverages"].map((cat) => (
+              {["all", ...Array.from(new Set(items.map((i) => i.category)))].map((cat) => (
                 <button
                   key={cat}
                   onClick={() => setActiveCategoryFilter(cat)}
@@ -786,6 +884,126 @@ export const KitchenConsole: React.FC = () => {
               <option value="Damaged">Damaged Packaging</option>
               <option value="Other">Other Reason</option>
             </select>
+          </div>
+        </div>
+      </BottomSheet>
+
+      {/* PURCHASE / REFILL STOCK BOTTOM SHEET */}
+      <BottomSheet
+        isOpen={isPurchaseOpen}
+        onClose={() => setIsPurchaseOpen(false)}
+        title="Record Stock Purchase / Refill"
+        description="Increase item stock levels and recalculate weighted average cost"
+        footer={
+          <div className="w-full flex space-x-2">
+            <Button variant="outline" onClick={() => setIsPurchaseOpen(false)} className="flex-1 h-11">
+              Cancel
+            </Button>
+            <Button onClick={() => void handlePurchaseSubmit()} className="flex-1 h-11 font-bold">
+              Confirm Refill
+            </Button>
+          </div>
+        }
+      >
+        <div className="space-y-3 text-xs">
+          <div>
+            <Label className="mb-1 block">Item Name</Label>
+            <Input
+              list="inventory-item-names"
+              value={purchaseItemName}
+              onChange={(e) => setPurchaseItemName(e.target.value)}
+              placeholder="Select existing item or enter new name"
+              className="h-10"
+            />
+            <datalist id="inventory-item-names">
+              {items.map((i) => (
+                <option key={i.id} value={i.name} />
+              ))}
+            </datalist>
+          </div>
+          <div className="grid grid-cols-2 gap-3">
+            <div>
+              <Label className="mb-1 block">Quantity Added</Label>
+              <Input
+                type="number"
+                value={purchaseQty || ""}
+                onChange={(e) => setPurchaseQty(Number(e.target.value))}
+                className="h-10 font-mono font-bold"
+              />
+            </div>
+            <div>
+              <Label className="mb-1 block">Unit Purchase Cost (₹)</Label>
+              <Input
+                type="number"
+                value={purchaseUnitCost || ""}
+                onChange={(e) => setPurchaseUnitCost(Number(e.target.value))}
+                className="h-10 font-mono font-bold"
+              />
+            </div>
+          </div>
+          <div className="grid grid-cols-2 gap-3">
+            <div>
+              <Label className="mb-1 block">Category</Label>
+              <Input value={purchaseCategory} onChange={(e) => setPurchaseCategory(e.target.value)} className="h-10" />
+            </div>
+            <div>
+              <Label className="mb-1 block">Supplier</Label>
+              <select
+                value={purchaseSupplier}
+                onChange={(e) => setPurchaseSupplier(e.target.value)}
+                className="w-full h-10 px-3 rounded-xl border border-border bg-background text-xs"
+              >
+                <option value="">Direct Market</option>
+                {suppliers.map((s) => (
+                  <option key={s.id} value={s.name}>
+                    {s.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+          </div>
+        </div>
+      </BottomSheet>
+
+      {/* ADD SUPPLIER BOTTOM SHEET */}
+      <BottomSheet
+        isOpen={isAddSupplierOpen}
+        onClose={() => setIsAddSupplierOpen(false)}
+        title="Register Vendor / Supplier"
+        description="Add wholesale grocery or kitchen supplier contact"
+        footer={
+          <div className="w-full flex space-x-2">
+            <Button variant="outline" onClick={() => setIsAddSupplierOpen(false)} className="flex-1 h-11">
+              Cancel
+            </Button>
+            <Button onClick={handleAddSupplierSubmit} className="flex-1 h-11 font-bold">
+              Save Supplier
+            </Button>
+          </div>
+        }
+      >
+        <div className="space-y-3 text-xs">
+          <div>
+            <Label className="mb-1 block">Supplier / Business Name</Label>
+            <Input value={supName} onChange={(e) => setSupName(e.target.value)} placeholder="Metro Wholesale" className="h-10" />
+          </div>
+          <div className="grid grid-cols-2 gap-3">
+            <div>
+              <Label className="mb-1 block">Contact Person</Label>
+              <Input value={supContact} onChange={(e) => setSupContact(e.target.value)} className="h-10" />
+            </div>
+            <div>
+              <Label className="mb-1 block">Phone Number</Label>
+              <Input value={supPhone} onChange={(e) => setSupPhone(e.target.value)} placeholder="+91 98..." className="h-10" />
+            </div>
+          </div>
+          <div>
+            <Label className="mb-1 block">Email (Optional)</Label>
+            <Input value={supEmail} onChange={(e) => setSupEmail(e.target.value)} className="h-10" />
+          </div>
+          <div>
+            <Label className="mb-1 block">Products Supplied (Comma separated)</Label>
+            <Input value={supProducts} onChange={(e) => setSupProducts(e.target.value)} placeholder="Rice, Oil, Milk" className="h-10" />
           </div>
         </div>
       </BottomSheet>

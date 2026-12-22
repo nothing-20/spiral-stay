@@ -39,6 +39,8 @@ import {
   WifiOff,
   RefreshCw,
   PlusCircle,
+  Wrench,
+  BarChart3,
 } from "lucide-react";
 
 interface Notification {
@@ -591,7 +593,48 @@ export const DashboardLayout: React.FC = () => {
             <span className="text-[10px] text-muted-foreground mt-0.5">Aadhaar & agreements</span>
           </Link>
 
-          {/* Tile 5: Automation Engine (Owner Only) */}
+          {/* Tile 5: Maintenance & Complaints */}
+          <Link
+            to="/dashboard/operations/maintenance"
+            onClick={() => setIsMoreSheetOpen(false)}
+            className="flex flex-col items-start p-3.5 rounded-2xl bg-neutral-100/70 dark:bg-neutral-800/60 hover:bg-primary/10 border border-border/60 transition-all group"
+          >
+            <div className="p-2 rounded-xl bg-rose-500/10 text-rose-600 mb-2">
+              <Wrench className="h-5 w-5" />
+            </div>
+            <span className="font-semibold text-xs text-foreground group-hover:text-primary">Maintenance</span>
+            <span className="text-[10px] text-muted-foreground mt-0.5">Tickets & SLA repairs</span>
+          </Link>
+
+          {/* Tile 6: Staff & Team */}
+          <Link
+            to="/dashboard/owner/staff"
+            onClick={() => setIsMoreSheetOpen(false)}
+            className="flex flex-col items-start p-3.5 rounded-2xl bg-neutral-100/70 dark:bg-neutral-800/60 hover:bg-primary/10 border border-border/60 transition-all group"
+          >
+            <div className="p-2 rounded-xl bg-teal-500/10 text-teal-600 mb-2">
+              <Users className="h-5 w-5" />
+            </div>
+            <span className="font-semibold text-xs text-foreground group-hover:text-primary">Staff & Team</span>
+            <span className="text-[10px] text-muted-foreground mt-0.5">Roster, shifts & access</span>
+          </Link>
+
+          {/* Tile 7: Reports (Owner Only) */}
+          {isOwner && (
+            <Link
+              to="/dashboard/owner/reports"
+              onClick={() => setIsMoreSheetOpen(false)}
+              className="flex flex-col items-start p-3.5 rounded-2xl bg-neutral-100/70 dark:bg-neutral-800/60 hover:bg-primary/10 border border-border/60 transition-all group"
+            >
+              <div className="p-2 rounded-xl bg-emerald-500/10 text-emerald-600 mb-2">
+                <BarChart3 className="h-5 w-5" />
+              </div>
+              <span className="font-semibold text-xs text-foreground group-hover:text-primary">Reports</span>
+              <span className="text-[10px] text-muted-foreground mt-0.5">Analytics, CSV & print</span>
+            </Link>
+          )}
+
+          {/* Tile 8: Automation Engine (Owner Only) */}
           {isOwner && (
             <Link
               to="/dashboard/owner/automations"
