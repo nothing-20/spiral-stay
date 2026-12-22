@@ -1019,6 +1019,102 @@ async function run() {
   });
   console.log("✔ Phase 4 Invoices, Tokenized Links, Gateway Spoof Block & Server-Only Collections verified");
 
+  // =========================================================================
+  // 7F. PHASE 5 SECURITY: AI CALLING SETTINGS, SECRETS, IMMUTABLE CALL AUDIT & RBAC
+  // =========================================================================
+  const aiSettingsRefA = doc(ownerA.db, "hostels", hostelA, "aiCallingSettings", "main");
+  await setDoc(aiSettingsRefA, {
+    id: "main",
+    enabled: true,
+    voiceGender: "female",
+    defaultLanguage: "te",
+    supportedLanguages: ["en", "te", "hi"],
+    callingHoursStart: 9,
+    callingHoursEnd: 20,
+    simulationMode: true,
+  });
+  const savedAiSettingsSnap = await getDoc(aiSettingsRefA);
+  assert.equal(savedAiSettingsSnap.exists(), true);
+
+  // Receptionist CANNOT modify Owner-only AI Calling settings
+  await expectDenied(
+    "ops cannot mutate aiCallingSettings",
+    setDoc(doc(opsA.db, "hostels", hostelA, "aiCallingSettings", "main"), {
+      enabled: false,
+    })
+  );
+
+  // Owner CANNOT store secret API keys or SIP passwords inside client-readable aiCallingSettings
+  await expectDenied(
+    "aiCallingSettings rejects client secret apiKey",
+    setDoc(aiSettingsRefA, { enabled: true, apiKey: "BAD_SECRET" })
+  );
+  await expectDenied(
+    "aiCallingSettings rejects client sipPassword",
+    setDoc(aiSettingsRefA, { enabled: true, sipPassword: "BAD_PASSWORD" })
+  );
+
+  // Cross-tenant Owner B CANNOT read Hostel A AI settings or call logs
+  await expectDenied(
+    "cross-tenant read aiCallingSettings denied",
+    getDoc(doc(ownerB.db, "hostels", hostelA, "aiCallingSettings", "main"))
+  );
+
+  // Authorized staff can append Simulation AI Call Log, but CANNOT spoof live Exotel completed status or delete audit logs
+  const validCallId = "AIC-EMU-1";
+  await setDoc(doc(opsA.db, "hostels", hostelA, "aiCallLogs", validCallId), {
+    id: validCallId,
+    direction: "inbound",
+    workflow: "payment_confirmation",
+    outcome: "already_paid_pending_verification",
+    languageUsed: "te",
+    voiceGender: "female",
+    providerUsed: "simulation",
+    providerStatus: "simulation",
+    verifiedPaymentStatus: "caller_claimed_paid_unverified",
+  });
+
+  await expectDenied(
+    "client cannot spoof live carrier completed call log",
+    setDoc(doc(opsA.db, "hostels", hostelA, "aiCallLogs", "AIC-EMU-SPOOF"), {
+      id: "AIC-EMU-SPOOF",
+      direction: "outbound",
+      workflow: "rent_reminder",
+      outcome: "resolved_info",
+      languageUsed: "en",
+      voiceGender: "male",
+      providerUsed: "exotel",
+      providerStatus: "completed",
+      verifiedPaymentStatus: "verified_paid",
+    })
+  );
+
+  await expectDenied(
+    "aiCallLogs cannot be deleted by owner or ops (immutable call audit)",
+    deleteDoc(doc(ownerA.db, "hostels", hostelA, "aiCallLogs", validCallId))
+  );
+
+  await expectDenied(
+    "cross-tenant read aiCallLogs denied",
+    getDoc(doc(ownerB.db, "hostels", hostelA, "aiCallLogs", validCallId))
+  );
+
+  // Callback requests RBAC: Ops can create/update, only Owner can delete
+  const cbId = "CBK-EMU-1";
+  await setDoc(doc(opsA.db, "hostels", hostelA, "aiCallbackRequests", cbId), {
+    id: cbId,
+    callLogId: validCallId,
+    studentName: "Ramesh Kumar",
+    preferredLanguage: "te",
+    status: "Pending",
+  });
+  await expectDenied(
+    "ops cannot delete aiCallbackRequests",
+    deleteDoc(doc(opsA.db, "hostels", hostelA, "aiCallbackRequests", cbId))
+  );
+  await deleteDoc(doc(ownerA.db, "hostels", hostelA, "aiCallbackRequests", cbId));
+  console.log("✔ Phase 5 AI Calling settings RBAC, secret protection, anti-spoofing, and immutable call logs verified");
+
   // 8. Live disabled-account enforcement & cross-account logout isolation
   await updateDoc(doc(ownerA.db, "users", opsAUid), { status: "disabled" });
   await expectDenied(
