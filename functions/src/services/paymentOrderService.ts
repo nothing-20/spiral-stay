@@ -1,6 +1,7 @@
 import { getGatewayAdapter, resolveServerGatewayCredentials } from "../gateways/gatewayRegistry";
 import type { PaymentGatewayProvider } from "../gateways/types";
 import type { FirestoreLike } from "./firestoreTypes";
+import { isValidPaymentToken } from "./publicPaymentPageService";
 
 export interface CreateOrderServerInput {
   hostelId?: string;
@@ -39,11 +40,13 @@ export async function createPaymentOrderServer(
     );
   }
 
-  if (input.paymentLinkToken) {
-    if (input.paymentLinkToken.trim().length < 20) {
+  let normalizedToken: string | undefined;
+  if (input.paymentLinkToken !== undefined) {
+    if (!isValidPaymentToken(input.paymentLinkToken)) {
       throw new Error("Invalid payment link token.");
     }
-    const publicLinkSnap = await db.getDoc(db.doc(`publicPaymentLinks/${input.paymentLinkToken}`));
+    normalizedToken = input.paymentLinkToken.trim();
+    const publicLinkSnap = await db.getDoc(db.doc(`publicPaymentLinks/${normalizedToken}`));
     if (!publicLinkSnap.exists) {
       throw new Error("Payment link was not found.");
     }
@@ -166,7 +169,7 @@ export async function createPaymentOrderServer(
       amount: expectedAmount,
       currency: "INR",
       receipt: `${invoiceId}-${Date.now().toString(36)}`.slice(0, 40),
-      paymentLinkToken: input.paymentLinkToken,
+      paymentLinkToken: normalizedToken,
       customerName: String(invoice.studentName || "Hostel Resident"),
       customerPhone: studentPhone,
     },
@@ -187,7 +190,7 @@ export async function createPaymentOrderServer(
     currency: "INR" as const,
     status: orderResult.status,
     attemptCount: 1,
-    paymentLinkToken: input.paymentLinkToken || null,
+    paymentLinkToken: normalizedToken || null,
     createdBy: input.actorName || "Gateway Order Service",
     createdAt: now,
     updatedAt: now,

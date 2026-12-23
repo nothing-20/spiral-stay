@@ -295,12 +295,15 @@ test("Phase E: SaaS Payment Verification, Renewal, Grace Expiry, Cancellation, S
   await db.setDoc(db.doc("saasInvoices/SINV-SRV-1"), {
     id: "SINV-SRV-1",
     organisationId: "ORG-SRV-1",
+    subscriptionId: "ORG-SRV-1",
     planId: "PLAN-GROWTH",
     planName: "Growth Multi-Property",
     billingInterval: "monthly",
     amount: 1999,
     currency: "INR",
     status: "Pending",
+    gatewayProvider: "razorpay",
+    gatewayOrderId: "ord_srv_1",
     periodStart: "2026-12-01T00:00:00Z",
     periodEnd: "2026-12-31T00:00:00Z",
   });
