@@ -35,7 +35,11 @@ import {
 } from "lucide-react";
 import { StaffInvite, StaffProfileRecord, UserProfile } from "../types/user";
 
-export const StaffConsole: React.FC = () => {
+export interface StaffConsoleProps {
+  defaultTab?: "roster" | "attendance" | "payroll" | "tasks" | "invites" | "activity";
+}
+
+export const StaffConsole: React.FC<StaffConsoleProps> = ({ defaultTab }) => {
   const { user, updateUser } = useAuth();
   const { hasPermission } = usePermission();
   const toast = useToast();
@@ -45,7 +49,9 @@ export const StaffConsole: React.FC = () => {
   const hostelId = user?.hostelId || cloudSyncService.getActiveHostelId() || "mock-hostel-1";
   const actorName = user?.displayName || user?.email || "Operator";
 
-  const [activeTab, setActiveTab] = useState<"roster" | "attendance" | "payroll" | "tasks" | "invites" | "activity">("roster");
+  const [activeTab, setActiveTab] = useState<"roster" | "attendance" | "payroll" | "tasks" | "invites" | "activity">(
+    defaultTab || "roster"
+  );
   const [profiles, setProfiles] = useState<StaffProfileRecord[]>(() => staffService.getStaffProfiles());
   const [attendanceList, setAttendanceList] = useState<StaffAttendanceRecord[]>(() => staffService.getAttendance());
   const [attDate, setAttDate] = useState(() => new Date().toISOString().split("T")[0]);

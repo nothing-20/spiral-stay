@@ -46,11 +46,13 @@ export const FinanceConsole: React.FC = () => {
   const [selectedTx, setSelectedTx] = useState<Transaction | null>(null);
   const [sectionTab, setSectionTab] = useState<"transactions" | "expenses" | "overdue">("transactions");
 
-  // Search & Filters
+  // Search & Filters + Pagination
   const [searchQuery, setSearchQuery] = useState("");
   const [activeFilterChip, setActiveFilterChip] = useState<"all" | "credits" | "debits" | "rent" | "deposit" | "penalties">("all");
   const [fromDate, setFromDate] = useState("");
   const [toDate, setToDate] = useState("");
+  const [txPage, setTxPage] = useState(1);
+  const TX_PAGE_SIZE = 20;
 
   // Dialog controllers
   const [isTxModalOpen, setIsTxModalOpen] = useState(false);
@@ -161,6 +163,13 @@ export const FinanceConsole: React.FC = () => {
       return true;
     });
   }, [transactions, searchQuery, activeFilterChip, fromDate, toDate]);
+
+  const txTotalPages = Math.max(1, Math.ceil(filteredTransactions.length / TX_PAGE_SIZE));
+  const safeTxPage = Math.min(txPage, txTotalPages);
+  const paginatedTransactions = filteredTransactions.slice(
+    (safeTxPage - 1) * TX_PAGE_SIZE,
+    safeTxPage * TX_PAGE_SIZE
+  );
 
   const filteredExpenses = useMemo(() => {
     return expenses.filter((e) => {
@@ -460,12 +469,18 @@ export const FinanceConsole: React.FC = () => {
             <Input
               placeholder="Search resident, transaction ID, category, or expense..."
               value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
+              onChange={(e) => {
+                setSearchQuery(e.target.value);
+                setTxPage(1);
+              }}
               className="pl-10 pr-9 h-10 text-xs rounded-xl bg-card"
             />
             {searchQuery && (
               <button
-                onClick={() => setSearchQuery("")}
+                onClick={() => {
+                  setSearchQuery("");
+                  setTxPage(1);
+                }}
                 className="absolute right-3 top-3 text-muted-foreground hover:text-foreground"
               >
                 <X className="h-4 w-4" />
@@ -476,14 +491,20 @@ export const FinanceConsole: React.FC = () => {
             type="date"
             aria-label="From date"
             value={fromDate}
-            onChange={(e) => setFromDate(e.target.value)}
+            onChange={(e) => {
+              setFromDate(e.target.value);
+              setTxPage(1);
+            }}
             className="h-10 text-xs rounded-xl bg-card"
           />
           <Input
             type="date"
             aria-label="To date"
             value={toDate}
-            onChange={(e) => setToDate(e.target.value)}
+            onChange={(e) => {
+              setToDate(e.target.value);
+              setTxPage(1);
+            }}
             className="h-10 text-xs rounded-xl bg-card"
           />
         </div>
@@ -500,7 +521,10 @@ export const FinanceConsole: React.FC = () => {
             ].map((chip) => (
               <button
                 key={chip.id}
-                onClick={() => setActiveFilterChip(chip.id as "all" | "credits" | "debits" | "rent" | "deposit" | "penalties")}
+                onClick={() => {
+                  setActiveFilterChip(chip.id as "all" | "credits" | "debits" | "rent" | "deposit" | "penalties");
+                  setTxPage(1);
+                }}
                 className={`px-3 py-1.5 rounded-full text-xs font-semibold whitespace-nowrap transition-all touch-manipulation cursor-pointer ${
                   activeFilterChip === chip.id
                     ? "bg-primary text-primary-foreground shadow-sm"
@@ -767,7 +791,7 @@ export const FinanceConsole: React.FC = () => {
             description="Clear search or adjust filters to view ledger records."
           />
         ) : (
-          filteredTransactions.map((tx) => (
+          paginatedTransactions.map((tx) => (
             <div
               key={tx.id}
               onClick={() => setSelectedTx(tx)}
@@ -841,7 +865,7 @@ export const FinanceConsole: React.FC = () => {
                 </TableRow>
               </TableHeader>
               <TableBody>
-                {filteredTransactions.map((tx) => (
+                {paginatedTransactions.map((tx) => (
                   <TableRow key={tx.id} className="hover:bg-neutral-50/50 cursor-pointer" onClick={() => setSelectedTx(tx)}>
                     <TableCell className="font-mono text-xs text-muted-foreground">{tx.id}</TableCell>
                     <TableCell className="font-semibold text-foreground">{tx.studentName}</TableCell>
@@ -878,6 +902,39 @@ export const FinanceConsole: React.FC = () => {
           )}
         </Card>
       </div>
+
+      {filteredTransactions.length > TX_PAGE_SIZE && (
+        <div className="flex items-center justify-between text-xs pt-2">
+          <span className="text-muted-foreground">
+            Showing {(safeTxPage - 1) * TX_PAGE_SIZE + 1}-
+            {Math.min(safeTxPage * TX_PAGE_SIZE, filteredTransactions.length)} of{" "}
+            {filteredTransactions.length} entries
+          </span>
+          <div className="flex items-center gap-2">
+            <Button
+              size="sm"
+              variant="outline"
+              className="h-8 text-xs"
+              disabled={safeTxPage <= 1}
+              onClick={() => setTxPage((p) => Math.max(1, p - 1))}
+            >
+              Prev
+            </Button>
+            <span className="font-mono font-semibold">
+              {safeTxPage} / {txTotalPages}
+            </span>
+            <Button
+              size="sm"
+              variant="outline"
+              className="h-8 text-xs"
+              disabled={safeTxPage >= txTotalPages}
+              onClick={() => setTxPage((p) => Math.min(txTotalPages, p + 1))}
+            >
+              Next
+            </Button>
+          </div>
+        </div>
+      )}
         </>
       )}
 

@@ -85,6 +85,8 @@ export const SmartRentConsole: React.FC = () => {
   const [invoiceFilter, setInvoiceFilter] = useState<string>("all");
   const [fromDate, setFromDate] = useState("");
   const [toDate, setToDate] = useState("");
+  const [invoicePage, setInvoicePage] = useState(1);
+  const INVOICES_PAGE_SIZE = 15;
 
   const [invoices, setInvoices] = useState<RentInvoice[]>(() => invoiceService.getInvoices());
   const [links, setLinks] = useState<PaymentLink[]>(() => paymentGatewayService.getPaymentLinks());
@@ -161,6 +163,16 @@ export const SmartRentConsole: React.FC = () => {
   const [refundAmount, setRefundAmount] = useState<number>(0);
   const [refundReason, setRefundReason] = useState("");
 
+  // Reason input BottomSheet (replaces window.prompt)
+  const [reasonModal, setReasonModal] = useState<{
+    kind: "reject-btr" | "reverse-latefee";
+    targetId: string;
+    title: string;
+    label: string;
+    placeholder: string;
+  } | null>(null);
+  const [reasonDraft, setReasonDraft] = useState("");
+
   const manualPaySubmit = usePaymentSubmissionKey(
     Boolean(collectInvoice),
     collectInvoice?.id || "",
@@ -217,6 +229,13 @@ export const SmartRentConsole: React.FC = () => {
       return true;
     });
   }, [invoices, invoiceFilter, fromDate, toDate, searchQuery]);
+
+  const invoiceTotalPages = Math.max(1, Math.ceil(filteredInvoices.length / INVOICES_PAGE_SIZE));
+  const safeInvoicePage = Math.min(invoicePage, invoiceTotalPages);
+  const paginatedInvoices = filteredInvoices.slice(
+    (safeInvoicePage - 1) * INVOICES_PAGE_SIZE,
+    safeInvoicePage * INVOICES_PAGE_SIZE
+  );
 
   const trendChartData = useMemo(() => {
     const buckets: Record<string, { period: string; collected: number; expected: number }> = {};
@@ -388,21 +407,15 @@ export const SmartRentConsole: React.FC = () => {
     }
   };
 
-  const handleRejectBankTransfer = async (transferId: string) => {
-    const reason = window.prompt("Enter rejection reason (e.g. UTR not found in statement):");
-    if (!reason || !reason.trim()) return;
-    try {
-      await bankTransferService.rejectTransfer(
-        transferId,
-        reason.trim(),
-        user?.displayName || user?.email || "Accounts",
-        user?.role || "accountant"
-      );
-      toast.info("Bank transfer marked as Rejected.");
-      reloadAll();
-    } catch (err: unknown) {
-      toast.error(err instanceof Error ? err.message : "Failed to reject bank transfer.");
-    }
+  const handleRejectBankTransfer = (transferId: string) => {
+    setReasonDraft("");
+    setReasonModal({
+      kind: "reject-btr",
+      targetId: transferId,
+      title: "Reject Bank Transfer",
+      label: "Rejection Reason *",
+      placeholder: "e.g. UTR not found in bank statement",
+    });
   };
 
   const handleSaveLateFeePolicy = async () => {
@@ -434,20 +447,48 @@ export const SmartRentConsole: React.FC = () => {
     }
   };
 
-  const handleReverseLateFee = async (chargeId: string) => {
-    const reason = window.prompt("Enter reversal reason (e.g. Owner waiver / grace extension):");
-    if (!reason || !reason.trim()) return;
+  const handleReverseLateFee = (chargeId: string) => {
+    setReasonDraft("");
+    setReasonModal({
+      kind: "reverse-latefee",
+      targetId: chargeId,
+      title: "Waive / Reverse Late Fee",
+      label: "Reversal Reason *",
+      placeholder: "e.g. Owner waiver / grace extension",
+    });
+  };
+
+  const handleConfirmReasonModal = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!reasonModal) return;
+    const cleanReason = reasonDraft.trim();
+    if (!cleanReason) {
+      toast.error("Please enter a reason.");
+      return;
+    }
     try {
-      await lateFeeService.reverseLateFee(
-        chargeId,
-        reason.trim(),
-        user?.displayName || user?.email || "Owner",
-        user?.role || "org_owner"
-      );
-      toast.success("Late fee reversed and ledger updated.");
+      if (reasonModal.kind === "reject-btr") {
+        await bankTransferService.rejectTransfer(
+          reasonModal.targetId,
+          cleanReason,
+          user?.displayName || user?.email || "Accounts",
+          user?.role || "accountant"
+        );
+        toast.info("Bank transfer marked as Rejected.");
+      } else {
+        await lateFeeService.reverseLateFee(
+          reasonModal.targetId,
+          cleanReason,
+          user?.displayName || user?.email || "Owner",
+          user?.role || "org_owner"
+        );
+        toast.success("Late fee reversed and ledger updated.");
+      }
+      setReasonModal(null);
+      setReasonDraft("");
       reloadAll();
     } catch (err: unknown) {
-      toast.error(err instanceof Error ? err.message : "Failed to reverse late fee.");
+      toast.error(err instanceof Error ? err.message : "Action failed.");
     }
   };
 
@@ -820,12 +861,31 @@ export const SmartRentConsole: React.FC = () => {
                 <Input
                   placeholder="Resident or invoice..."
                   value={searchQuery}
-                  onChange={(e) => setSearchQuery(e.target.value)}
+                  onChange={(e) => {
+                    setSearchQuery(e.target.value);
+                    setInvoicePage(1);
+                  }}
                   className="h-9 pl-8 text-xs w-44"
                 />
               </div>
-              <Input type="date" value={fromDate} onChange={(e) => setFromDate(e.target.value)} className="h-9 w-34 text-xs" />
-              <Input type="date" value={toDate} onChange={(e) => setToDate(e.target.value)} className="h-9 w-34 text-xs" />
+              <Input
+                type="date"
+                value={fromDate}
+                onChange={(e) => {
+                  setFromDate(e.target.value);
+                  setInvoicePage(1);
+                }}
+                className="h-9 w-34 text-xs"
+              />
+              <Input
+                type="date"
+                value={toDate}
+                onChange={(e) => {
+                  setToDate(e.target.value);
+                  setInvoicePage(1);
+                }}
+                className="h-9 w-34 text-xs"
+              />
             </div>
           </div>
 
@@ -833,7 +893,10 @@ export const SmartRentConsole: React.FC = () => {
             {["all", "Pending", "Partially Paid", "Overdue", "Paid", "Cancelled", "Refunded"].map((st) => (
               <button
                 key={st}
-                onClick={() => setInvoiceFilter(st)}
+                onClick={() => {
+                  setInvoiceFilter(st);
+                  setInvoicePage(1);
+                }}
                 className={`px-3 py-1.5 rounded-full text-[11px] font-bold border whitespace-nowrap ${
                   invoiceFilter === st
                     ? "bg-primary text-primary-foreground border-primary"
@@ -850,7 +913,7 @@ export const SmartRentConsole: React.FC = () => {
             {filteredInvoices.length === 0 ? (
               <EmptyState title="No Invoices" description="Adjust filters or generate monthly rent invoices." />
             ) : (
-              filteredInvoices.map((inv) => (
+              paginatedInvoices.map((inv) => (
                 <div key={inv.id} className="p-3.5 rounded-2xl bg-card border border-border/70 space-y-2.5 text-xs">
                   <div className="flex justify-between items-start">
                     <div>
@@ -918,7 +981,7 @@ export const SmartRentConsole: React.FC = () => {
                     </TableRow>
                   </TableHeader>
                   <TableBody>
-                    {filteredInvoices.map((inv) => (
+                    {paginatedInvoices.map((inv) => (
                       <TableRow key={inv.id}>
                         <TableCell className="font-mono text-xs">{inv.invoiceNumber}</TableCell>
                         <TableCell>
@@ -969,6 +1032,39 @@ export const SmartRentConsole: React.FC = () => {
               )}
             </Card>
           </div>
+
+          {filteredInvoices.length > INVOICES_PAGE_SIZE && (
+            <div className="flex items-center justify-between text-xs pt-1">
+              <span className="text-muted-foreground">
+                Showing {(safeInvoicePage - 1) * INVOICES_PAGE_SIZE + 1}-
+                {Math.min(safeInvoicePage * INVOICES_PAGE_SIZE, filteredInvoices.length)} of{" "}
+                {filteredInvoices.length} invoices
+              </span>
+              <div className="flex items-center gap-2">
+                <Button
+                  size="sm"
+                  variant="outline"
+                  className="h-8 text-xs"
+                  disabled={safeInvoicePage <= 1}
+                  onClick={() => setInvoicePage((p) => Math.max(1, p - 1))}
+                >
+                  Prev
+                </Button>
+                <span className="font-mono font-semibold">
+                  {safeInvoicePage} / {invoiceTotalPages}
+                </span>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  className="h-8 text-xs"
+                  disabled={safeInvoicePage >= invoiceTotalPages}
+                  onClick={() => setInvoicePage((p) => Math.min(invoiceTotalPages, p + 1))}
+                >
+                  Next
+                </Button>
+              </div>
+            </div>
+          )}
         </div>
       )}
 
@@ -2309,6 +2405,41 @@ export const SmartRentConsole: React.FC = () => {
             />
           </div>
         </div>
+      </BottomSheet>
+
+      {/* REASON ENTRY MODAL (Replaces window.prompt) */}
+      <BottomSheet
+        isOpen={Boolean(reasonModal)}
+        onClose={() => setReasonModal(null)}
+        title={reasonModal?.title || "Confirm Action"}
+        description="Audit reason is recorded immutably with your operator identity."
+        footer={
+          <div className="w-full flex space-x-2">
+            <Button variant="outline" className="flex-1 h-10" onClick={() => setReasonModal(null)}>
+              Cancel
+            </Button>
+            <Button
+              variant="destructive"
+              className="flex-1 h-10 font-bold"
+              onClick={(e) => void handleConfirmReasonModal(e)}
+            >
+              Confirm
+            </Button>
+          </div>
+        }
+      >
+        <form onSubmit={(e) => void handleConfirmReasonModal(e)} className="space-y-3 text-xs">
+          <div>
+            <Label className="mb-1 block">{reasonModal?.label || "Reason *"}</Label>
+            <Input
+              required
+              value={reasonDraft}
+              onChange={(e) => setReasonDraft(e.target.value)}
+              placeholder={reasonModal?.placeholder || "Enter reason"}
+              className="h-10"
+            />
+          </div>
+        </form>
       </BottomSheet>
     </div>
   );

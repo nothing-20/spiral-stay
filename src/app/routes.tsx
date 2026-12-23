@@ -166,7 +166,7 @@ export const router = createBrowserRouter([
               },
               {
                 path: "owner/staff",
-                element: <StaffConsole />,
+                element: <StaffConsole key="staff-roster" />,
               },
               {
                 path: "operations/shifts",
@@ -214,7 +214,7 @@ export const router = createBrowserRouter([
               },
               {
                 path: "operations/tasks",
-                element: <OperationsDashboard />,
+                element: <StaffConsole key="staff-tasks" defaultTab="tasks" />,
               },
               {
                 path: "operations/visitors",

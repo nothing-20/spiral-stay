@@ -909,6 +909,19 @@ export const SystemSettings: React.FC = () => {
                                 className="w-full h-8 text-[11px]"
                                 onClick={async () => {
                                   try {
+                                    if (cloudSyncService.isCloudEnabled() && p.monthlyPrice > 0) {
+                                      const cloudOrder = await saasSubscriptionService.createCloudUpgradeOrder({
+                                        organisationId: org.id,
+                                        planId: p.id,
+                                        billingInterval: "monthly",
+                                        provider: "razorpay",
+                                      });
+                                      setMatrixTick((t) => t + 1);
+                                      toast.info(
+                                        `Cloud billing order ${cloudOrder.gatewayOrderId} (INR ${cloudOrder.amount}) created for invoice ${cloudOrder.invoiceId}. Plan activates automatically once gateway webhook verifies payment.`
+                                      );
+                                      return;
+                                    }
                                     const res = await saasSubscriptionService.selectPlan(
                                       org.id,
                                       p.id,

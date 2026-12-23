@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import {
   ArrowRight,
@@ -15,6 +15,7 @@ import {
 } from "lucide-react";
 import { saasPlanService } from "../services/saasPlanService";
 import { supportService } from "../services/supportService";
+import { cloudSyncService } from "../services/cloudSyncService";
 import { SaasBillingInterval } from "../types/saas";
 
 const FAQS = [
@@ -45,7 +46,16 @@ export const LandingPage: React.FC = () => {
   const [contactHostel, setContactHostel] = useState("");
   const [contactMessage, setContactMessage] = useState("");
   const [contactStatus, setContactStatus] = useState<{ type: "ok" | "err"; text: string } | null>(null);
+  const [plansTick, setPlansTick] = useState(0);
 
+  useEffect(() => {
+    const syncListener = () => setPlansTick((t) => t + 1);
+    window.addEventListener("hostelos_saas_updated", syncListener);
+    void cloudSyncService.syncPublicPlans();
+    return () => window.removeEventListener("hostelos_saas_updated", syncListener);
+  }, []);
+
+  void plansTick;
   const plans = saasPlanService.getVisibleWebsitePlans();
 
   const handleContactSubmit = (e: React.FormEvent) => {

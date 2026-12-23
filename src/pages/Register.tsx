@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import { useSearchParams, Link, useNavigate } from "react-router-dom";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
@@ -20,6 +20,7 @@ import { saasPlanService } from "../services/saasPlanService";
 import { saasSubscriptionService } from "../services/saasSubscriptionService";
 import { onboardingService } from "../services/onboardingService";
 import { organisationService } from "../services/organisationService";
+import { cloudSyncService } from "../services/cloudSyncService";
 
 const registerSchema = zod.object({
   name: zod.string().min(2, "Full name must be at least 2 characters"),
@@ -42,7 +43,16 @@ export const Register: React.FC = () => {
   const { isMockMode, setSessionUser } = useAuth();
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
+  const [plansTick, setPlansTick] = useState(0);
 
+  useEffect(() => {
+    const syncListener = () => setPlansTick((t) => t + 1);
+    window.addEventListener("hostelos_saas_updated", syncListener);
+    void cloudSyncService.syncPublicPlans();
+    return () => window.removeEventListener("hostelos_saas_updated", syncListener);
+  }, []);
+
+  void plansTick;
   const availablePlans = saasPlanService.getVisibleWebsitePlans();
   const defaultPlanId =
     searchParams.get("plan") || saasPlanService.getDefaultTrialPlan().id;

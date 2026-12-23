@@ -64,6 +64,10 @@ export const SuperAdminConsole: React.FC = () => {
   const [replyText, setReplyText] = useState("");
   const [internalNoteText, setInternalNoteText] = useState("");
 
+  // Suspend reason modal state (replaces window.prompt)
+  const [suspendTarget, setSuspendTarget] = useState<OrgSubscription | null>(null);
+  const [suspendReason, setSuspendReason] = useState("Policy or payment compliance hold");
+
   // Platform config draft
   const [platformCfg, setPlatformCfg] = useState<PlatformConfig>(() =>
     saasPlanService.getPlatformConfig()
@@ -112,6 +116,20 @@ export const SuperAdminConsole: React.FC = () => {
   const inspectedSub: OrgSubscription | undefined =
     filteredSubs.find((s) => s.organisationId === selectedOrgId) || filteredSubs[0];
 
+  const activeTicket = tickets.find((t) => t.id === selectedTicketId) || tickets[0] || null;
+  const activeTicketId = activeTicket?.id || "";
+
+  useEffect(() => {
+    if (activeTab === "support" && activeTicketId && user?.role) {
+      void supportService
+        .fetchInternalNotesForTicket(activeTicketId, user.role)
+        .then((notes) => {
+          if (notes.length > 0) setTick((t) => t + 1);
+        })
+        .catch(() => undefined);
+    }
+  }, [activeTab, activeTicketId, user?.role]);
+
   const handleSuspendToggle = async (sub: OrgSubscription) => {
     if (!user) return;
     try {
@@ -123,24 +141,32 @@ export const SuperAdminConsole: React.FC = () => {
           user.role
         );
         showMsg("ok", `Reactivated organization '${sub.organisationName}'.`);
+        setTick((t) => t + 1);
       } else {
-        const reason = window.prompt(
-          `Reason for suspending ${sub.organisationName}:`,
-          "Policy or payment compliance hold"
-        );
-        if (!reason) return;
-        await saasSubscriptionService.suspendOrganisation(
-          sub.organisationId,
-          reason,
-          user.uid,
-          user.displayName || user.email,
-          user.role
-        );
-        showMsg("ok", `Suspended organization '${sub.organisationName}'.`);
+        setSuspendReason("Policy or payment compliance hold");
+        setSuspendTarget(sub);
       }
-      setTick((t) => t + 1);
     } catch (err) {
       showMsg("err", err instanceof Error ? err.message : "Operation failed.");
+    }
+  };
+
+  const handleConfirmSuspend = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!user || !suspendTarget || !suspendReason.trim()) return;
+    try {
+      await saasSubscriptionService.suspendOrganisation(
+        suspendTarget.organisationId,
+        suspendReason.trim(),
+        user.uid,
+        user.displayName || user.email,
+        user.role
+      );
+      showMsg("ok", `Suspended organization '${suspendTarget.organisationName}'.`);
+      setSuspendTarget(null);
+      setTick((t) => t + 1);
+    } catch (err) {
+      showMsg("err", err instanceof Error ? err.message : "Suspension failed.");
     }
   };
 
@@ -153,6 +179,7 @@ export const SuperAdminConsole: React.FC = () => {
         organisationId: sub.organisationId,
         planId: plan.id,
         billingInterval: sub.billingInterval,
+        actorRole: user.role,
       }).catch(() => null);
 
       if (inv) {
@@ -196,7 +223,6 @@ export const SuperAdminConsole: React.FC = () => {
     }
   };
 
-  const activeTicket = tickets.find((t) => t.id === selectedTicketId) || tickets[0] || null;
 
   const handleTicketStatus = async (status: SupportTicketStatus) => {
     if (!activeTicket || !user) return;
@@ -905,6 +931,52 @@ export const SuperAdminConsole: React.FC = () => {
                 ))
               )}
             </div>
+          </div>
+        )}
+        {/* Suspend Organization Dialog */}
+        {suspendTarget && (
+          <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4">
+            <form
+              onSubmit={(e) => void handleConfirmSuspend(e)}
+              className="bg-card border border-border rounded-2xl max-w-md w-full p-5 space-y-4 shadow-xl text-xs"
+            >
+              <div>
+                <h3 className="text-sm font-bold text-rose-600">
+                  Suspend Organization: {suspendTarget.organisationName}
+                </h3>
+                <p className="text-muted-foreground mt-1">
+                  Enter an audit reason for placing this organization on administrative hold.
+                </p>
+              </div>
+              <div>
+                <label htmlFor="suspend-reason" className="block font-semibold mb-1">
+                  Suspension Reason *
+                </label>
+                <input
+                  id="suspend-reason"
+                  required
+                  value={suspendReason}
+                  onChange={(e) => setSuspendReason(e.target.value)}
+                  placeholder="Policy or payment compliance hold"
+                  className="w-full px-3 py-2 rounded-lg border border-border bg-background"
+                />
+              </div>
+              <div className="flex justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => setSuspendTarget(null)}
+                  className="px-3.5 py-2 rounded-lg border border-border font-semibold"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  className="px-3.5 py-2 rounded-lg bg-rose-600 text-white font-semibold"
+                >
+                  Confirm Suspend
+                </button>
+              </div>
+            </form>
           </div>
         )}
       </main>
