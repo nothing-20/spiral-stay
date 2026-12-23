@@ -5,6 +5,7 @@ import {
   auth,
   db,
   isFirebaseConfigured,
+  isProductionRuntime,
   purgeFirestorePersistenceAndReset,
   terminateFirestoreInstance,
 } from '../firebase/config';
@@ -74,6 +75,10 @@ const DEFAULT_MOCK_ACCOUNTS: MockAccountRecord[] = [
 ];
 
 export const getMockAccounts = (): MockAccountRecord[] => {
+  // Never expose or load sandbox/mock accounts (including mock Super Admin) in production builds
+  if (isProductionRuntime || isFirebaseConfigured) {
+    return [];
+  }
   try {
     const raw = localStorage.getItem(MOCK_ACCOUNTS_KEY);
     if (!raw) {
@@ -88,6 +93,9 @@ export const getMockAccounts = (): MockAccountRecord[] => {
 };
 
 export const saveMockAccount = (account: MockAccountRecord): void => {
+  if (isProductionRuntime || isFirebaseConfigured) {
+    return;
+  }
   const existing = getMockAccounts().filter(
     (a) => a.email.toLowerCase() !== account.email.toLowerCase()
   );
@@ -144,7 +152,8 @@ const normalizeRole = (role: unknown): UserRole => {
 };
 
 export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
-  const isMockMode = !isFirebaseConfigured;
+  const isMockMode = !isFirebaseConfigured && !isProductionRuntime;
+  const misconfiguredProd = isProductionRuntime && !isFirebaseConfigured;
 
   const [user, setUser] = useState<UserProfile | null>(() => {
     if (!isMockMode) return null;
@@ -157,9 +166,13 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       return null;
     }
   });
-  const [loading, setLoading] = useState<boolean>(() => !isMockMode);
+  const [loading, setLoading] = useState<boolean>(() => !isMockMode && !misconfiguredProd);
   const [profileLoading, setProfileLoading] = useState<boolean>(false);
-  const [authError, setAuthError] = useState<string | null>(null);
+  const [authError, setAuthError] = useState<string | null>(() =>
+    misconfiguredProd
+      ? 'Production configuration error: Firebase environment variables are missing and Sandbox Mock Mode is disabled.'
+      : null
+  );
   const [firebaseEpoch, setFirebaseEpoch] = useState<number>(0);
   const activeProfileUnsubRef = useRef<(() => void) | null>(null);
   const activeSessionRef = useRef<{ uid: string; hostelId?: string } | null>(null);

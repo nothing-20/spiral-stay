@@ -12,6 +12,7 @@ import {
 } from 'firebase/firestore';
 import { getStorage, connectStorageEmulator, FirebaseStorage } from 'firebase/storage';
 import { getAnalytics, isSupported, Analytics } from 'firebase/analytics';
+import { initializeAppCheck, ReCaptchaEnterpriseProvider, AppCheck } from 'firebase/app-check';
 
 const PLACEHOLDER_VALUES = new Set([
   '',
@@ -33,8 +34,13 @@ const storageBucket = readEnv(import.meta.env.VITE_FIREBASE_STORAGE_BUCKET);
 const messagingSenderId = readEnv(import.meta.env.VITE_FIREBASE_MESSAGING_SENDER_ID);
 const appId = readEnv(import.meta.env.VITE_FIREBASE_APP_ID);
 const measurementId = readEnv(import.meta.env.VITE_FIREBASE_MEASUREMENT_ID);
+const appCheckSiteKey = readEnv(import.meta.env.VITE_FIREBASE_APPCHECK_SITE_KEY);
 export const useFirebaseEmulators: boolean =
   readEnv(import.meta.env.VITE_USE_FIREBASE_EMULATORS) === 'true';
+export const isProductionRuntime: boolean =
+  Boolean(import.meta.env.PROD) &&
+  readEnv(import.meta.env.VITE_ALLOW_SANDBOX_PREVIEW) !== 'true' &&
+  !useFirebaseEmulators;
 
 const hasRealValue = (val: string): boolean => val.length > 0 && !PLACEHOLDER_VALUES.has(val);
 
@@ -49,6 +55,7 @@ let app: FirebaseApp | null = null;
 let auth: Auth | null = null;
 let db: Firestore | null = null;
 let storage: FirebaseStorage | null = null;
+let appCheck: AppCheck | null = null;
 export let analytics: Analytics | null = null;
 
 function buildFirebaseOptions() {
@@ -100,6 +107,22 @@ function initializeFirebaseInstances(): void {
     connectAuthEmulator(auth, 'http://127.0.0.1:9099', { disableWarnings: true });
     connectFirestoreEmulator(db, '127.0.0.1', 8080);
     connectStorageEmulator(storage, '127.0.0.1', 9199);
+  }
+
+  if (
+    typeof window !== 'undefined' &&
+    isFirstInit &&
+    !useFirebaseEmulators &&
+    hasRealValue(appCheckSiteKey)
+  ) {
+    try {
+      appCheck = initializeAppCheck(app, {
+        provider: new ReCaptchaEnterpriseProvider(appCheckSiteKey),
+        isTokenAutoRefreshEnabled: true,
+      });
+    } catch {
+      appCheck = null;
+    }
   }
 
   if (typeof window !== 'undefined' && !useFirebaseEmulators) {
@@ -180,6 +203,7 @@ export async function purgeFirestorePersistenceAndReset(options?: {
   auth = null;
   db = null;
   storage = null;
+  appCheck = null;
 
   if (options?.reinitialize !== false) {
     initializeFirebaseInstances();
@@ -193,5 +217,5 @@ export async function purgeFirestorePersistenceAndReset(options?: {
   }
 }
 
-export { auth, db, storage };
+export { auth, db, storage, appCheck };
 export default app;
