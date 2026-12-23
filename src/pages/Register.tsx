@@ -119,14 +119,28 @@ export const Register: React.FC = () => {
         const now = new Date().toISOString();
 
         if (data.role === "owner") {
+          const generatedOrgId = `ORG-${Date.now().toString(36).toUpperCase()}`;
           const generatedHostelId = `HST-${Date.now().toString(36).toUpperCase()}-${Math.random()
             .toString(36)
             .slice(2, 6)
             .toUpperCase()}`;
 
           const batch = writeBatch(db);
+          batch.set(doc(db, "organisations", generatedOrgId), {
+            id: generatedOrgId,
+            name: cleanHostelName,
+            ownerUid: firebaseUser.uid,
+            ownerName: data.name.trim(),
+            defaultCurrency: "INR",
+            defaultLanguage: "en",
+            propertyIds: [generatedHostelId],
+            dpdpRetentionDays: 1095,
+            createdAt: now,
+            updatedAt: now,
+          });
           batch.set(doc(db, "hostels", generatedHostelId), {
             id: generatedHostelId,
+            organisationId: generatedOrgId,
             name: cleanHostelName,
             ownerUid: firebaseUser.uid,
             ownerEmail: cleanEmail,
@@ -138,7 +152,8 @@ export const Register: React.FC = () => {
             uid: firebaseUser.uid,
             email: cleanEmail,
             displayName: data.name.trim(),
-            role: "owner",
+            role: "org_owner",
+            organisationId: generatedOrgId,
             hostelId: generatedHostelId,
             hostelName: cleanHostelName,
             status: "active",
@@ -158,6 +173,9 @@ export const Register: React.FC = () => {
             status?: string;
             email?: string;
             hostelName?: string;
+            role?: UserProfile["role"];
+            linkedStudentId?: string;
+            organisationId?: string;
           };
           if (inviteData.status !== "active") {
             throw new Error("This invite code has already been redeemed or revoked.");
@@ -166,12 +184,28 @@ export const Register: React.FC = () => {
             throw new Error("This invite code is restricted to a different email address.");
           }
 
+          const allowedInviteRoles = new Set([
+            "operations",
+            "org_admin",
+            "property_manager",
+            "accountant",
+            "receptionist",
+            "staff",
+            "tenant",
+          ]);
+          const assignedRole =
+            inviteData.role && allowedInviteRoles.has(inviteData.role)
+              ? inviteData.role
+              : "operations";
+
           const batch = writeBatch(db);
           const staffProfile: UserProfile = {
             uid: firebaseUser.uid,
             email: cleanEmail,
             displayName: data.name.trim(),
-            role: "operations",
+            role: assignedRole,
+            ...(inviteData.organisationId ? { organisationId: inviteData.organisationId } : {}),
+            ...(inviteData.linkedStudentId ? { linkedStudentId: inviteData.linkedStudentId } : {}),
             hostelId: cleanHostelId,
             hostelName: inviteData.hostelName || cleanHostelId,
             inviteCode: cleanInviteCode,

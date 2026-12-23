@@ -136,6 +136,9 @@ export const studentService = {
     if (targetBed && targetBed.status !== "Available" && targetBed.status !== "Reserved") {
       throw new Error(`Bed ${targetBed.bedNumber} is currently ${targetBed.status} and cannot be allocated.`);
     }
+    if (s.roomId) {
+      propertyService.validateGenderCompatibility(s.roomId, s.gender);
+    }
 
     const activeBedHolder = s.bedId
       ? list.find((existing) => existing.bedId === s.bedId && existing.status === "Active" && existing.stage !== "Archived")
@@ -169,7 +172,15 @@ export const studentService = {
 
     // Force claim bed status in property system
     if (targetBed) {
-      propertyService.updateBed({ ...targetBed, status: "Occupied", occupiedByStudentId: newStudent.id });
+      propertyService.updateBed({ ...targetBed, status: "Occupied", occupiedByStudentId: newStudent.id, reservedById: null });
+      propertyService.recordOccupancyHistory({
+        roomId: targetBed.roomId,
+        bedId: targetBed.id,
+        studentId: newStudent.id,
+        studentName: newStudent.name,
+        action: "Allocated",
+        actor: "System Admin",
+      });
     }
 
     return newStudent;
@@ -206,6 +217,9 @@ export const studentService = {
     const targetBed = beds.find((b) => b.id === s.bedId);
     if (targetBed && targetBed.status !== "Available" && targetBed.status !== "Reserved") {
       throw new Error(`Bed ${targetBed.bedNumber} is currently ${targetBed.status} and cannot be allocated.`);
+    }
+    if (s.roomId) {
+      propertyService.validateGenderCompatibility(s.roomId, s.gender);
     }
     const activeBedHolder = s.bedId
       ? list.find((existing) => existing.bedId === s.bedId && existing.status === "Active" && existing.stage !== "Archived")
@@ -460,8 +474,27 @@ export const studentService = {
     const floor = room ? propertyService.getFloors().find((f) => f.id === room.floorId) : undefined;
     const buildingId = floor?.buildingId || "";
     const roomId = room?.id || bed.roomId;
+    propertyService.validateGenderCompatibility(roomId, current.gender);
 
     studentService.transferRoom(studentId, buildingId, roomId, newBedId, operator);
+
+    propertyService.recordOccupancyHistory({
+      roomId: current.roomId,
+      bedId: current.bedId,
+      studentId,
+      studentName: current.name,
+      action: "TransferredOut",
+      actor: operator,
+    });
+    propertyService.recordOccupancyHistory({
+      roomId,
+      roomNumber: room?.roomNumber,
+      bedId: newBedId,
+      studentId,
+      studentName: current.name,
+      action: "TransferredIn",
+      actor: operator,
+    });
 
     const student = studentService.getStudent(studentId);
     void eventBus.publish({

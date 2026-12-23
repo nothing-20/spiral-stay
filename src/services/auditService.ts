@@ -39,12 +39,27 @@ export type AuditAction =
   | "PromiseRecorded"
   | "PromiseUpdated"
   | "ReminderDispatched"
-  | "PaymentSettingsUpdated";
+  | "PaymentSettingsUpdated"
+  | "OrganisationUpdated"
+  | "PropertySwitched"
+  | "BedReserved"
+  | "ReservationCancelled";
 
 export interface AuditLogEntry {
   id: string;
   action: AuditAction;
-  module: "finance" | "student" | "property" | "documents" | "settings" | "staff" | "backup" | "migration" | "maintenance" | "payments";
+  module:
+    | "finance"
+    | "student"
+    | "property"
+    | "documents"
+    | "settings"
+    | "staff"
+    | "backup"
+    | "migration"
+    | "maintenance"
+    | "payments"
+    | "organisation";
   entityId: string;
   summary: string;
   actorUid: string;

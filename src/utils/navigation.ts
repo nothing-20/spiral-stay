@@ -1,22 +1,30 @@
-import { UserRole } from "../types/user";
+import { normalizeCanonicalRole, UserRole } from "../types/user";
 
 /**
  * Centralized Role-Based Dashboard Routing Resolution
- * 
- * Maps normalized user roles to their authoritative primary dashboard routes.
+ *
+ * Maps all 8 commercial SaaS roles (and legacy aliases) to their authoritative home routes.
  */
 export const getDashboardRoute = (role?: UserRole | string | null | undefined): string => {
   if (!role) return "/login";
 
-  switch (role) {
-    case "owner":
+  if (role === "kitchen") {
+    return "/dashboard/operations/kitchen";
+  }
+
+  const canonical = normalizeCanonicalRole(role);
+  switch (canonical) {
     case "super_admin":
+    case "org_owner":
+    case "org_admin":
       return "/dashboard/owner";
-    case "kitchen":
-      return "/dashboard/operations/kitchen";
-    case "waiter":
-    case "operations":
-    case "customer":
+    case "accountant":
+      return "/dashboard/owner/finance";
+    case "tenant":
+      return "/tenant";
+    case "property_manager":
+    case "receptionist":
+    case "staff":
     default:
       return "/dashboard/operations";
   }

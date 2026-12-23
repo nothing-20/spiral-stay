@@ -1,7 +1,18 @@
 import { doc, runTransaction, serverTimestamp, writeBatch } from "firebase/firestore";
 import { db } from "../firebase/config";
-import { Hostel, Building, Floor, Wing, Room, Bed, BedStatus } from "../types/property";
-import { cloudSyncService, stripUndefinedDeep } from "./cloudSyncService";
+import {
+  Hostel,
+  Building,
+  Floor,
+  Wing,
+  Room,
+  Bed,
+  BedStatus,
+  BedReservation,
+  RoomOccupancyHistoryEntry,
+  PropertyGenderPolicy,
+} from "../types/property";
+import { cloudSyncService, COLLECTION_CACHE_MAP, stripUndefinedDeep } from "./cloudSyncService";
 import { auditService } from "./auditService";
 
 // LocalStorage Keys
@@ -12,6 +23,8 @@ const KEYS = {
   WINGS: "hostelos_db_wings",
   ROOMS: "hostelos_db_rooms",
   BEDS: "hostelos_db_beds",
+  RESERVATIONS: COLLECTION_CACHE_MAP.bedReservations,
+  OCCUPANCY_HISTORY: COLLECTION_CACHE_MAP.roomOccupancyHistory,
 };
 
 // Initial Seed Data for Sandbox Demo
@@ -705,5 +718,166 @@ export const propertyService = {
         summary: `Removed ${localTarget.bedNumber} from Room ${updatedRoom.roomNumber} (${updatedRoom.bedCount}/${updatedRoom.capacity}).`,
       });
     }
+  },
+
+  // GENDER POLICY VALIDATION
+  validateGenderCompatibility: (roomId: string, residentGender?: string): void => {
+    if (!roomId || !residentGender) return;
+    const room = getCollection<Room>(KEYS.ROOMS).find((r) => r.id === roomId);
+    const hostels = getCollection<Hostel>(KEYS.HOSTELS);
+    const policy: PropertyGenderPolicy =
+      room?.genderPolicy || hostels[0]?.genderPolicy || "coed";
+    const g = residentGender.trim().toLowerCase();
+    if (policy === "male" && g !== "male") {
+      throw new Error(`Room ${room?.roomNumber || roomId} is configured as Men-only.`);
+    }
+    if (policy === "female" && g !== "female") {
+      throw new Error(`Room ${room?.roomNumber || roomId} is configured as Women-only.`);
+    }
+  },
+
+  // ROOM OCCUPANCY HISTORY
+  getRoomOccupancyHistory: (roomId?: string): RoomOccupancyHistoryEntry[] => {
+    const list = getCollection<RoomOccupancyHistoryEntry>(KEYS.OCCUPANCY_HISTORY);
+    const filtered = roomId ? list.filter((h) => h.roomId === roomId) : list;
+    return [...filtered].sort((a, b) => b.timestamp.localeCompare(a.timestamp));
+  },
+
+  recordOccupancyHistory: (entry: Omit<RoomOccupancyHistoryEntry, "id" | "hostelId" | "timestamp">): RoomOccupancyHistoryEntry => {
+    const hostelId = cloudSyncService.getActiveHostelId() || "H-101";
+    const newEntry: RoomOccupancyHistoryEntry = {
+      ...entry,
+      id: `OH-${Date.now().toString(36).toUpperCase()}-${Math.floor(100 + Math.random() * 899)}`,
+      hostelId,
+      timestamp: new Date().toISOString(),
+    };
+    const existing = getCollection<RoomOccupancyHistoryEntry>(KEYS.OCCUPANCY_HISTORY);
+    setCollection(KEYS.OCCUPANCY_HISTORY, [newEntry, ...existing].slice(0, 500));
+    void cloudSyncService.persistDoc("roomOccupancyHistory", newEntry.id, { ...newEntry });
+    return newEntry;
+  },
+
+  // BED RESERVATIONS
+  getReservations: (): BedReservation[] => {
+    const nowMs = Date.now();
+    return getCollection<BedReservation>(KEYS.RESERVATIONS).map((r) => {
+      if (r.status === "Active" && Date.parse(r.expiresAt) <= nowMs) {
+        return { ...r, status: "Expired" as const };
+      }
+      return r;
+    });
+  },
+
+  reserveBed: (input: {
+    roomId: string;
+    bedId: string;
+    prospectName: string;
+    prospectPhone: string;
+    prospectGender: "Male" | "Female" | "Other";
+    checkInDate: string;
+    advanceAmount?: number;
+    expiryHours?: number;
+    actorName?: string;
+    notes?: string;
+  }): BedReservation => {
+    const beds = getCollection<Bed>(KEYS.BEDS);
+    const rooms = getCollection<Room>(KEYS.ROOMS);
+    const bed = beds.find((b) => b.id === input.bedId);
+    const room = rooms.find((r) => r.id === input.roomId);
+    if (!bed || !room) {
+      throw new Error("Target room or bed not found.");
+    }
+    if (bed.status !== "Available") {
+      throw new Error(`Bed ${bed.bedNumber} is currently ${bed.status} and cannot be reserved.`);
+    }
+    propertyService.validateGenderCompatibility(room.id, input.prospectGender);
+
+    const now = new Date();
+    const expiryHours = Math.max(1, Number(input.expiryHours || 72));
+    const expiresAt = new Date(now.getTime() + expiryHours * 3600 * 1000).toISOString();
+    const hostelId = cloudSyncService.getActiveHostelId() || "H-101";
+    const actor = input.actorName || "Operator";
+
+    const reservation: BedReservation = {
+      id: `RES-${now.getTime().toString(36).toUpperCase()}`,
+      hostelId,
+      roomId: room.id,
+      roomNumber: room.roomNumber,
+      bedId: bed.id,
+      bedNumber: bed.bedNumber,
+      prospectName: input.prospectName.trim(),
+      prospectPhone: input.prospectPhone.trim(),
+      prospectGender: input.prospectGender,
+      checkInDate: input.checkInDate,
+      expiresAt,
+      advanceAmount: Math.max(0, Number(input.advanceAmount || 0)),
+      status: "Active",
+      notes: input.notes?.trim() || undefined,
+      createdBy: actor,
+      createdAt: now.toISOString(),
+      updatedAt: now.toISOString(),
+    };
+
+    const existing = getCollection<BedReservation>(KEYS.RESERVATIONS);
+    setCollection(KEYS.RESERVATIONS, [reservation, ...existing]);
+    void cloudSyncService.persistDoc("bedReservations", reservation.id, { ...reservation });
+
+    propertyService.updateBed({ ...bed, status: "Reserved", reservedById: reservation.id });
+    propertyService.recordOccupancyHistory({
+      roomId: room.id,
+      roomNumber: room.roomNumber,
+      bedId: bed.id,
+      studentName: reservation.prospectName,
+      action: "Reserved",
+      actor,
+      notes: `Reserved until ${input.checkInDate} (Advance ₹${reservation.advanceAmount})`,
+    });
+
+    auditService.recordAudit({
+      action: "BedReserved",
+      module: "property",
+      entityId: reservation.id,
+      summary: `Reserved Room ${room.roomNumber} / ${bed.bedNumber} for ${reservation.prospectName}.`,
+      actorName: actor,
+    });
+    return reservation;
+  },
+
+  cancelReservation: (reservationId: string, actorName = "Operator"): void => {
+    const list = getCollection<BedReservation>(KEYS.RESERVATIONS);
+    const target = list.find((r) => r.id === reservationId);
+    if (!target) throw new Error("Reservation not found.");
+
+    const updated: BedReservation = {
+      ...target,
+      status: "Cancelled",
+      updatedAt: new Date().toISOString(),
+    };
+    setCollection(
+      KEYS.RESERVATIONS,
+      list.map((r) => (r.id === reservationId ? updated : r))
+    );
+    void cloudSyncService.persistDoc("bedReservations", updated.id, { ...updated });
+
+    const bed = getCollection<Bed>(KEYS.BEDS).find((b) => b.id === target.bedId);
+    if (bed && bed.status === "Reserved") {
+      propertyService.updateBed({ ...bed, status: "Available", reservedById: null });
+      propertyService.recordOccupancyHistory({
+        roomId: target.roomId,
+        roomNumber: target.roomNumber,
+        bedId: target.bedId,
+        studentName: target.prospectName,
+        action: "ReservationReleased",
+        actor: actorName,
+      });
+    }
+
+    auditService.recordAudit({
+      action: "ReservationCancelled",
+      module: "property",
+      entityId: reservationId,
+      summary: `Cancelled reservation for ${target.prospectName} (Room ${target.roomNumber} ${target.bedNumber}).`,
+      actorName,
+    });
   },
 };

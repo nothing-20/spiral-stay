@@ -43,6 +43,7 @@ export const StaffConsole: React.FC = () => {
   const [accounts, setAccounts] = useState<UserProfile[]>([]);
   const [auditLogs, setAuditLogs] = useState<AuditLogEntry[]>(() => auditService.getAuditLogs());
   const [inviteEmail, setInviteEmail] = useState("");
+  const [inviteRole, setInviteRole] = useState<StaffInvite["role"]>("receptionist");
   const [busy, setBusy] = useState(false);
 
   // Add/Edit staff roster sheet
@@ -171,7 +172,8 @@ export const StaffConsole: React.FC = () => {
         hostelId,
         inviteEmail,
         actorName,
-        user?.uid || "owner"
+        user?.uid || "owner",
+        inviteRole
       );
       setInviteEmail("");
       toast.success(`Invite code ${created.id} created.`);
@@ -398,11 +400,24 @@ export const StaffConsole: React.FC = () => {
             <div className="flex flex-col sm:flex-row gap-2">
               <Input
                 type="email"
-                placeholder="Authorized staff email (optional)"
+                placeholder="Authorized staff/tenant email (optional)"
                 value={inviteEmail}
                 onChange={(e) => setInviteEmail(e.target.value)}
                 className="h-9 text-xs"
               />
+              <select
+                value={inviteRole}
+                onChange={(e) => setInviteRole(e.target.value as StaffInvite["role"])}
+                className="h-9 rounded-md border border-input bg-transparent px-2.5 text-xs shrink-0"
+              >
+                <option value="receptionist">Receptionist</option>
+                <option value="property_manager">Property Manager</option>
+                <option value="accountant">Accountant</option>
+                <option value="staff">Facility / Kitchen Staff</option>
+                <option value="org_admin">Organisation Admin</option>
+                <option value="operations">Operations (Legacy)</option>
+                <option value="tenant">Tenant Portal</option>
+              </select>
               <Button size="sm" onClick={() => void handleCreateInvite()} isLoading={busy} className="h-9 shrink-0">
                 <Plus className="h-3.5 w-3.5 mr-1.5" /> Create Invite
               </Button>

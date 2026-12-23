@@ -25,6 +25,7 @@ import {
   connectStorageEmulator,
   ref,
   uploadBytes,
+  getBytes,
   getDownloadURL,
   deleteObject,
 } from "firebase/storage";
@@ -1018,6 +1019,137 @@ async function run() {
     webhookConfigured: false,
   });
   console.log("✔ Phase 4 Invoices, Tokenized Links, Gateway Spoof Block & Server-Only Collections verified");
+
+  // =========================================================================
+  // 7F. PHASE A SECURITY: ORGANISATIONS, 8-ROLE RBAC, DPDP STORAGE & HISTORY
+  // =========================================================================
+  const orgIdA = `ORG-A-${Date.now()}`;
+  await setDoc(doc(ownerA.db, "organisations", orgIdA), {
+    id: orgIdA,
+    name: "Spiral World PG Group",
+    ownerUid: ownerAUid,
+    defaultCurrency: "INR",
+    propertyIds: [hostelA],
+  });
+  const orgSnap = await getDoc(doc(ownerA.db, "organisations", orgIdA));
+  assert.equal(orgSnap.exists(), true);
+
+  // Cross-org Owner B CANNOT read or mutate Owner A organisation
+  await expectDenied(
+    "cross-org read denied",
+    getDoc(doc(ownerB.db, "organisations", orgIdA))
+  );
+  await expectDenied(
+    "cross-org owner spoofing denied",
+    setDoc(doc(ownerB.db, "organisations", orgIdA), { id: orgIdA, name: "Hijacked", ownerUid: ownerBUid })
+  );
+
+  // Accountant invite + role check: Accountant can read/create refunds, Receptionist (opsA) still cannot
+  const accInvite = "INV-ACC-EMU";
+  await setDoc(doc(ownerA.db, "hostels", hostelA, "invites", accInvite), {
+    id: accInvite,
+    hostelId: hostelA,
+    email: "accountant@example.com",
+    role: "accountant",
+    status: "active",
+    createdByUid: ownerAUid,
+  });
+  const accClient = makeClient("acc-client");
+  const accCred = await createUserWithEmailAndPassword(accClient.auth, "accountant@example.com", "Secret123!");
+  const accBatch = writeBatch(accClient.db);
+  accBatch.update(doc(accClient.db, "hostels", hostelA, "invites", accInvite), {
+    status: "redeemed",
+    redeemedByUid: accCred.user.uid,
+  });
+  accBatch.set(doc(accClient.db, "users", accCred.user.uid), {
+    uid: accCred.user.uid,
+    email: "accountant@example.com",
+    role: "accountant",
+    hostelId: hostelA,
+    inviteCode: accInvite,
+    status: "active",
+  });
+  await accBatch.commit();
+
+  await setDoc(doc(accClient.db, "hostels", hostelA, "refunds", "RFND-ACC-1"), {
+    id: "RFND-ACC-1",
+    amount: 500,
+    currency: "INR",
+    status: "Pending",
+  });
+  await expectDenied(
+    "accountant cannot mutate hostel root settings",
+    updateDoc(doc(accClient.db, "hostels", hostelA), { name: "Renamed by Accountant" })
+  );
+
+  // Tenant account isolation: Tenant can read ONLY own student doc & own KYC storage folder, NEVER other students
+  const tenantInvite = "INV-TEN-EMU";
+  await setDoc(doc(ownerA.db, "hostels", hostelA, "invites", tenantInvite), {
+    id: tenantInvite,
+    hostelId: hostelA,
+    email: "tenant1@example.com",
+    role: "tenant",
+    linkedStudentId: "STU-LIVE-1",
+    status: "active",
+    createdByUid: ownerAUid,
+  });
+  const tenClient = makeClient("tenant-client");
+  const tenCred = await createUserWithEmailAndPassword(tenClient.auth, "tenant1@example.com", "Secret123!");
+  const tenBatch = writeBatch(tenClient.db);
+  tenBatch.update(doc(tenClient.db, "hostels", hostelA, "invites", tenantInvite), {
+    status: "redeemed",
+    redeemedByUid: tenCred.user.uid,
+  });
+  tenBatch.set(doc(tenClient.db, "users", tenCred.user.uid), {
+    uid: tenCred.user.uid,
+    email: "tenant1@example.com",
+    role: "tenant",
+    hostelId: hostelA,
+    linkedStudentId: "STU-LIVE-1",
+    inviteCode: tenantInvite,
+    status: "active",
+  });
+  await tenBatch.commit();
+
+  // Tenant CAN read own profile
+  const ownStuSnap = await getDoc(doc(tenClient.db, "hostels", hostelA, "students", "STU-LIVE-1"));
+  assert.equal(ownStuSnap.exists(), true);
+  // Tenant CANNOT list all students or read another resident's doc or transactions
+  await expectDenied(
+    "tenant cannot list all hostel students",
+    getDocsFromServer(collection(tenClient.db, "hostels", hostelA, "students"))
+  );
+  await expectDenied(
+    "tenant cannot read financial transactions directly",
+    getDocsFromServer(collection(tenClient.db, "hostels", hostelA, "transactions"))
+  );
+
+  // DPDP Storage isolation: Owner uploads student KYC file for STU-LIVE-1 and STU-OTHER-2
+  const kycOwnRef = ref(ownerA.storage, `hostels/${hostelA}/documents/Student/STU-LIVE-1/aadhaar.pdf`);
+  await uploadBytes(kycOwnRef, new Uint8Array([37, 80, 68, 70]), { contentType: "application/pdf" });
+  const kycOtherRef = ref(ownerA.storage, `hostels/${hostelA}/documents/Student/STU-OTHER-2/aadhaar.pdf`);
+  await uploadBytes(kycOtherRef, new Uint8Array([37, 80, 68, 70]), { contentType: "application/pdf" });
+
+  // Tenant can download own KYC, CANNOT download STU-OTHER-2's KYC
+  const ownBytes = await getBytes(ref(tenClient.storage, `hostels/${hostelA}/documents/Student/STU-LIVE-1/aadhaar.pdf`));
+  assert.equal(ownBytes.byteLength, 4);
+  await expectDenied(
+    "tenant cannot download another resident's KYC PDF",
+    getBytes(ref(tenClient.storage, `hostels/${hostelA}/documents/Student/STU-OTHER-2/aadhaar.pdf`))
+  );
+
+  // Immutable roomOccupancyHistory check
+  await setDoc(doc(opsA.db, "hostels", hostelA, "roomOccupancyHistory", "OH-EMU-1"), {
+    id: "OH-EMU-1",
+    roomId: "RM-101",
+    bedId: "BD-101-A",
+    action: "Allocated",
+  });
+  await expectDenied(
+    "roomOccupancyHistory cannot be deleted",
+    deleteDoc(doc(ownerA.db, "hostels", hostelA, "roomOccupancyHistory", "OH-EMU-1"))
+  );
+  console.log("✔ Phase A Organisations, 8-Role RBAC, Tenant DPDP Storage isolation & immutable occupancy history verified");
 
   // 8. Live disabled-account enforcement & cross-account logout isolation
   await updateDoc(doc(ownerA.db, "users", opsAUid), { status: "disabled" });

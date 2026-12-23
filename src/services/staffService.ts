@@ -63,13 +63,16 @@ export const staffService = {
     hostelId: string,
     email: string,
     createdBy: string,
-    createdByUid: string
+    createdByUid: string,
+    role: StaffInvite["role"] = "operations",
+    linkedStudentId?: string
   ): Promise<StaffInvite> {
     const invite: StaffInvite = {
       id: generateInviteCode(),
       hostelId,
       email: email.trim().toLowerCase(),
-      role: "operations",
+      role,
+      ...(linkedStudentId ? { linkedStudentId } : {}),
       status: "active",
       createdAt: new Date().toISOString(),
       createdBy,

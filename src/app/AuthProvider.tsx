@@ -30,15 +30,36 @@ const DEFAULT_MOCK_ACCOUNTS: MockAccountRecord[] = [
   {
     uid: 'mock-uid-owner',
     email: 'owner@hostelos.com',
-    role: 'owner',
+    role: 'org_owner',
     displayName: 'Geetha Krishna (Owner)',
     createdAt: '2026-07-01T09:00:00Z',
   },
   {
     uid: 'mock-uid-ops',
     email: 'ops@hostelos.com',
-    role: 'operations',
+    role: 'property_manager',
     displayName: 'Operations Staff',
+    createdAt: '2026-07-01T09:00:00Z',
+  },
+  {
+    uid: 'mock-uid-accountant',
+    email: 'accountant@hostelos.com',
+    role: 'accountant',
+    displayName: 'Finance Accountant',
+    createdAt: '2026-07-01T09:00:00Z',
+  },
+  {
+    uid: 'mock-uid-receptionist',
+    email: 'reception@hostelos.com',
+    role: 'receptionist',
+    displayName: 'Front Desk Receptionist',
+    createdAt: '2026-07-01T09:00:00Z',
+  },
+  {
+    uid: 'mock-uid-tenant',
+    email: 'tenant@hostelos.com',
+    role: 'tenant',
+    displayName: 'Ramesh Kumar (Resident)',
     createdAt: '2026-07-01T09:00:00Z',
   },
 ];
@@ -90,13 +111,27 @@ const AuthContext = createContext<AuthContextType>({
   logout: async () => {},
 });
 
-const VALID_ROLES: UserRole[] = ['owner', 'operations', 'customer', 'waiter', 'kitchen', 'super_admin'];
+const VALID_ROLES: UserRole[] = [
+  'super_admin',
+  'org_owner',
+  'org_admin',
+  'property_manager',
+  'accountant',
+  'receptionist',
+  'staff',
+  'tenant',
+  'owner',
+  'operations',
+  'customer',
+  'waiter',
+  'kitchen',
+];
 
 const normalizeRole = (role: unknown): UserRole => {
   if (typeof role === 'string' && (VALID_ROLES as string[]).includes(role)) {
     return role as UserRole;
   }
-  return 'operations';
+  return 'receptionist';
 };
 
 export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {

@@ -4,8 +4,10 @@ import { studentService } from "../services/studentService";
 import { propertyService } from "../services/propertyService";
 import { documentService } from "../services/documentService";
 import { useAuth } from "../hooks/useAuth";
+import { usePermission } from "../hooks/usePermission";
 import { useToast } from "../hooks/useToast";
 import { useDialog } from "../hooks/useDialog";
+import { maskAadhaarNumber } from "../utils/privacy";
 import { Student } from "../types/student";
 import { Card } from "../components/ui/Card";
 import { Button } from "../components/ui/Button";
@@ -30,6 +32,8 @@ import {
 
 export const StudentDirectory: React.FC = () => {
   const { user: currentUser } = useAuth();
+  const { hasPermission } = usePermission();
+  const canViewPii = hasPermission("view:pii");
   const toast = useToast();
   const dialog = useDialog();
   const navigate = useNavigate();
@@ -632,7 +636,11 @@ export const StudentDirectory: React.FC = () => {
                 <div className="p-3 rounded-xl bg-card border border-border/60 flex items-center justify-between">
                   <div>
                     <span className="font-semibold text-foreground block">Aadhaar Card</span>
-                    <span className="text-[10px] text-muted-foreground">{activeStudent.aadhaarNumber || "Govt Identity Proof"}</span>
+                    <span className="text-[10px] text-muted-foreground">
+                      {activeStudent.aadhaarNumber
+                        ? maskAadhaarNumber(activeStudent.aadhaarNumber, canViewPii)
+                        : "Govt Identity Proof"}
+                    </span>
                   </div>
                   {activeStudent.aadhaarUploaded ? (
                     <span className="px-2 py-0.5 rounded bg-emerald-500/10 text-emerald-600 font-bold text-[10px] flex items-center">

@@ -5,7 +5,9 @@ import { useTheme } from "../hooks/useTheme";
 import { useMediaQuery } from "../hooks/useMediaQuery";
 import { useNetworkStatus } from "../hooks/useNetworkStatus";
 import { migrationService } from "../services/migrationService";
+import { organisationService } from "../services/organisationService";
 import { navigationItems } from "../constants/navigation";
+import { normalizeCanonicalRole } from "../types/user";
 import { getDashboardRoute } from "../utils/navigation";
 import { cn } from "../utils/cn";
 import { Button } from "../components/ui/Button";
@@ -41,6 +43,7 @@ import {
   PlusCircle,
   Wrench,
   BarChart3,
+  PhoneCall,
 } from "lucide-react";
 
 interface Notification {
@@ -53,7 +56,7 @@ interface Notification {
 }
 
 export const DashboardLayout: React.FC = () => {
-  const { user, loading, profileLoading, isAuthenticated, logout } = useAuth();
+  const { user, loading, profileLoading, isAuthenticated, updateUser, logout } = useAuth();
   const { theme, setTheme } = useTheme();
   const location = useLocation();
   const navigate = useNavigate();
@@ -125,7 +128,15 @@ export const DashboardLayout: React.FC = () => {
     return <Navigate to="/login" replace />;
   }
 
-  const isOwner = user.role === "owner" || user.role === "super_admin";
+  const canonicalRole = normalizeCanonicalRole(user.role);
+  const isOwner =
+    canonicalRole === "org_owner" ||
+    canonicalRole === "org_admin" ||
+    canonicalRole === "super_admin";
+  const activeOrg = organisationService.getActiveOrganisation(user);
+  const orgProperties = organisationService.listOrganisationProperties(activeOrg.id, user);
+  const activeProperty =
+    orgProperties.find((p) => p.id === user.hostelId) || orgProperties[0];
   const homePath = getDashboardRoute(user?.role);
   const residentsPath = "/dashboard/owner/residents";
   const moneyPath = "/dashboard/owner/finance";
@@ -260,6 +271,49 @@ export const DashboardLayout: React.FC = () => {
               </div>
             )}
             
+            {/* Multi-Property Switcher */}
+            {orgProperties.length > 0 && (
+              <Dropdown>
+                <DropdownTrigger asChild>
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    className="h-8 px-2.5 text-xs font-medium rounded-lg border-border/60 hidden md:inline-flex items-center space-x-1.5"
+                    title={`Organisation: ${activeOrg.name}`}
+                  >
+                    <Building2 className="h-3.5 w-3.5 text-primary" />
+                    <span className="max-w-[140px] truncate">
+                      {activeProperty?.name || user.hostelName || "Primary Property"}
+                    </span>
+                  </Button>
+                </DropdownTrigger>
+                <DropdownMenu align="left" className="w-64 p-1">
+                  <div className="px-2.5 py-1.5 text-[10px] font-bold uppercase tracking-wider text-muted-foreground border-b border-border/50 mb-1">
+                    {activeOrg.name}
+                  </div>
+                  {orgProperties.map((prop) => (
+                    <DropdownItem
+                      key={prop.id}
+                      onClick={() => {
+                        if (prop.id !== activeProperty?.id) {
+                          organisationService.switchActiveProperty(prop.id, user, updateUser);
+                        }
+                      }}
+                      className={cn(
+                        "flex items-center justify-between text-xs",
+                        prop.id === activeProperty?.id && "bg-primary/10 text-primary font-semibold"
+                      )}
+                    >
+                      <span className="truncate">{prop.name}</span>
+                      <span className="text-[10px] text-muted-foreground ml-2 shrink-0">
+                        {prop.genderPolicy || "coed"}
+                      </span>
+                    </DropdownItem>
+                  ))}
+                </DropdownMenu>
+              </Dropdown>
+            )}
+
             {/* Network & Cloud Sync Resilience Status Pill */}
             <div className="flex items-center">
               {!isOnline ? (
@@ -687,6 +741,21 @@ export const DashboardLayout: React.FC = () => {
               </div>
               <span className="font-semibold text-xs text-foreground group-hover:text-primary">Event Audit Log</span>
               <span className="text-[10px] text-muted-foreground mt-0.5">Live operational stream</span>
+            </Link>
+          )}
+
+          {/* Tile 8b: Spiral Voice AI (Coming Soon - Owner Only) */}
+          {isOwner && (
+            <Link
+              to="/dashboard/voice-ai"
+              onClick={() => setIsMoreSheetOpen(false)}
+              className="flex flex-col items-start p-3.5 rounded-2xl bg-neutral-100/70 dark:bg-neutral-800/60 hover:bg-primary/10 border border-border/60 transition-all group"
+            >
+              <div className="p-2 rounded-xl bg-amber-500/10 text-amber-600 mb-2">
+                <PhoneCall className="h-5 w-5" />
+              </div>
+              <span className="font-semibold text-xs text-foreground group-hover:text-primary">Spiral Voice AI</span>
+              <span className="text-[10px] text-amber-600 font-semibold mt-0.5">Coming Soon</span>
             </Link>
           )}
 

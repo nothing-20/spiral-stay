@@ -21,18 +21,47 @@ service cloud.firestore {
 
     function isActiveMember(hostelId) {
       return hasProfile()
-        && currentUser().hostelId == hostelId
-        && (!('status' in currentUser()) || currentUser().status == 'active');
+        && (!('status' in currentUser()) || currentUser().status == 'active')
+        && (
+          currentUser().hostelId == hostelId
+          || ('assignedPropertyIds' in currentUser() && hostelId in currentUser().assignedPropertyIds)
+        );
     }
 
     function isOwner(hostelId) {
       return isActiveMember(hostelId)
-        && (currentUser().role == 'owner' || currentUser().role == 'super_admin');
+        && (currentUser().role in ['owner', 'org_owner', 'org_admin', 'super_admin']);
+    }
+
+    function isFinanceRole(hostelId) {
+      return isActiveMember(hostelId)
+        && (currentUser().role in ['owner', 'org_owner', 'org_admin', 'accountant', 'super_admin']);
     }
 
     function isOpsOrOwner(hostelId) {
       return isActiveMember(hostelId)
-        && (currentUser().role in ['owner', 'super_admin', 'operations']);
+        && (currentUser().role in [
+          'owner',
+          'org_owner',
+          'org_admin',
+          'property_manager',
+          'accountant',
+          'receptionist',
+          'operations',
+          'super_admin'
+        ]);
+    }
+
+    function isStaffMember(hostelId) {
+      return isActiveMember(hostelId)
+        && (isOpsOrOwner(hostelId) || currentUser().role in ['staff', 'kitchen', 'waiter']);
+    }
+
+    function isTenantSelf(hostelId, studentId) {
+      return isActiveMember(hostelId)
+        && (currentUser().role in ['tenant', 'customer'])
+        && ('linkedStudentId' in currentUser())
+        && currentUser().linkedStudentId == studentId;
     }
 
     function validInvite(hostelId, inviteCode) {
@@ -188,6 +217,26 @@ service cloud.firestore {
     }
 
     // =========================================================
+    // ORGANISATIONS (Multi-property root container)
+    // =========================================================
+    match /organisations/{orgId} {
+      allow get: if isSignedIn() && hasProfile() && (
+        resource.data.ownerUid == request.auth.uid
+        || ('organisationId' in currentUser() && currentUser().organisationId == orgId)
+      );
+      allow list: if false;
+      allow create: if isSignedIn()
+        && request.resource.data.id == orgId
+        && request.resource.data.ownerUid == request.auth.uid;
+      allow update: if isSignedIn()
+        && hasProfile()
+        && currentUser().role in ['owner', 'org_owner', 'org_admin', 'super_admin']
+        && (resource.data.ownerUid == request.auth.uid || currentUser().organisationId == orgId)
+        && request.resource.data.ownerUid == resource.data.ownerUid;
+      allow delete: if false;
+    }
+
+    // =========================================================
     // USER PROFILES (users/{uid})
     // =========================================================
     match /users/{uid} {
@@ -200,7 +249,7 @@ service cloud.firestore {
 
       // Account creation:
       // 1) Owner atomically creating a brand-new hostel in the same batch
-      // 2) Staff joining an existing hostel while atomically redeeming an active invite
+      // 2) Staff/Tenant joining an existing hostel while atomically redeeming an active invite
       allow create: if isSignedIn()
         && request.auth.uid == uid
         && request.resource.data.uid == uid
@@ -208,21 +257,22 @@ service cloud.firestore {
         && request.resource.data.hostelId.size() > 0
         && (
           (
-            request.resource.data.role == 'owner'
+            request.resource.data.role in ['owner', 'org_owner']
             && !exists(/databases/$(database)/documents/hostels/$(request.resource.data.hostelId))
             && existsAfter(/databases/$(database)/documents/hostels/$(request.resource.data.hostelId))
             && getAfter(/databases/$(database)/documents/hostels/$(request.resource.data.hostelId)).data.ownerUid == request.auth.uid
           )
           || (
-            request.resource.data.role == 'operations'
+            request.resource.data.role in ['operations', 'org_admin', 'property_manager', 'accountant', 'receptionist', 'staff', 'tenant']
             && 'inviteCode' in request.resource.data
             && request.resource.data.inviteCode is string
             && validInvite(request.resource.data.hostelId, request.resource.data.inviteCode)
+            && get(/databases/$(database)/documents/hostels/$(request.resource.data.hostelId)/invites/$(request.resource.data.inviteCode)).data.role == request.resource.data.role
             && getAfter(/databases/$(database)/documents/hostels/$(request.resource.data.hostelId)/invites/$(request.resource.data.inviteCode)).data.status == 'redeemed'
           )
         );
 
-      // Self-updates CANNOT change role, hostelId, uid, or status.
+      // Self-updates CANNOT change role, hostelId, uid, linkedStudentId, or status.
       // Only the hostel owner can update staff roles/status within the same hostel.
       allow update: if isSignedIn() && (
         (
@@ -230,13 +280,18 @@ service cloud.firestore {
           && request.resource.data.uid == resource.data.uid
           && request.resource.data.role == resource.data.role
           && request.resource.data.hostelId == resource.data.hostelId
+          && (!('linkedStudentId' in resource.data) || request.resource.data.linkedStudentId == resource.data.linkedStudentId)
           && (!('status' in resource.data) || request.resource.data.status == resource.data.status)
         )
         || (
           isOwner(resource.data.hostelId)
           && request.resource.data.hostelId == resource.data.hostelId
           && request.resource.data.uid == resource.data.uid
-          && request.resource.data.role in ['owner', 'operations', 'kitchen', 'waiter']
+          && request.resource.data.role in [
+            'owner', 'org_owner', 'org_admin', 'property_manager',
+            'accountant', 'receptionist', 'staff', 'tenant',
+            'operations', 'kitchen', 'waiter', 'customer'
+          ]
         )
       );
 
@@ -449,8 +504,20 @@ service cloud.firestore {
       // DAILY OPERATIONS COLLECTIONS (Residents, Property, Kitchen, Workflows)
       // -------------------------------------------------------
       match /students/{studentId} {
+        allow get: if isOpsOrOwner(hostelId) || isTenantSelf(hostelId, studentId);
+        allow list: if isOpsOrOwner(hostelId);
+        allow create, update: if isOpsOrOwner(hostelId);
+        allow delete: if isOwner(hostelId);
+      }
+
+      match /bedReservations/{resId} {
         allow read, create, update: if isOpsOrOwner(hostelId);
         allow delete: if isOwner(hostelId);
+      }
+
+      match /roomOccupancyHistory/{histId} {
+        allow read, create: if isOpsOrOwner(hostelId);
+        allow update, delete: if false;
       }
 
       match /buildings/{buildingId} {
@@ -500,8 +567,8 @@ service cloud.firestore {
       }
 
       match /inventoryItems/{itemId} {
-        allow read: if isOpsOrOwner(hostelId);
-        allow create, update: if isOpsOrOwner(hostelId)
+        allow read: if isStaffMember(hostelId);
+        allow create, update: if isStaffMember(hostelId)
           && request.resource.data.currentStock is number
           && request.resource.data.currentStock >= 0;
         allow delete: if isOwner(hostelId);
@@ -531,8 +598,13 @@ service cloud.firestore {
       // MAINTENANCE & COMPLAINTS
       // -------------------------------------------------------
       match /complaints/{complaintId} {
-        allow read: if isOpsOrOwner(hostelId);
-        allow create: if isOpsOrOwner(hostelId)
+        allow read: if isStaffMember(hostelId)
+          || (
+            isActiveMember(hostelId)
+            && currentUser().role in ['tenant', 'customer']
+            && resource.data.studentId == currentUser().linkedStudentId
+          );
+        allow create: if isStaffMember(hostelId)
           && request.resource.data.id is string
           && request.resource.data.id == complaintId
           && request.resource.data.title is string
@@ -540,7 +612,7 @@ service cloud.firestore {
           && request.resource.data.status in ['Open', 'In Progress', 'Resolved', 'Closed']
           && request.resource.data.priority in ['Low', 'Medium', 'High', 'Urgent']
           && (!('hostelId' in request.resource.data) || request.resource.data.hostelId == hostelId);
-        allow update: if isOpsOrOwner(hostelId)
+        allow update: if isStaffMember(hostelId)
           && request.resource.data.id == resource.data.id
           && request.resource.data.status in ['Open', 'In Progress', 'Resolved', 'Closed']
           && request.resource.data.priority in ['Low', 'Medium', 'High', 'Urgent'];
@@ -690,10 +762,10 @@ service cloud.firestore {
         allow read, write: if false;
       }
 
-      // Refunds are strictly Owner-initiated and append/process tracked without deletion.
+      // Refunds are strictly Finance/Owner-initiated and append/process tracked without deletion.
       match /refunds/{refundId} {
         allow read: if isOpsOrOwner(hostelId);
-        allow create, update: if isOwner(hostelId)
+        allow create, update: if isFinanceRole(hostelId)
           && request.resource.data.id == refundId
           && request.resource.data.amount is number
           && request.resource.data.amount > 0

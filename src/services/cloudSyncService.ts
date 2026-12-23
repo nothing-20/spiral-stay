@@ -57,6 +57,8 @@ export const COLLECTION_CACHE_MAP = {
   paymentReminders: "hostelos_db_payment_reminders",
   paymentCommitments: "hostelos_db_payment_commitments",
   gatewaySettlements: "hostelos_db_gateway_settlements",
+  bedReservations: "hostelos_db_bed_reservations",
+  roomOccupancyHistory: "hostelos_db_room_occupancy_history",
 } as const;
 
 export type SyncedCollectionName = keyof typeof COLLECTION_CACHE_MAP;
@@ -110,6 +112,8 @@ const NOTIFY_MAP: Partial<Record<SyncedCollectionName | SingletonName, string[]>
   paymentCommitments: ["hostelos_payments_updated"],
   gatewaySettlements: ["hostelos_payments_updated"],
   paymentSettings: ["hostelos_payments_updated", "hostelos_settings_updated"],
+  bedReservations: ["hostelos_event_published"],
+  roomOccupancyHistory: ["hostelos_event_published"],
 };
 
 let activeHostelId: string | null = null;
