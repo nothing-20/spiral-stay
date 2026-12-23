@@ -19,6 +19,12 @@ service cloud.firestore {
       return get(userDocPath(request.auth.uid)).data;
     }
 
+    function isPlatformSuperAdmin() {
+      return hasProfile()
+        && (!('status' in currentUser()) || currentUser().status == 'active')
+        && currentUser().role == 'super_admin';
+    }
+
     function isActiveMember(hostelId) {
       return hasProfile()
         && (!('status' in currentUser()) || currentUser().status == 'active')
@@ -217,14 +223,94 @@ service cloud.firestore {
     }
 
     // =========================================================
+    // SAAS PLATFORM GOVERNANCE & BILLING (Phase E)
+    // =========================================================
+    match /platformPlans/{planId} {
+      allow read: if true;
+      allow create, update, delete: if isPlatformSuperAdmin();
+    }
+
+    match /platformConfig/{docId} {
+      allow read, write: if isPlatformSuperAdmin();
+    }
+
+    match /platformAuditLogs/{auditId} {
+      allow read, create: if isPlatformSuperAdmin();
+      allow update, delete: if false;
+    }
+
+    match /orgSubscriptions/{orgId} {
+      allow get: if isPlatformSuperAdmin()
+        || (
+          hasProfile()
+          && (
+            currentUser().get('organisationId', '') == orgId
+            || (
+              currentUser().role in ['owner', 'org_owner', 'org_admin']
+              && exists(/databases/$(database)/documents/organisations/$(orgId))
+              && get(/databases/$(database)/documents/organisations/$(orgId)).data.ownerUid == request.auth.uid
+            )
+          )
+        );
+      allow list: if isPlatformSuperAdmin();
+      allow create: if isSignedIn()
+        && request.resource.data.organisationId == orgId
+        && request.resource.data.ownerUid == request.auth.uid
+        && request.resource.data.status == 'trialing';
+      allow update, delete: if isPlatformSuperAdmin();
+    }
+
+    match /saasInvoices/{invoiceId} {
+      allow get, list: if isPlatformSuperAdmin()
+        || (
+          hasProfile()
+          && currentUser().role in ['owner', 'org_owner', 'org_admin', 'accountant']
+          && resource.data.organisationId == currentUser().get('organisationId', '')
+        );
+      allow write: if isPlatformSuperAdmin();
+    }
+
+    match /saasWebhookEvents/{eventId} {
+      allow read, write: if false;
+    }
+
+    match /supportTickets/{ticketId} {
+      allow get, list: if isPlatformSuperAdmin()
+        || (
+          hasProfile()
+          && resource.data.organisationId == currentUser().get('organisationId', '')
+        );
+      allow create: if hasProfile()
+        && request.resource.data.id == ticketId
+        && request.resource.data.organisationId == currentUser().get('organisationId', '')
+        && request.resource.data.hostelId == currentUser().hostelId
+        && request.resource.data.createdByUid == request.auth.uid
+        && request.resource.data.status == 'Open'
+        && !('internalNotes' in request.resource.data);
+      allow update: if isPlatformSuperAdmin()
+        || (
+          hasProfile()
+          && resource.data.organisationId == currentUser().get('organisationId', '')
+          && request.resource.data.organisationId == resource.data.organisationId
+          && request.resource.data.get('assignedAdminUid', null) == resource.data.get('assignedAdminUid', null)
+          && request.resource.data.status == resource.data.status
+        );
+      allow delete: if isPlatformSuperAdmin();
+
+      match /internalNotes/{noteId} {
+        allow read, write: if isPlatformSuperAdmin();
+      }
+    }
+
+    // =========================================================
     // ORGANISATIONS (Multi-property root container)
     // =========================================================
     match /organisations/{orgId} {
-      allow get: if isSignedIn() && hasProfile() && (
+      allow get: if isPlatformSuperAdmin() || (isSignedIn() && hasProfile() && (
         resource.data.ownerUid == request.auth.uid
         || ('organisationId' in currentUser() && currentUser().organisationId == orgId)
-      );
-      allow list: if false;
+      ));
+      allow list: if isPlatformSuperAdmin();
       allow create: if isSignedIn()
         && request.resource.data.id == orgId
         && request.resource.data.ownerUid == request.auth.uid;
@@ -314,10 +400,15 @@ service cloud.firestore {
       allow get: if isActiveMember(hostelId);
       allow list: if false;
 
-      // Only authenticated owner creating a new hostel root
+      // Only authenticated owner creating a new hostel root (enforcing subscription operational state when subscription doc exists)
       allow create: if isSignedIn()
         && request.resource.data.ownerUid == request.auth.uid
-        && request.resource.data.id == hostelId;
+        && request.resource.data.id == hostelId
+        && (
+          !('organisationId' in request.resource.data)
+          || !exists(/databases/$(database)/documents/orgSubscriptions/$(request.resource.data.organisationId))
+          || get(/databases/$(database)/documents/orgSubscriptions/$(request.resource.data.organisationId)).data.status in ['trialing', 'active', 'past_due']
+        );
 
       allow update: if isOwner(hostelId)
         && request.resource.data.id == resource.data.id
