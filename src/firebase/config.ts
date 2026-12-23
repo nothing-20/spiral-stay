@@ -34,6 +34,7 @@ const storageBucket = readEnv(import.meta.env.VITE_FIREBASE_STORAGE_BUCKET);
 const messagingSenderId = readEnv(import.meta.env.VITE_FIREBASE_MESSAGING_SENDER_ID);
 const appId = readEnv(import.meta.env.VITE_FIREBASE_APP_ID);
 const measurementId = readEnv(import.meta.env.VITE_FIREBASE_MEASUREMENT_ID);
+const databaseId = readEnv(import.meta.env.VITE_FIRESTORE_DATABASE_ID);
 const appCheckSiteKey = readEnv(import.meta.env.VITE_FIREBASE_APPCHECK_SITE_KEY);
 export const useFirebaseEmulators: boolean =
   readEnv(import.meta.env.VITE_USE_FIREBASE_EMULATORS) === 'true';
@@ -89,16 +90,26 @@ function initializeFirebaseInstances(): void {
   // Enable multi-tab offline IndexedDB persistence when in browser
   if (isFirstInit && typeof window !== 'undefined' && typeof indexedDB !== 'undefined') {
     try {
-      db = initializeFirestore(app, {
-        localCache: persistentLocalCache({
-          tabManager: persistentMultipleTabManager(),
-        }),
-      });
+      db = hasRealValue(databaseId)
+        ? initializeFirestore(
+            app,
+            {
+              localCache: persistentLocalCache({
+                tabManager: persistentMultipleTabManager(),
+              }),
+            },
+            databaseId
+          )
+        : initializeFirestore(app, {
+            localCache: persistentLocalCache({
+              tabManager: persistentMultipleTabManager(),
+            }),
+          });
     } catch {
-      db = getFirestore(app);
+      db = hasRealValue(databaseId) ? getFirestore(app, databaseId) : getFirestore(app);
     }
   } else {
-    db = getFirestore(app);
+    db = hasRealValue(databaseId) ? getFirestore(app, databaseId) : getFirestore(app);
   }
 
   storage = getStorage(app);

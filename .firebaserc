@@ -1,0 +1,6 @@
+{
+  "projects": {
+    "default": "hostel-os1",
+    "production": "hostel-os1"
+  }
+}
