@@ -8,12 +8,12 @@ service firebase.storage {
     }
 
     function userDoc() {
-      return firestore.get(/databases/(default)/documents/users/$(request.auth.uid)).data;
+      return firestore.get(/databases/default/documents/users/$(request.auth.uid)).data;
     }
 
     function hasProfile() {
       return isSignedIn()
-        && firestore.exists(/databases/(default)/documents/users/$(request.auth.uid));
+        && firestore.exists(/databases/default/documents/users/$(request.auth.uid));
     }
 
     function isActiveMember(hostelId) {

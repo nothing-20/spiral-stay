@@ -34,8 +34,8 @@ import {
 
 initializeApp();
 setGlobalOptions({ region: "asia-south1", maxInstances: 20 });
-const firestoreDatabaseId = process.env.FIRESTORE_DATABASE_ID?.trim();
-const adminDb = firestoreDatabaseId ? getFirestore(firestoreDatabaseId) : getFirestore();
+const firestoreDatabaseId = process.env.FIRESTORE_DATABASE_ID?.trim() || "default";
+const adminDb = getFirestore(firestoreDatabaseId);
 const adminAuth = getAuth();
 const ENFORCE_APP_CHECK = process.env.ENFORCE_APP_CHECK === "true";
 const ENFORCE_PUBLIC_APP_CHECK = process.env.ENFORCE_PUBLIC_APP_CHECK === "true";
