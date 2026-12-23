@@ -16,13 +16,20 @@ import { invoiceService } from "../services/invoiceService";
 import { paymentGatewayService } from "../services/paymentGatewayService";
 import { reminderService } from "../services/reminderService";
 import { studentService } from "../services/studentService";
+import { bankTransferService } from "../services/bankTransferService";
+import { lateFeeService } from "../services/lateFeeService";
+import { walletService } from "../services/walletService";
+import { downloadPaymentReceiptPdf } from "../utils/receiptPdfGenerator";
+import { organisationService } from "../services/organisationService";
 import {
   Ban,
   Bell,
   CalendarClock,
+  CheckCircle2,
   Copy,
   Download,
   ExternalLink,
+  Landmark,
   Link2,
   Plus,
   Printer,
@@ -31,6 +38,7 @@ import {
   Search,
   Settings2,
   ShieldAlert,
+  Wallet,
 } from "lucide-react";
 import { Bar, BarChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import type {
@@ -45,8 +53,24 @@ import type {
   PaymentSettings,
   RentInvoice,
 } from "../types/payment";
+import type {
+  BankTransferRecord,
+  LateFeeChargeRecord,
+  LateFeePolicy,
+  WalletLedgerEntry,
+  WalletRefundRequest,
+} from "../types/phaseC";
 
-type ConsoleTab = "overview" | "invoices" | "links" | "promises" | "reminders" | "config";
+type ConsoleTab =
+  | "overview"
+  | "invoices"
+  | "links"
+  | "promises"
+  | "reminders"
+  | "bank_transfers"
+  | "late_fees"
+  | "wallet"
+  | "config";
 
 export const SmartRentConsole: React.FC = () => {
   const { user } = useAuth();
@@ -79,6 +103,32 @@ export const SmartRentConsole: React.FC = () => {
   const [settings, setSettings] = useState<PaymentSettings>(() =>
     paymentGatewayService.getPaymentSettings()
   );
+
+  // Phase C states
+  const [bankTransfers, setBankTransfers] = useState<BankTransferRecord[]>(() =>
+    bankTransferService.getTransfers()
+  );
+  const [btrSearch, setBtrSearch] = useState("");
+  const [btrStatusFilter, setBtrStatusFilter] = useState<string>("all");
+  const [lateFeePolicy, setLateFeePolicy] = useState<LateFeePolicy>(() =>
+    lateFeeService.getPolicy()
+  );
+  const [lateFeeCharges, setLateFeeCharges] = useState<LateFeeChargeRecord[]>(() =>
+    lateFeeService.getCharges()
+  );
+  const [walletEntries, setWalletEntries] = useState<WalletLedgerEntry[]>(() =>
+    walletService.getAllWalletEntries()
+  );
+  const [walletRefunds, setWalletRefunds] = useState<WalletRefundRequest[]>(() =>
+    walletService.getRefundRequests()
+  );
+
+  const [wDepositStudentId, setWDepositStudentId] = useState("");
+  const [wDepositAmount, setWDepositAmount] = useState("");
+  const [wDepositRef, setWDepositRef] = useState("");
+  const [wDepositNotes, setWDepositNotes] = useState("");
+  const [wApplyInvoiceId, setWApplyInvoiceId] = useState("");
+  const [wApplyAmount, setWApplyAmount] = useState("");
 
   // Modals / BottomSheets
   const [collectInvoice, setCollectInvoice] = useState<RentInvoice | null>(null);
@@ -127,6 +177,11 @@ export const SmartRentConsole: React.FC = () => {
     setReminders(reminderService.getReminders());
     setSettlements(paymentGatewayService.getSettlements());
     setSettings(paymentGatewayService.getPaymentSettings());
+    setBankTransfers(bankTransferService.getTransfers());
+    setLateFeePolicy(lateFeeService.getPolicy());
+    setLateFeeCharges(lateFeeService.getCharges());
+    setWalletEntries(walletService.getAllWalletEntries());
+    setWalletRefunds(walletService.getRefundRequests());
   };
 
   useEffect(() => {
@@ -314,6 +369,177 @@ export const SmartRentConsole: React.FC = () => {
     }
   };
 
+  const handleVerifyBankTransfer = async (transferId: string) => {
+    try {
+      const res = await bankTransferService.verifyTransfer(
+        transferId,
+        user?.displayName || user?.email || "Accounts",
+        user?.role || "accountant",
+        "Verified against hostel bank statement."
+      );
+      toast.success(
+        res.walletCreditTxId
+          ? `UTR verified! Receipt ${res.receiptNumber} issued and excess credited to Advance Wallet.`
+          : `Bank transfer verified (${res.receiptNumber}).`
+      );
+      reloadAll();
+    } catch (err: unknown) {
+      toast.error(err instanceof Error ? err.message : "Bank transfer verification failed.");
+    }
+  };
+
+  const handleRejectBankTransfer = async (transferId: string) => {
+    const reason = window.prompt("Enter rejection reason (e.g. UTR not found in statement):");
+    if (!reason || !reason.trim()) return;
+    try {
+      await bankTransferService.rejectTransfer(
+        transferId,
+        reason.trim(),
+        user?.displayName || user?.email || "Accounts",
+        user?.role || "accountant"
+      );
+      toast.info("Bank transfer marked as Rejected.");
+      reloadAll();
+    } catch (err: unknown) {
+      toast.error(err instanceof Error ? err.message : "Failed to reject bank transfer.");
+    }
+  };
+
+  const handleSaveLateFeePolicy = async () => {
+    try {
+      await lateFeeService.savePolicy(
+        lateFeePolicy,
+        user?.displayName || user?.email || "Owner",
+        user?.role || "org_owner"
+      );
+      toast.success("Late fee configuration saved.");
+      reloadAll();
+    } catch (err: unknown) {
+      toast.error(err instanceof Error ? err.message : "Failed to save late fee policy.");
+    }
+  };
+
+  const handleRunLateFeeEngine = async () => {
+    try {
+      const res = await lateFeeService.runLateFeeEngine(
+        user?.displayName || user?.email || "Owner",
+        user?.role || "org_owner"
+      );
+      toast.success(
+        `Late fee assessment complete: ${res.applied.length} charged, ${res.skippedCount} skipped.`
+      );
+      reloadAll();
+    } catch (err: unknown) {
+      toast.error(err instanceof Error ? err.message : "Late fee assessment failed.");
+    }
+  };
+
+  const handleReverseLateFee = async (chargeId: string) => {
+    const reason = window.prompt("Enter reversal reason (e.g. Owner waiver / grace extension):");
+    if (!reason || !reason.trim()) return;
+    try {
+      await lateFeeService.reverseLateFee(
+        chargeId,
+        reason.trim(),
+        user?.displayName || user?.email || "Owner",
+        user?.role || "org_owner"
+      );
+      toast.success("Late fee reversed and ledger updated.");
+      reloadAll();
+    } catch (err: unknown) {
+      toast.error(err instanceof Error ? err.message : "Failed to reverse late fee.");
+    }
+  };
+
+  const handleDepositWallet = async (e: React.FormEvent) => {
+    e.preventDefault();
+    try {
+      const amt = Number(wDepositAmount);
+      await walletService.depositAdvance({
+        studentId: wDepositStudentId,
+        amount: amt,
+        referenceNumber: wDepositRef || undefined,
+        notes: wDepositNotes || undefined,
+        actorName: user?.displayName || user?.email || "Accounts",
+        actorRole: user?.role || "accountant",
+        clientRequestId: `WDEP-${wDepositStudentId}-${Date.now()}`,
+      });
+      setWDepositAmount("");
+      setWDepositRef("");
+      setWDepositNotes("");
+      toast.success(`Advance deposit of ₹${amt.toLocaleString()} credited to wallet.`);
+      reloadAll();
+    } catch (err: unknown) {
+      toast.error(err instanceof Error ? err.message : "Advance deposit failed.");
+    }
+  };
+
+  const handleApplyWalletToInvoice = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const inv = invoices.find((i) => i.id === wApplyInvoiceId);
+    if (!inv) {
+      toast.error("Please select an open invoice.");
+      return;
+    }
+    try {
+      const amt = Number(wApplyAmount);
+      await walletService.applyAdvanceToInvoice({
+        studentId: inv.studentId,
+        invoiceId: inv.id,
+        amount: amt,
+        actorName: user?.displayName || user?.email || "Accounts",
+        actorRole: user?.role || "accountant",
+        clientRequestId: `WAPP-${inv.id}-${Date.now()}`,
+      });
+      setWApplyAmount("");
+      setWApplyInvoiceId("");
+      toast.success(`Applied ₹${amt.toLocaleString()} advance balance to ${inv.invoiceNumber}.`);
+      reloadAll();
+    } catch (err: unknown) {
+      toast.error(err instanceof Error ? err.message : "Failed applying advance.");
+    }
+  };
+
+  const handleReviewWalletRefund = async (reqId: string, decision: "Approved" | "Rejected") => {
+    try {
+      await walletService.reviewWalletRefund(
+        reqId,
+        decision,
+        user?.displayName || user?.email || "Owner",
+        user?.role || "org_owner"
+      );
+      toast.success(`Wallet refund ${decision.toLowerCase()}.`);
+      reloadAll();
+    } catch (err: unknown) {
+      toast.error(err instanceof Error ? err.message : "Failed processing refund review.");
+    }
+  };
+
+  const handleDownloadPdfReceiptForPayment = (pay: PaymentRecord) => {
+    const org = organisationService.getActiveOrganisation(user);
+    const props = organisationService.listOrganisationProperties(org.id, user);
+    const stu = studentService.getStudent(pay.studentId);
+    const inv = invoices.find((i) => i.id === pay.invoiceId);
+    downloadPaymentReceiptPdf({
+      receiptNumber: pay.receiptNumber,
+      receiptType: "Rent Payment",
+      hostelName: props[0]?.name || org.name || "Spiral Stay Hostel",
+      hostelAddress: props[0]?.address,
+      tenantId: pay.studentId,
+      tenantName: pay.studentName,
+      roomBed: stu?.roomId,
+      amount: pay.amount,
+      paymentMethod: pay.method,
+      transactionReference: pay.upiReference || pay.gatewayPaymentId || pay.id,
+      billingPeriod: inv?.billingPeriod || pay.createdAt.slice(0, 7),
+      paymentDate: pay.verifiedAt || pay.createdAt,
+      verificationLabel: pay.gatewayVerified
+        ? "Verified via Payment Gateway Webhook"
+        : `Manually Verified (${pay.collectedBy})`,
+      breakdown: [{ label: `Invoice ${pay.invoiceNumber}`, amount: pay.amount }],
+    });
+  };
+
   const handleExportCsv = () => {
     const headers = [
       "Invoice No",
@@ -420,6 +646,12 @@ export const SmartRentConsole: React.FC = () => {
           [
             { id: "overview", label: "Overview" },
             { id: "invoices", label: `Invoices (${invoices.length})` },
+            {
+              id: "bank_transfers",
+              label: `NEFT / IMPS (${bankTransfers.filter((b) => b.status === "PendingVerification").length} pending)`,
+            },
+            { id: "late_fees", label: `Late Fees (${lateFeeCharges.length})` },
+            { id: "wallet", label: `Advance Wallet (${walletEntries.length})` },
             { id: "links", label: `Links & Orders (${links.length}/${orders.length})` },
             { id: "promises", label: `Promises (${commitments.length})` },
             { id: "reminders", label: `Reminders (${reminders.length})` },
@@ -970,6 +1202,549 @@ export const SmartRentConsole: React.FC = () => {
         </div>
       )}
 
+      {/* TAB: BANK TRANSFERS (NEFT / IMPS) */}
+      {activeTab === "bank_transfers" && (
+        <div className="space-y-4">
+          <div className="flex flex-col md:flex-row gap-2 md:items-center justify-between bg-card p-3 rounded-2xl border border-border/70">
+            <div className="flex items-center space-x-2 flex-1">
+              <Search className="h-4 w-4 text-muted-foreground shrink-0" />
+              <Input
+                value={btrSearch}
+                onChange={(e) => setBtrSearch(e.target.value)}
+                placeholder="Search by UTR number, resident name, or bank..."
+                className="h-9 text-xs"
+              />
+            </div>
+            <div className="flex items-center gap-2">
+              <select
+                value={btrStatusFilter}
+                onChange={(e) => setBtrStatusFilter(e.target.value)}
+                className="h-9 px-3 rounded-xl border border-border bg-background text-xs font-medium"
+              >
+                <option value="all">All Statuses</option>
+                <option value="PendingVerification">Pending Verification</option>
+                <option value="Verified">Verified</option>
+                <option value="Rejected">Rejected</option>
+              </select>
+            </div>
+          </div>
+
+          <div className="p-3 rounded-xl bg-amber-500/10 border border-amber-500/30 text-xs text-amber-800 dark:text-amber-200 flex items-center gap-2">
+            <Landmark className="h-4 w-4 shrink-0" />
+            <span>
+              NEFT/IMPS submissions require manual statement verification before crediting resident balances or Advance Wallets.
+            </span>
+          </div>
+
+          <Card className="border-border/70">
+            <CardContent className="p-0 overflow-x-auto">
+              <Table>
+                <TableHeader>
+                  <TableRow>
+                    <TableHead className="text-xs">UTR Reference</TableHead>
+                    <TableHead className="text-xs">Resident</TableHead>
+                    <TableHead className="text-xs">Amount</TableHead>
+                    <TableHead className="text-xs">Date / Period</TableHead>
+                    <TableHead className="text-xs">Status</TableHead>
+                    <TableHead className="text-xs text-right">Actions</TableHead>
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
+                  {bankTransfers
+                    .filter((tr) => {
+                      if (btrStatusFilter !== "all" && tr.status !== btrStatusFilter) return false;
+                      if (btrSearch.trim()) {
+                        const q = btrSearch.trim().toLowerCase();
+                        return (
+                          tr.utrNumber.toLowerCase().includes(q) ||
+                          tr.studentName.toLowerCase().includes(q) ||
+                          (tr.bankName || "").toLowerCase().includes(q)
+                        );
+                      }
+                      return true;
+                    })
+                    .map((tr) => (
+                      <TableRow key={tr.id}>
+                        <TableCell className="text-xs font-mono font-bold">
+                          {tr.utrNumber}
+                          {tr.bankName && (
+                            <span className="block text-[10px] font-sans text-muted-foreground">
+                              {tr.bankName}
+                            </span>
+                          )}
+                        </TableCell>
+                        <TableCell className="text-xs">
+                          <span className="font-semibold block">{tr.studentName}</span>
+                          {tr.invoiceNumber && (
+                            <span className="text-[10px] text-muted-foreground">{tr.invoiceNumber}</span>
+                          )}
+                        </TableCell>
+                        <TableCell className="text-xs font-mono font-bold">
+                          ₹{tr.amount.toLocaleString()}
+                        </TableCell>
+                        <TableCell className="text-xs text-muted-foreground">
+                          {tr.transferDate} · {tr.billingPeriod}
+                        </TableCell>
+                        <TableCell className="text-xs">
+                          <span
+                            className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                              tr.status === "Verified"
+                                ? "bg-emerald-500/15 text-emerald-700"
+                                : tr.status === "Rejected"
+                                ? "bg-rose-500/15 text-rose-700"
+                                : "bg-amber-500/15 text-amber-700"
+                            }`}
+                          >
+                            {tr.status === "PendingVerification" ? "Pending Manual Verification" : tr.status}
+                          </span>
+                        </TableCell>
+                        <TableCell className="text-right text-xs space-x-1.5 whitespace-nowrap">
+                          {tr.status === "PendingVerification" && (
+                            <>
+                              <Button
+                                size="sm"
+                                className="h-7 text-[11px]"
+                                onClick={() => void handleVerifyBankTransfer(tr.id)}
+                              >
+                                <CheckCircle2 className="h-3 w-3 mr-1" /> Verify
+                              </Button>
+                              <Button
+                                size="sm"
+                                variant="destructive"
+                                className="h-7 text-[11px]"
+                                onClick={() => void handleRejectBankTransfer(tr.id)}
+                              >
+                                Reject
+                              </Button>
+                            </>
+                          )}
+                          {tr.status === "Verified" && (
+                            <Button
+                              size="sm"
+                              variant="outline"
+                              className="h-7 text-[11px]"
+                              onClick={() =>
+                                downloadPaymentReceiptPdf({
+                                  receiptNumber: tr.receiptNumber || `BTR-${tr.id}`,
+                                  receiptType: "Bank Transfer",
+                                  hostelName: "Spiral Stay Hostel",
+                                  tenantId: tr.studentId,
+                                  tenantName: tr.studentName,
+                                  amount: tr.amount,
+                                  paymentMethod: "NEFT / IMPS Bank Transfer",
+                                  transactionReference: tr.utrNumber,
+                                  billingPeriod: tr.billingPeriod,
+                                  paymentDate: tr.verifiedAt || tr.transferDate,
+                                  verificationLabel: `Manually Verified by ${tr.verifiedBy || "Accounts Desk"}`,
+                                  notes: tr.verificationNotes,
+                                  breakdown: [{ label: tr.invoiceNumber || tr.billingPeriod, amount: tr.amount }],
+                                })
+                              }
+                            >
+                              <Download className="h-3 w-3 mr-1" /> PDF
+                            </Button>
+                          )}
+                        </TableCell>
+                      </TableRow>
+                    ))}
+                </TableBody>
+              </Table>
+              {bankTransfers.length === 0 && (
+                <div className="p-6 text-center text-xs text-muted-foreground">
+                  No bank transfers recorded yet.
+                </div>
+              )}
+            </CardContent>
+          </Card>
+        </div>
+      )}
+
+      {/* TAB: LATE FEES CONFIGURATION & CHARGES */}
+      {activeTab === "late_fees" && (
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+          <Card className="border-border/70">
+            <CardHeader className="py-3 px-4 border-b border-border/40">
+              <CardTitle className="text-xs font-bold flex items-center justify-between">
+                <span>Property Late-Fee Policy</span>
+                {isOwner && (
+                  <Button size="sm" variant="outline" className="h-7 text-[11px]" onClick={() => void handleRunLateFeeEngine()}>
+                    <RefreshCw className="h-3 w-3 mr-1" /> Assess Overdue Now
+                  </Button>
+                )}
+              </CardTitle>
+            </CardHeader>
+            <CardContent className="p-4 space-y-3 text-xs">
+              <label className="flex items-center space-x-2 font-semibold">
+                <input
+                  type="checkbox"
+                  disabled={!isOwner}
+                  checked={lateFeePolicy.enabled}
+                  onChange={(e) => setLateFeePolicy({ ...lateFeePolicy, enabled: e.target.checked })}
+                />
+                <span>Enable Automatic Monthly Late Fees</span>
+              </label>
+
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <Label className="mb-1 block">Due Day of Month (1–28)</Label>
+                  <Input
+                    type="number"
+                    min={1}
+                    max={28}
+                    disabled={!isOwner}
+                    value={lateFeePolicy.dueDayOfMonth}
+                    onChange={(e) =>
+                      setLateFeePolicy({ ...lateFeePolicy, dueDayOfMonth: Number(e.target.value) })
+                    }
+                    className="h-9"
+                  />
+                </div>
+                <div>
+                  <Label className="mb-1 block">Grace Period (Days)</Label>
+                  <Input
+                    type="number"
+                    min={0}
+                    max={30}
+                    disabled={!isOwner}
+                    value={lateFeePolicy.graceDays}
+                    onChange={(e) =>
+                      setLateFeePolicy({ ...lateFeePolicy, graceDays: Number(e.target.value) })
+                    }
+                    className="h-9"
+                  />
+                </div>
+                <div>
+                  <Label className="mb-1 block">Fee Mode</Label>
+                  <select
+                    disabled={!isOwner}
+                    value={lateFeePolicy.feeType}
+                    onChange={(e) =>
+                      setLateFeePolicy({ ...lateFeePolicy, feeType: e.target.value as "fixed" | "percentage" })
+                    }
+                    className="w-full h-9 px-3 rounded-xl border border-border bg-background"
+                  >
+                    <option value="fixed">Fixed Amount (INR)</option>
+                    <option value="percentage">Percentage of Unpaid Rent (%)</option>
+                  </select>
+                </div>
+                <div>
+                  <Label className="mb-1 block">
+                    {lateFeePolicy.feeType === "fixed" ? "Amount (INR)" : "Percentage (%)"}
+                  </Label>
+                  <Input
+                    type="number"
+                    min={0}
+                    disabled={!isOwner}
+                    value={lateFeePolicy.feeValue}
+                    onChange={(e) =>
+                      setLateFeePolicy({ ...lateFeePolicy, feeValue: Number(e.target.value) })
+                    }
+                    className="h-9"
+                  />
+                </div>
+                <div>
+                  <Label className="mb-1 block">Charging Frequency</Label>
+                  <select
+                    disabled={!isOwner}
+                    value={lateFeePolicy.frequency}
+                    onChange={(e) =>
+                      setLateFeePolicy({
+                        ...lateFeePolicy,
+                        frequency: e.target.value as "once_per_period" | "daily" | "weekly",
+                      })
+                    }
+                    className="w-full h-9 px-3 rounded-xl border border-border bg-background"
+                  >
+                    <option value="once_per_period">Once per Billing Period</option>
+                    <option value="weekly">Weekly After Grace</option>
+                    <option value="daily">Daily After Grace</option>
+                  </select>
+                </div>
+                <div>
+                  <Label className="mb-1 block">Max Cap Per Period (INR)</Label>
+                  <Input
+                    type="number"
+                    min={0}
+                    disabled={!isOwner}
+                    value={lateFeePolicy.maxCapPerPeriod}
+                    onChange={(e) =>
+                      setLateFeePolicy({ ...lateFeePolicy, maxCapPerPeriod: Number(e.target.value) })
+                    }
+                    className="h-9"
+                  />
+                </div>
+              </div>
+
+              {isOwner && (
+                <Button size="sm" onClick={() => void handleSaveLateFeePolicy()} className="w-full h-9 font-bold">
+                  Save Late-Fee Configuration
+                </Button>
+              )}
+            </CardContent>
+          </Card>
+
+          <Card className="border-border/70">
+            <CardHeader className="py-3 px-4 border-b border-border/40">
+              <CardTitle className="text-xs font-bold">
+                Late Fee Charge History ({lateFeeCharges.length})
+              </CardTitle>
+            </CardHeader>
+            <CardContent className="p-4 space-y-2 text-xs max-h-96 overflow-y-auto">
+              {lateFeeCharges.length === 0 ? (
+                <p className="text-muted-foreground">No late fees have been charged.</p>
+              ) : (
+                lateFeeCharges.map((chg) => (
+                  <div
+                    key={chg.id}
+                    className="p-2.5 rounded-xl border border-border/60 flex items-center justify-between gap-2"
+                  >
+                    <div>
+                      <span className="font-bold block">
+                        {chg.studentName} · {chg.invoiceNumber}
+                      </span>
+                      <span className="text-[11px] text-muted-foreground">
+                        {chg.periodKey} · {chg.status}
+                        {chg.reversalReason ? ` (${chg.reversalReason})` : ""}
+                      </span>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <span className="font-mono font-bold text-rose-600">
+                        ₹{chg.amount.toLocaleString()}
+                      </span>
+                      {isOwner && chg.status === "Applied" && (
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          className="h-7 text-[11px]"
+                          onClick={() => void handleReverseLateFee(chg.id)}
+                        >
+                          Reverse
+                        </Button>
+                      )}
+                    </div>
+                  </div>
+                ))
+              )}
+            </CardContent>
+          </Card>
+        </div>
+      )}
+
+      {/* TAB: ADVANCE WALLET & REFUNDS */}
+      {activeTab === "wallet" && (
+        <div className="space-y-4">
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+            <Card className="border-border/70">
+              <CardHeader className="py-3 px-4 border-b border-border/40">
+                <CardTitle className="text-xs font-bold flex items-center gap-2">
+                  <Wallet className="h-4 w-4 text-emerald-600" /> Deposit Resident Advance
+                </CardTitle>
+              </CardHeader>
+              <CardContent className="p-4">
+                <form onSubmit={(e) => void handleDepositWallet(e)} className="space-y-2.5 text-xs">
+                  <select
+                    required
+                    value={wDepositStudentId}
+                    onChange={(e) => setWDepositStudentId(e.target.value)}
+                    className="w-full h-9 px-3 rounded-xl border border-border bg-background"
+                  >
+                    <option value="">Select Resident...</option>
+                    {studentService.getStudents().map((s) => (
+                      <option key={s.id} value={s.id}>
+                        {s.name} ({s.id}) — Bal ₹{walletService.getReconciledBalance(s.id).toLocaleString()}
+                      </option>
+                    ))}
+                  </select>
+                  <div className="grid grid-cols-2 gap-2">
+                    <Input
+                      type="number"
+                      min={1}
+                      required
+                      value={wDepositAmount}
+                      onChange={(e) => setWDepositAmount(e.target.value)}
+                      placeholder="Amount (₹)"
+                      className="h-9"
+                    />
+                    <Input
+                      value={wDepositRef}
+                      onChange={(e) => setWDepositRef(e.target.value)}
+                      placeholder="Reference / UTR"
+                      className="h-9"
+                    />
+                  </div>
+                  <Input
+                    value={wDepositNotes}
+                    onChange={(e) => setWDepositNotes(e.target.value)}
+                    placeholder="Notes (optional)"
+                    className="h-9"
+                  />
+                  <Button type="submit" size="sm" className="w-full h-9 font-bold">
+                    Credit Advance Wallet
+                  </Button>
+                </form>
+              </CardContent>
+            </Card>
+
+            <Card className="border-border/70">
+              <CardHeader className="py-3 px-4 border-b border-border/40">
+                <CardTitle className="text-xs font-bold">Apply Advance Towards Invoice</CardTitle>
+              </CardHeader>
+              <CardContent className="p-4">
+                <form onSubmit={(e) => void handleApplyWalletToInvoice(e)} className="space-y-2.5 text-xs">
+                  <select
+                    required
+                    value={wApplyInvoiceId}
+                    onChange={(e) => {
+                      setWApplyInvoiceId(e.target.value);
+                      const inv = invoices.find((i) => i.id === e.target.value);
+                      if (inv) {
+                        const bal = walletService.getReconciledBalance(inv.studentId);
+                        setWApplyAmount(String(Math.min(bal, inv.balanceDue)));
+                      }
+                    }}
+                    className="w-full h-9 px-3 rounded-xl border border-border bg-background"
+                  >
+                    <option value="">Select Open Invoice...</option>
+                    {invoices
+                      .filter((i) => i.balanceDue > 0 && i.status !== "Cancelled")
+                      .map((inv) => (
+                        <option key={inv.id} value={inv.id}>
+                          {inv.invoiceNumber} · {inv.studentName} · Due ₹{inv.balanceDue.toLocaleString()} (Wallet ₹
+                          {walletService.getReconciledBalance(inv.studentId).toLocaleString()})
+                        </option>
+                      ))}
+                  </select>
+                  <Input
+                    type="number"
+                    min={1}
+                    required
+                    value={wApplyAmount}
+                    onChange={(e) => setWApplyAmount(e.target.value)}
+                    placeholder="Amount to apply (₹)"
+                    className="h-9"
+                  />
+                  <Button type="submit" size="sm" variant="outline" className="w-full h-9 font-bold">
+                    Apply Advance Balance Atomically
+                  </Button>
+                </form>
+              </CardContent>
+            </Card>
+          </div>
+
+          {walletRefunds.length > 0 && (
+            <Card className="border-border/70">
+              <CardHeader className="py-3 px-4 border-b border-border/40">
+                <CardTitle className="text-xs font-bold">Advance Wallet Refund Requests</CardTitle>
+              </CardHeader>
+              <CardContent className="p-4 space-y-2 text-xs">
+                {walletRefunds.map((rr) => (
+                  <div
+                    key={rr.id}
+                    className="p-2.5 rounded-xl border border-border/60 flex items-center justify-between gap-2"
+                  >
+                    <div>
+                      <span className="font-bold block">
+                        {rr.studentName} · ₹{rr.amount.toLocaleString()}
+                      </span>
+                      <span className="text-[11px] text-muted-foreground">
+                        {rr.reason} · Status: {rr.status}
+                      </span>
+                    </div>
+                    {isOwner && rr.status === "Pending" && (
+                      <div className="space-x-1.5">
+                        <Button
+                          size="sm"
+                          className="h-7 text-[11px]"
+                          onClick={() => void handleReviewWalletRefund(rr.id, "Approved")}
+                        >
+                          Approve
+                        </Button>
+                        <Button
+                          size="sm"
+                          variant="destructive"
+                          className="h-7 text-[11px]"
+                          onClick={() => void handleReviewWalletRefund(rr.id, "Rejected")}
+                        >
+                          Reject
+                        </Button>
+                      </div>
+                    )}
+                  </div>
+                ))}
+              </CardContent>
+            </Card>
+          )}
+
+          <Card className="border-border/70">
+            <CardHeader className="py-3 px-4 border-b border-border/40">
+              <CardTitle className="text-xs font-bold">
+                Append-Only Advance Wallet Ledger ({walletEntries.length})
+              </CardTitle>
+            </CardHeader>
+            <CardContent className="p-4 space-y-2 text-xs max-h-80 overflow-y-auto">
+              {walletEntries.length === 0 ? (
+                <p className="text-muted-foreground">No advance wallet transactions recorded yet.</p>
+              ) : (
+                walletEntries.map((entry) => (
+                  <div
+                    key={entry.id}
+                    className="p-2.5 rounded-xl border border-border/60 flex items-center justify-between gap-2"
+                  >
+                    <div>
+                      <span className="font-bold block">
+                        {entry.studentName} · {entry.type} ({entry.direction})
+                      </span>
+                      <span className="text-[11px] text-muted-foreground">
+                        {entry.createdAt.slice(0, 16).replace("T", " ")}
+                        {entry.invoiceNumber ? ` · ${entry.invoiceNumber}` : ""}
+                      </span>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <span
+                        className={`font-mono font-bold ${
+                          entry.direction === "Credit" ? "text-emerald-600" : "text-amber-600"
+                        }`}
+                      >
+                        {entry.direction === "Credit" ? "+" : "-"}₹{entry.amount.toLocaleString()}
+                      </span>
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        className="h-7 text-[11px]"
+                        onClick={() =>
+                          downloadPaymentReceiptPdf({
+                            receiptNumber: entry.receiptNumber || entry.id,
+                            receiptType:
+                              entry.type === "RefundDebit" || entry.type === "Withdrawal"
+                                ? "Refund"
+                                : entry.direction === "Credit"
+                                ? "Advance Deposit"
+                                : "Advance Adjustment",
+                            hostelName: "Spiral Stay Hostel",
+                            tenantId: entry.studentId,
+                            tenantName: entry.studentName,
+                            amount: entry.amount,
+                            paymentMethod: "Advance Wallet",
+                            transactionReference: entry.referenceNumber || entry.id,
+                            billingPeriod: entry.createdAt.slice(0, 7),
+                            paymentDate: entry.createdAt,
+                            verificationLabel: `Recorded by ${entry.createdBy}`,
+                            notes: entry.notes,
+                            breakdown: [{ label: entry.type, amount: entry.amount }],
+                          })
+                        }
+                      >
+                        <Download className="h-3 w-3 mr-1" /> PDF
+                      </Button>
+                    </div>
+                  </div>
+                ))
+              )}
+            </CardContent>
+          </Card>
+        </div>
+      )}
+
       {/* TAB 6: OWNER-ONLY REFUNDS & GATEWAY CONFIG */}
       {activeTab === "config" && isOwner && (
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
@@ -1101,18 +1876,28 @@ export const SmartRentConsole: React.FC = () => {
                       {pay.gatewayVerified ? "Gateway Verified" : "Manually Verified"}
                     </span>
                   </div>
-                  <Button
-                    size="sm"
-                    variant="outline"
-                    className="h-7 text-[11px]"
-                    onClick={() => {
-                      setRefundPayment(pay);
-                      setRefundAmount(pay.amount);
-                      setRefundReason("");
-                    }}
-                  >
-                    Refund
-                  </Button>
+                  <div className="flex items-center gap-1.5">
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      className="h-7 text-[11px]"
+                      onClick={() => handleDownloadPdfReceiptForPayment(pay)}
+                    >
+                      <Download className="h-3 w-3 mr-1" /> PDF
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      className="h-7 text-[11px]"
+                      onClick={() => {
+                        setRefundPayment(pay);
+                        setRefundAmount(pay.amount);
+                        setRefundReason("");
+                      }}
+                    >
+                      Refund
+                    </Button>
+                  </div>
                 </div>
               ))}
               {refunds.length > 0 && (

@@ -19,6 +19,8 @@ import {
   writeBatch,
   runTransaction,
   onSnapshot,
+  query,
+  where,
 } from "firebase/firestore";
 import {
   getStorage,
@@ -1380,6 +1382,233 @@ async function run() {
   const restoredStu = await getDoc(doc(restoreClient.db, "hostels", hostelC, "students", "STU-C1"));
   assert.equal(restoredStu.exists(), true);
   console.log("✔ Separate test-env restore, interrupted recovery, and immutable duplicate-skip verified");
+
+  // =========================================================================
+  // 7H. PHASE C: TENANT PORTAL ISOLATION, BANK TRANSFERS, WALLET, UTR & RBAC
+  // =========================================================================
+  console.log("7H. Verifying Phase C tenant isolation, bank transfers, advance wallet, UTR uniqueness & role matrix...");
+
+  const tenantA = makeClient("tenant-a-phasec");
+  const tenantEmail = `tenanta_${Date.now()}@example.com`;
+  const tenantCInvite = "INV-TEN-PHASEC";
+  await setDoc(doc(ownerA.db, "hostels", hostelA, "students", "STU-TENANT-A"), {
+    id: "STU-TENANT-A",
+    name: "Tenant Alpha",
+    phone: "+91 91111 22222",
+    email: tenantEmail,
+    stage: "Active Resident",
+    status: "Active",
+    hostelId: hostelA,
+    depositPaid: 10000,
+    outstandingBalance: 9500,
+  });
+  await setDoc(doc(ownerA.db, "hostels", hostelA, "students", "STU-TENANT-OTHER"), {
+    id: "STU-TENANT-OTHER",
+    name: "Other Resident",
+    phone: "+91 99999 00000",
+    stage: "Active Resident",
+    status: "Active",
+    hostelId: hostelA,
+  });
+  await setDoc(doc(ownerA.db, "hostels", hostelA, "invites", tenantCInvite), {
+    id: tenantCInvite,
+    hostelId: hostelA,
+    email: tenantEmail,
+    role: "tenant",
+    linkedStudentId: "STU-TENANT-A",
+    status: "active",
+    createdByUid: ownerAUid,
+  });
+  const tenantACred = await createUserWithEmailAndPassword(tenantA.auth, tenantEmail, "Secret123!");
+  const tenantAUid = tenantACred.user.uid;
+  const tenantABatch = writeBatch(tenantA.db);
+  tenantABatch.update(doc(tenantA.db, "hostels", hostelA, "invites", tenantCInvite), {
+    status: "redeemed",
+    redeemedByUid: tenantAUid,
+  });
+  tenantABatch.set(doc(tenantA.db, "users", tenantAUid), {
+    uid: tenantAUid,
+    email: tenantEmail,
+    role: "tenant",
+    hostelId: hostelA,
+    linkedStudentId: "STU-TENANT-A",
+    inviteCode: tenantCInvite,
+    status: "active",
+    createdAt: now,
+  });
+  await tenantABatch.commit();
+  await setDoc(doc(ownerA.db, "hostels", hostelA, "invoices", "INV-TENANT-A"), {
+    id: "INV-TENANT-A",
+    invoiceNumber: "SS-202610-A1",
+    hostelId: hostelA,
+    studentId: "STU-TENANT-A",
+    studentName: "Tenant Alpha",
+    periodKey: "2026-10",
+    currency: "INR",
+    totalAmount: 9500,
+    paidAmount: 0,
+    balanceDue: 9500,
+    status: "Pending",
+  });
+  await setDoc(doc(ownerA.db, "hostels", hostelA, "invoices", "INV-TENANT-OTHER"), {
+    id: "INV-TENANT-OTHER",
+    invoiceNumber: "SS-202610-O1",
+    hostelId: hostelA,
+    studentId: "STU-TENANT-OTHER",
+    studentName: "Other Resident",
+    periodKey: "2026-10",
+    currency: "INR",
+    totalAmount: 9500,
+    paidAmount: 0,
+    balanceDue: 9500,
+    status: "Pending",
+  });
+  await setDoc(doc(ownerA.db, "hostels", hostelA, "walletTransactions", "WLT-TENANT-A-1"), {
+    id: "WLT-TENANT-A-1",
+    hostelId: hostelA,
+    studentId: "STU-TENANT-A",
+    direction: "Credit",
+    type: "Advance Deposit",
+    amount: 2000,
+    createdBy: "Owner",
+    createdAt: now,
+  });
+
+  // Tenant can read own student doc, own invoices, and own wallet entries
+  const selfStuSnap = await getDoc(doc(tenantA.db, "hostels", hostelA, "students", "STU-TENANT-A"));
+  assert.equal(selfStuSnap.exists(), true);
+  const selfInvSnap = await getDocsFromServer(
+    query(collection(tenantA.db, "hostels", hostelA, "invoices"), where("studentId", "==", "STU-TENANT-A"))
+  );
+  assert.equal(selfInvSnap.size, 1);
+  const selfWalletSnap = await getDocsFromServer(
+    query(collection(tenantA.db, "hostels", hostelA, "walletTransactions"), where("studentId", "==", "STU-TENANT-A"))
+  );
+  assert.equal(selfWalletSnap.size, 1);
+
+  // Tenant can update ONLY non-financial contact info on own profile; financial/bed spoofing is denied
+  await updateDoc(doc(tenantA.db, "hostels", hostelA, "students", "STU-TENANT-A"), {
+    phone: "+91 92222 33333",
+  });
+  await expectDenied(
+    "tenant spoof outstandingBalance denied",
+    updateDoc(doc(tenantA.db, "hostels", hostelA, "students", "STU-TENANT-A"), {
+      outstandingBalance: 0,
+    })
+  );
+
+  // Tenant CANNOT read another resident's profile, invoice, or cross-tenant hostel
+  await expectDenied(
+    "tenant read other resident profile denied",
+    getDoc(doc(tenantA.db, "hostels", hostelA, "students", "STU-TENANT-OTHER"))
+  );
+  await expectDenied(
+    "tenant read other resident invoice denied",
+    getDoc(doc(tenantA.db, "hostels", hostelA, "invoices", "INV-TENANT-OTHER"))
+  );
+  await expectDenied(
+    "tenant cross-tenant hostel invoice denied",
+    getDoc(doc(tenantA.db, "hostels", hostelB, "students", "STU-B-1"))
+  );
+
+  // Tenant submits NEFT/IMPS transfer + atomic UTR registration; cannot verify own transfer
+  await setDoc(doc(tenantA.db, "hostels", hostelA, "utrRegistry", "UTRACCT999"), {
+    utrNormalized: "UTRACCT999",
+    transferId: "BTR-TENANT-1",
+    studentId: "STU-TENANT-A",
+    createdAt: now,
+  });
+  await setDoc(doc(tenantA.db, "hostels", hostelA, "bankTransfers", "BTR-TENANT-1"), {
+    id: "BTR-TENANT-1",
+    hostelId: hostelA,
+    studentId: "STU-TENANT-A",
+    amount: 9500,
+    utrNumber: "UTRACCT999",
+    utrNormalized: "UTRACCT999",
+    status: "PendingVerification",
+    manualVerificationRequired: true,
+    verificationSource: "manual_bank_transfer",
+    createdAt: now,
+  });
+  await expectDenied(
+    "tenant self-verify bank transfer denied",
+    updateDoc(doc(tenantA.db, "hostels", hostelA, "bankTransfers", "BTR-TENANT-1"), {
+      status: "Verified",
+    })
+  );
+  await expectDenied(
+    "duplicate UTR overwrite in utrRegistry denied",
+    setDoc(doc(tenantA.db, "hostels", hostelA, "utrRegistry", "UTRACCT999"), {
+      utrNormalized: "UTRACCT999",
+      transferId: "BTR-TENANT-HIJACK",
+      studentId: "STU-TENANT-A",
+      createdAt: now,
+    })
+  );
+  await expectDenied(
+    "tenant direct wallet credit denied",
+    setDoc(doc(tenantA.db, "hostels", hostelA, "walletTransactions", "WLT-TENANT-SPOOF"), {
+      id: "WLT-TENANT-SPOOF",
+      hostelId: hostelA,
+      studentId: "STU-TENANT-A",
+      direction: "Credit",
+      type: "Advance Deposit",
+      amount: 50000,
+    })
+  );
+
+  // Storage: tenant CAN upload & read own bankProof PDF, DENIED reading another student's file
+  const proofRef = ref(
+    tenantA.storage,
+    `hostels/${hostelA}/documents/Student/STU-TENANT-A/bankProof_BTR1.pdf`
+  );
+  await uploadBytes(proofRef, new TextEncoder().encode("%PDF-1.4\n%%EOF"), {
+    contentType: "application/pdf",
+  });
+  const proofBytes = await getBytes(proofRef);
+  assert.ok(proofBytes.byteLength > 0);
+  const otherProofRef = ref(
+    ownerA.storage,
+    `hostels/${hostelA}/documents/Student/STU-TENANT-OTHER/secret_kyc.pdf`
+  );
+  await uploadBytes(otherProofRef, new TextEncoder().encode("%PDF-1.4\n%%EOF"), {
+    contentType: "application/pdf",
+  });
+  await expectDenied(
+    "tenant read other resident storage file denied",
+    getBytes(ref(tenantA.storage, `hostels/${hostelA}/documents/Student/STU-TENANT-OTHER/secret_kyc.pdf`))
+  );
+
+  // Role Matrix rules: owner can update configurable roles; CANNOT touch super_admin / org_owner
+  await setDoc(doc(ownerA.db, "hostels", hostelA, "settings", "roleMatrix"), {
+    id: "roleMatrix",
+    roleOverrides: {
+      receptionist: ["read:operations", "write:operations", "read:finance"],
+    },
+    updatedAt: now,
+  });
+  await expectDenied(
+    "owner cannot alter super_admin in roleMatrix",
+    setDoc(doc(ownerA.db, "hostels", hostelA, "settings", "roleMatrix"), {
+      id: "roleMatrix",
+      roleOverrides: {
+        super_admin: ["read:operations"],
+      },
+      updatedAt: now,
+    })
+  );
+  await expectDenied(
+    "receptionist cannot write roleMatrix",
+    setDoc(doc(opsA.db, "hostels", hostelA, "settings", "roleMatrix"), {
+      id: "roleMatrix",
+      roleOverrides: {
+        receptionist: ["manage:system"],
+      },
+      updatedAt: now,
+    })
+  );
+
+  console.log("✔ Phase C emulator security, tenant isolation, bank transfer, wallet, storage & role matrix verified");
   console.log("=== ALL FIREBASE EMULATOR SECURITY & SYNC CHECKS PASSED ===");
   process.exit(0);
 }

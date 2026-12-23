@@ -1,9 +1,11 @@
 import React, { useEffect, useMemo, useState } from "react";
-import { propertyService } from "../services/propertyService";
-import { studentService } from "../services/studentService";
-import { financeService } from "../services/financeService";
-import { inventoryService } from "../services/inventoryService";
-import { maintenanceService, isComplaintOverdue } from "../services/maintenanceService";
+import { useAuth } from "../hooks/useAuth";
+import {
+  computeOwnerAnalytics,
+  DatePreset,
+  getDateRangeForPreset,
+} from "../utils/analyticsHelper";
+import { downloadTabularPdfReport } from "../utils/receiptPdfGenerator";
 import { Card, CardHeader, CardTitle, CardContent } from "../components/ui/Card";
 import { Button } from "../components/ui/Button";
 import { Input } from "../components/ui/Input";
@@ -18,18 +20,15 @@ import {
   Tooltip,
   ResponsiveContainer,
 } from "recharts";
-import { Download, Printer } from "lucide-react";
-
-function startOfMonthIso(): string {
-  const now = new Date();
-  return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-01`;
-}
+import { Download, FileText, Printer } from "lucide-react";
 
 function todayIso(): string {
   return new Date().toISOString().split("T")[0];
 }
 
 export const ReportsConsole: React.FC = () => {
+  const { user } = useAuth();
+  const [selectedPropertyId, setSelectedPropertyId] = useState<string>("ALL");
   const [fromDate, setFromDate] = useState<string>("2026-06-01");
   const [toDate, setToDate] = useState<string>(() => todayIso());
   const [refreshTick, setRefreshTick] = useState(0);
@@ -46,128 +45,40 @@ export const ReportsConsole: React.FC = () => {
 
   const report = useMemo(() => {
     void refreshTick;
-    const students = studentService.getStudents();
-    const rooms = propertyService.getRooms();
-    const beds = propertyService.getBeds();
-    const ledgers = financeService.getLedgers();
-    const transactions = financeService.getTransactions();
-    const expenses = financeService.getExpenses();
-    const items = inventoryService.getItems();
-    const consumption = inventoryService.getConsumptionHistory();
-    const waste = inventoryService.getWasteHistory();
-    const complaints = maintenanceService.getComplaints();
+    return computeOwnerAnalytics({
+      propertyId: selectedPropertyId,
+      fromDate,
+      toDate,
+      user,
+    });
+  }, [selectedPropertyId, fromDate, toDate, user, refreshTick]);
 
-    const inRange = (isoDateOrTs: string): boolean => {
-      const d = isoDateOrTs.slice(0, 10);
-      if (fromDate && d < fromDate) return false;
-      if (toDate && d > toDate) return false;
-      return true;
-    };
-
-    const activeResidents = students.filter((s) => s.status === "Active" && s.stage !== "Archived");
-    const totalBeds = beds.length;
-    const occupiedBeds = beds.filter((b) => b.status === "Occupied").length;
-    const availableBeds = beds.filter((b) => b.status === "Available").length;
-    const maintenanceBeds = beds.filter((b) => b.status === "Maintenance" || b.status === "Blocked").length;
-    const occupancyPct = totalBeds > 0 ? Math.round((occupiedBeds / totalBeds) * 100) : 0;
-
-    // Monthly expected rent across active residents based on allocated room rent or plan
-    const monthlyExpectedRent = activeResidents.reduce((sum, stu) => {
-      const rm = rooms.find((r) => r.id === stu.roomId);
-      if (rm?.rent) return sum + rm.rent;
-      return sum + (stu.rentPlanId === "RP-2" ? 8000 : 9500);
-    }, 0);
-
-    const txInRange = transactions.filter((t) => inRange(t.timestamp));
-    const rentCollected = txInRange
-      .filter((t) => t.type === "Credit" && t.status === "Cleared")
-      .reduce((sum, t) => sum + t.amount, 0);
-
-    const outstandingRent = ledgers
-      .filter((l) => l.status === "Active")
-      .reduce((sum, l) => sum + l.currentBalance, 0);
-
-    const expensesInRange = expenses.filter((e) => inRange(e.expenseDate || e.createdAt));
-    const totalExpenses = expensesInRange.reduce((sum, e) => sum + e.amount, 0);
-    const netCashflow = rentCollected - totalExpenses;
-
-    // Monthly cashflow trend chart grouped by YYYY-MM
-    const trendMap = new Map<string, { period: string; collected: number; expenses: number }>();
-    for (const tx of txInRange) {
-      if (tx.type !== "Credit" || tx.status !== "Cleared") continue;
-      const period = tx.timestamp.slice(0, 7);
-      const entry = trendMap.get(period) || { period, collected: 0, expenses: 0 };
-      entry.collected += tx.amount;
-      trendMap.set(period, entry);
-    }
-    for (const exp of expensesInRange) {
-      const period = (exp.expenseDate || exp.createdAt).slice(0, 7);
-      const entry = trendMap.get(period) || { period, collected: 0, expenses: 0 };
-      entry.expenses += exp.amount;
-      trendMap.set(period, entry);
-    }
-    const trendSeries = Array.from(trendMap.values()).sort((a, b) => a.period.localeCompare(b.period));
-
-    const consumptionInRange = consumption.filter((c) => inRange(c.timestamp));
-    const wasteInRange = waste.filter((w) => inRange(w.timestamp));
-    const inventoryConsumedCost = consumptionInRange.reduce((sum, c) => sum + c.cost, 0);
-    const wasteCost = wasteInRange.reduce((sum, w) => sum + w.costImpact, 0);
-    const lowStockCount = items.filter((i) => i.currentStock <= i.reorderLevel).length;
-
-    const admissionsInRange = students.filter((s) => s.joinedAt && inRange(s.joinedAt)).length;
-    const checkoutsInRange = students.filter(
-      (s) =>
-        s.stage === "Archived" &&
-        s.activities.some((a) => a.action === "Checkout Workflow Finalized" && inRange(a.timestamp))
-    ).length;
-
-    const complaintsInRange = complaints.filter((c) => inRange(c.createdAt));
-    const openComplaints = complaints.filter((c) => c.status === "Open" || c.status === "In Progress").length;
-    const resolvedComplaints = complaints.filter((c) => c.status === "Resolved" || c.status === "Closed").length;
-    const overdueComplaints = complaints.filter((c) => isComplaintOverdue(c)).length;
-
-    const overdueLedgers = ledgers
-      .filter((l) => l.status === "Active" && l.currentBalance > 0)
-      .sort((a, b) => b.currentBalance - a.currentBalance);
-
-    return {
-      activeResidents: activeResidents.length,
-      totalBeds,
-      occupiedBeds,
-      availableBeds,
-      maintenanceBeds,
-      occupancyPct,
-      monthlyExpectedRent,
-      rentCollected,
-      outstandingRent,
-      totalExpenses,
-      netCashflow,
-      trendSeries,
-      inventoryConsumedCost,
-      wasteCost,
-      lowStockCount,
-      admissionsInRange,
-      checkoutsInRange,
-      complaintsCount: complaintsInRange.length,
-      openComplaints,
-      resolvedComplaints,
-      overdueComplaints,
-      overdueLedgers,
-      consumptionInRange,
-    };
-  }, [fromDate, toDate, refreshTick]);
+  const applyPreset = (preset: DatePreset) => {
+    const r = getDateRangeForPreset(preset, fromDate, toDate);
+    setFromDate(r.fromDate);
+    setToDate(r.toDate);
+  };
 
   const handleExportCsv = () => {
+    const propLabel =
+      selectedPropertyId === "ALL"
+        ? "All Authorized Properties"
+        : report.properties.find((p) => p.id === selectedPropertyId)?.name || selectedPropertyId;
+
     const rows = [
-      ["Metric", "Value", "Period"],
-      ["Active Residents", String(report.activeResidents), `${fromDate} to ${toDate}`],
+      ["Property Scope", propLabel, `${fromDate} to ${toDate}`],
+      ["Active Residents", String(report.activeResidents), "Current"],
       ["Occupancy %", `${report.occupancyPct}% (${report.occupiedBeds}/${report.totalBeds})`, "Current"],
       ["Available Beds", String(report.availableBeds), "Current"],
       ["Monthly Expected Rent (INR)", String(report.monthlyExpectedRent), "Current Active"],
       ["Rent Collected (INR)", String(report.rentCollected), `${fromDate} to ${toDate}`],
       ["Outstanding Rent (INR)", String(report.outstandingRent), "Current Active"],
+      ["Late Fees Collected (INR)", String(report.lateFeesCollected), "Active"],
+      ["Late Fees Outstanding (INR)", String(report.lateFeesOutstanding), "Active"],
+      ["Advance Wallet Liabilities (INR)", String(report.advanceWalletLiabilities), "Current"],
+      ["Pending Bank Transfers Count", String(report.pendingBankTransfersCount), "Pending Verification"],
       ["Operating Expenses (INR)", String(report.totalExpenses), `${fromDate} to ${toDate}`],
-      ["Net Operating Cashflow (INR)", String(report.netCashflow), `${fromDate} to ${toDate}`],
+      ["Net Operating Position (INR)", String(report.netOperatingPosition), `${fromDate} to ${toDate}`],
       ["Inventory Consumption Cost (INR)", String(report.inventoryConsumedCost), `${fromDate} to ${toDate}`],
       ["Inventory Waste Cost (INR)", String(report.wasteCost), `${fromDate} to ${toDate}`],
       ["Admissions", String(report.admissionsInRange), `${fromDate} to ${toDate}`],
@@ -181,9 +92,47 @@ export const ReportsConsole: React.FC = () => {
     const url = URL.createObjectURL(blob);
     const link = document.createElement("a");
     link.href = url;
-    link.download = `spiral-stay-report-${fromDate}-to-${toDate}.csv`;
+    link.download = `spiral-stay-report-${selectedPropertyId}-${fromDate}-to-${toDate}.csv`;
     link.click();
     URL.revokeObjectURL(url);
+  };
+
+  const handleExportPdf = () => {
+    const propLabel =
+      selectedPropertyId === "ALL"
+        ? "All Authorized Properties"
+        : report.properties.find((p) => p.id === selectedPropertyId)?.name || selectedPropertyId;
+
+    downloadTabularPdfReport({
+      title: "Spiral Stay Financial & Property Analytics Report",
+      subtitle: `Scope: ${propLabel} | Period: ${fromDate} to ${toDate}`,
+      filename: `spiral-stay-analytics-${selectedPropertyId}-${fromDate}.pdf`,
+      sections: [
+        {
+          heading: "Financial Summary",
+          rows: [
+            ["Rent Collected", `INR ${report.rentCollected.toLocaleString()}`],
+            ["Outstanding Rent", `INR ${report.outstandingRent.toLocaleString()}`],
+            ["Operating Expenses", `INR ${report.totalExpenses.toLocaleString()}`],
+            ["Net Operating Position", `INR ${report.netOperatingPosition.toLocaleString()}`],
+            ["Late Fees (Collected / Due)", `INR ${report.lateFeesCollected.toLocaleString()} / INR ${report.lateFeesOutstanding.toLocaleString()}`],
+            ["Advance Wallet Liabilities", `INR ${report.advanceWalletLiabilities.toLocaleString()}`],
+            ["Pending NEFT/IMPS Transfers", `${report.pendingBankTransfersCount} (INR ${report.pendingBankTransfersAmount.toLocaleString()})`],
+          ],
+        },
+        {
+          heading: "Payment Method Breakdown",
+          rows: Object.entries(report.methodTotals).map(([m, amt]) => [m, `INR ${amt.toLocaleString()}`]),
+        },
+        {
+          heading: "Multi-Property Comparison",
+          rows: report.propertyComparisons.map((p) => [
+            p.propertyName,
+            `${p.occupancyPct}% occ (${p.occupiedBeds}/${p.totalBeds}) | Rev INR ${p.revenueCollected.toLocaleString()} | Exp INR ${p.expenses.toLocaleString()}`,
+          ]),
+        },
+      ],
+    });
   };
 
   return (
@@ -198,9 +147,12 @@ export const ReportsConsole: React.FC = () => {
           </p>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <Button size="sm" variant="outline" onClick={handleExportCsv} className="h-9 text-xs">
             <Download className="h-3.5 w-3.5 mr-1.5" /> Export CSV
+          </Button>
+          <Button size="sm" variant="outline" onClick={handleExportPdf} className="h-9 text-xs">
+            <FileText className="h-3.5 w-3.5 mr-1.5" /> Export PDF
           </Button>
           <Button size="sm" variant="outline" onClick={() => window.print()} className="h-9 text-xs">
             <Printer className="h-3.5 w-3.5 mr-1.5" /> Print
@@ -208,9 +160,24 @@ export const ReportsConsole: React.FC = () => {
         </div>
       </div>
 
-      {/* Date Range Filters */}
+      {/* Property & Date Range Filters */}
       <Card className="p-4 border-border/60">
-        <div className="flex flex-col sm:flex-row sm:items-end gap-3 text-xs">
+        <div className="flex flex-col md:flex-row md:items-end gap-3 text-xs">
+          <div>
+            <Label className="mb-1 block">Property Filter</Label>
+            <select
+              value={selectedPropertyId}
+              onChange={(e) => setSelectedPropertyId(e.target.value)}
+              className="h-9 px-3 rounded-lg border border-border bg-background text-xs font-medium min-w-[190px]"
+            >
+              <option value="ALL">All Authorized Properties ({report.properties.length})</option>
+              {report.properties.map((p) => (
+                <option key={p.id} value={p.id}>
+                  {p.name}
+                </option>
+              ))}
+            </select>
+          </div>
           <div>
             <Label className="mb-1 block">From Date</Label>
             <Input type="date" value={fromDate} onChange={(e) => setFromDate(e.target.value)} className="h-9" />
@@ -220,37 +187,19 @@ export const ReportsConsole: React.FC = () => {
             <Input type="date" value={toDate} onChange={(e) => setToDate(e.target.value)} className="h-9" />
           </div>
           <div className="flex flex-wrap gap-1.5">
-            <Button
-              size="sm"
-              variant="outline"
-              className="h-9 text-xs"
-              onClick={() => {
-                setFromDate(startOfMonthIso());
-                setToDate(todayIso());
-              }}
-            >
+            <Button size="sm" variant="outline" className="h-9 text-xs" onClick={() => applyPreset("today")}>
+              Today
+            </Button>
+            <Button size="sm" variant="outline" className="h-9 text-xs" onClick={() => applyPreset("week")}>
+              This Week
+            </Button>
+            <Button size="sm" variant="outline" className="h-9 text-xs" onClick={() => applyPreset("month")}>
               This Month
             </Button>
-            <Button
-              size="sm"
-              variant="outline"
-              className="h-9 text-xs"
-              onClick={() => {
-                setFromDate(new Date(Date.now() - 30 * 86400000).toISOString().split("T")[0]);
-                setToDate(todayIso());
-              }}
-            >
-              Last 30 Days
+            <Button size="sm" variant="outline" className="h-9 text-xs" onClick={() => applyPreset("prev_month")}>
+              Previous Month
             </Button>
-            <Button
-              size="sm"
-              variant="outline"
-              className="h-9 text-xs"
-              onClick={() => {
-                setFromDate("2025-01-01");
-                setToDate(todayIso());
-              }}
-            >
+            <Button size="sm" variant="outline" className="h-9 text-xs" onClick={() => applyPreset("all")}>
               All Recorded
             </Button>
           </div>
@@ -288,12 +237,32 @@ export const ReportsConsole: React.FC = () => {
         </Card>
 
         <Card className="p-4 border-border/60">
-          <div className="text-[11px] text-muted-foreground font-semibold">Expenses & Net Cashflow</div>
+          <div className="text-[11px] text-muted-foreground font-semibold">Expenses & Net Operating Position</div>
           <div className="text-2xl font-display font-bold mt-1">
-            ₹{report.netCashflow.toLocaleString()}
+            ₹{report.netOperatingPosition.toLocaleString()}
           </div>
           <div className="text-[11px] text-muted-foreground mt-1">
             Expenses: ₹{report.totalExpenses.toLocaleString()} (Collections − Expenses)
+          </div>
+        </Card>
+
+        <Card className="p-4 border-border/60">
+          <div className="text-[11px] text-muted-foreground font-semibold">Late Fees (Paid / Due)</div>
+          <div className="text-xl font-display font-bold mt-1">
+            ₹{report.lateFeesCollected.toLocaleString()} / ₹{report.lateFeesOutstanding.toLocaleString()}
+          </div>
+          <div className="text-[11px] text-muted-foreground mt-1">
+            Advance Wallet Liabilities: ₹{report.advanceWalletLiabilities.toLocaleString()}
+          </div>
+        </Card>
+
+        <Card className="p-4 border-border/60">
+          <div className="text-[11px] text-muted-foreground font-semibold">Pending NEFT/IMPS</div>
+          <div className="text-xl font-display font-bold text-amber-600 mt-1">
+            {report.pendingBankTransfersCount} (₹{report.pendingBankTransfersAmount.toLocaleString()})
+          </div>
+          <div className="text-[11px] text-muted-foreground mt-1">
+            Awaiting manual accounts verification
           </div>
         </Card>
 
@@ -358,6 +327,63 @@ export const ReportsConsole: React.FC = () => {
           )}
         </CardContent>
       </Card>
+
+      {/* Multi-Property Comparison & Payment Breakdown */}
+      <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
+        <Card className="lg:col-span-2 border-border/60 overflow-hidden">
+          <CardHeader>
+            <CardTitle className="text-sm">Multi-Property Performance Comparison</CardTitle>
+          </CardHeader>
+          <CardContent className="p-0 overflow-x-auto">
+            <Table>
+              <TableHeader>
+                <TableRow>
+                  <TableHead>Property</TableHead>
+                  <TableHead>Occupancy</TableHead>
+                  <TableHead>Vacancies</TableHead>
+                  <TableHead>Revenue</TableHead>
+                  <TableHead>Expenses</TableHead>
+                  <TableHead className="text-right">Collection %</TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {report.propertyComparisons.map((row) => (
+                  <TableRow key={row.propertyId}>
+                    <TableCell className="font-semibold text-xs">{row.propertyName}</TableCell>
+                    <TableCell className="text-xs">
+                      {row.occupancyPct}% ({row.occupiedBeds}/{row.totalBeds})
+                    </TableCell>
+                    <TableCell className="text-xs">{row.vacantBeds}</TableCell>
+                    <TableCell className="text-xs font-mono text-emerald-600">
+                      ₹{row.revenueCollected.toLocaleString()}
+                    </TableCell>
+                    <TableCell className="text-xs font-mono text-rose-600">
+                      ₹{row.expenses.toLocaleString()}
+                    </TableCell>
+                    <TableCell className="text-right text-xs font-mono font-bold">
+                      {row.collectionPerformancePct}%
+                    </TableCell>
+                  </TableRow>
+                ))}
+              </TableBody>
+            </Table>
+          </CardContent>
+        </Card>
+
+        <Card className="border-border/60">
+          <CardHeader>
+            <CardTitle className="text-sm">Payment Method Breakdown</CardTitle>
+          </CardHeader>
+          <CardContent className="space-y-2 text-xs">
+            {Object.entries(report.methodTotals).map(([method, amt]) => (
+              <div key={method} className="flex items-center justify-between py-1.5 border-b border-border/40 last:border-0">
+                <span className="text-muted-foreground font-medium">{method}</span>
+                <span className="font-mono font-bold">₹{amt.toLocaleString()}</span>
+              </div>
+            ))}
+          </CardContent>
+        </Card>
+      </div>
 
       {/* Overdue Ledgers Summary */}
       <Card className="border-border/60 overflow-hidden">

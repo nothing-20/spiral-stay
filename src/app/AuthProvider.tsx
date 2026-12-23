@@ -23,6 +23,7 @@ export interface MockAccountRecord {
   email: string;
   role: UserRole;
   displayName: string;
+  linkedStudentId?: string;
   createdAt: string;
 }
 
@@ -60,6 +61,7 @@ const DEFAULT_MOCK_ACCOUNTS: MockAccountRecord[] = [
     email: 'tenant@hostelos.com',
     role: 'tenant',
     displayName: 'Ramesh Kumar (Resident)',
+    linkedStudentId: 'STU-94821',
     createdAt: '2026-07-01T09:00:00Z',
   },
 ];
@@ -185,7 +187,12 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       if (profile.hostelId) {
         cloudSyncService.setCacheOwner(profile.hostelId, profile.uid);
         if (cloudSyncService.getActiveHostelId() !== profile.hostelId) {
-          cloudSyncService.startRealtimeSync(profile.hostelId, profile.uid, profile.role);
+          cloudSyncService.startRealtimeSync(
+            profile.hostelId,
+            profile.uid,
+            profile.role,
+            profile.linkedStudentId
+          );
         }
       }
       broadcastSessionEvent({
@@ -404,7 +411,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
             cloudSyncService.startRealtimeSync(
               resolvedProfile.hostelId,
               resolvedProfile.uid,
-              resolvedProfile.role
+              resolvedProfile.role,
+              resolvedProfile.linkedStudentId
             );
           }
 

@@ -13,6 +13,7 @@ import {
   runScheduledBillingForHostel,
   runScheduledRemindersForHostel,
 } from "./services/billingSchedulerService";
+import { runScheduledLateFeesForHostel } from "./services/lateFeeSchedulerService";
 
 initializeApp();
 const adminDb = getFirestore();
@@ -459,6 +460,21 @@ export const runScheduledRentReminders = onSchedule(
         await runScheduledRemindersForHostel(dbAdapter, h.id, now);
       } catch (err) {
         console.error(`[REMINDER SCHEDULER] Hostel ${h.id} failed:`, err);
+      }
+    }
+  }
+);
+
+export const runScheduledLateFees = onSchedule(
+  { schedule: "30 2 * * *", timeZone: "Asia/Kolkata" },
+  async () => {
+    const hostelsSnap = await adminDb.collection("hostels").get();
+    const now = new Date();
+    for (const h of hostelsSnap.docs) {
+      try {
+        await runScheduledLateFeesForHostel(dbAdapter, h.id, now);
+      } catch (err) {
+        console.error(`[LATE FEE SCHEDULER] Hostel ${h.id} failed:`, err);
       }
     }
   }

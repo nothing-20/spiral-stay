@@ -26,6 +26,7 @@ import { VisitorConsole } from "../pages/VisitorConsole";
 import { AssetConsole } from "../pages/AssetConsole";
 import { AnnouncementsConsole } from "../pages/AnnouncementsConsole";
 import { VoiceAiComingSoon } from "../pages/VoiceAiComingSoon";
+import { TenantPortal } from "../pages/TenantPortal";
 import { NotFoundPage, UnauthorizedPage } from "../pages/ErrorPage";
 import { ProtectedRoute } from "../components/ProtectedRoute";
 import { useAuth } from "../hooks/useAuth";
@@ -234,6 +235,15 @@ export const router = createBrowserRouter([
   },
 
   // Error fallback paths
+  {
+    element: <ProtectedRoute allowedRoles={["tenant", "customer", "super_admin"]} />,
+    children: [
+      {
+        path: "tenant",
+        element: <TenantPortal />,
+      },
+    ],
+  },
   {
     path: "unauthorized",
     element: <UnauthorizedPage />,

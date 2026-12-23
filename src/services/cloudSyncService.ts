@@ -2,6 +2,8 @@ import {
   collection,
   doc,
   onSnapshot,
+  query,
+  where,
   setDoc,
   deleteDoc,
   writeBatch,
@@ -72,6 +74,10 @@ export const COLLECTION_CACHE_MAP = {
   payrollRecords: "hostelos_db_payroll_records",
   inAppNotifications: "hostelos_db_notifications",
   announcements: "hostelos_db_announcements",
+  bankTransfers: "hostelos_db_bank_transfers",
+  lateFeeCharges: "hostelos_db_late_fee_charges",
+  walletTransactions: "hostelos_db_wallet_transactions",
+  walletRefundRequests: "hostelos_db_wallet_refund_requests",
 } as const;
 
 export type SyncedCollectionName = keyof typeof COLLECTION_CACHE_MAP;
@@ -81,6 +87,8 @@ export const SINGLETON_CACHE_MAP = {
   customizations: "hostelos_customization",
   docTypes: "hostelos_db_dms_types",
   paymentSettings: "hostelos_db_payment_settings",
+  lateFeePolicy: "hostelos_db_late_fee_policy",
+  roleMatrix: "hostelos_db_role_matrix",
 } as const;
 
 export type SingletonName = keyof typeof SINGLETON_CACHE_MAP;
@@ -140,6 +148,12 @@ const NOTIFY_MAP: Partial<Record<SyncedCollectionName | SingletonName, string[]>
   payrollRecords: ["hostelos_event_published"],
   inAppNotifications: ["hostelos_notifications_updated"],
   announcements: ["hostelos_notifications_updated", "hostelos_event_published"],
+  bankTransfers: ["hostelos_payments_updated", "hostelos_event_published"],
+  lateFeeCharges: ["hostelos_payments_updated", "hostelos_event_published"],
+  walletTransactions: ["hostelos_payments_updated", "hostelos_event_published"],
+  walletRefundRequests: ["hostelos_payments_updated"],
+  lateFeePolicy: ["hostelos_payments_updated", "hostelos_settings_updated"],
+  roleMatrix: ["hostelos_settings_updated"],
 };
 
 let activeHostelId: string | null = null;
@@ -256,7 +270,7 @@ export const cloudSyncService = {
     });
   },
 
-  startRealtimeSync(hostelId: string, uid: string, role: string): void {
+  startRealtimeSync(hostelId: string, uid: string, role: string, linkedStudentId?: string): void {
     cloudSyncService.stopRealtimeSync();
     if (cloudSyncService.hasCacheOwnerMismatch(hostelId, uid)) {
       cloudSyncService.clearLocalTenantCache();
@@ -271,6 +285,7 @@ export const cloudSyncService = {
     updateStatus({ syncState: "syncing", lastError: null });
 
     const isStillActiveSession = () => activeHostelId === hostelId && activeActorUid === uid;
+    const isTenantUser = role === "tenant" || role === "customer";
 
     // 1. Hostel root document listener -> maps to hostelos_db_hostels ([hostel])
     const hostelRef = doc(firestore, "hostels", hostelId);
@@ -297,49 +312,123 @@ export const cloudSyncService = {
       )
     );
 
-    // 2. All tenant subcollections
-    const subcollections = (Object.keys(COLLECTION_CACHE_MAP) as SyncedCollectionName[]).filter(
-      (k) => k !== "hostels"
-    );
-
-    for (const colName of subcollections) {
-      const storageKey = COLLECTION_CACHE_MAP[colName];
-      const colRef = collection(firestore, "hostels", hostelId, colName);
-
-      newUnsubs.push(
-        onSnapshot(
-          colRef,
-          (snapshot) => {
+    // 2. Tenant-scoped subcollections vs Staff operational subcollections
+    if (isTenantUser) {
+      if (linkedStudentId) {
+        newUnsubs.push(
+          onSnapshot(doc(firestore, "hostels", hostelId, "students", linkedStudentId), (snap) => {
             if (!isStillActiveSession()) return;
-            const docs = snapshot.docs.map((d) =>
-              stripCloudMeta({ id: d.id, ...d.data() } as Record<string, unknown>)
-            );
-            localStorage.setItem(storageKey, JSON.stringify(docs));
-            dispatchDomainSignals(colName);
-            updateStatus({
-              syncState: typeof navigator !== "undefined" && !navigator.onLine ? "offline" : "synced",
-              lastSyncedAt: new Date().toISOString(),
-              lastError: null,
-            });
-          },
-          (err) => {
-            // Operations users do not read owner-only collections like auditLogs/events/automationLogs
-            if (err.code === "permission-denied" && activeRole !== "owner" && activeRole !== "super_admin") {
-              return;
+            if (snap.exists()) {
+              const stu = stripCloudMeta({ id: snap.id, ...snap.data() } as Record<string, unknown>);
+              localStorage.setItem(COLLECTION_CACHE_MAP.students, JSON.stringify([stu]));
+              dispatchDomainSignals("students");
             }
-            console.error(`[CLOUD SYNC] Listener error for ${colName}:`, err);
-            updateStatus({ syncState: "error", lastError: `${colName}: ${err.message}` });
-          }
-        )
+          })
+        );
+        const tenantOwnedCols: SyncedCollectionName[] = [
+          "invoices",
+          "payments",
+          "transactions",
+          "bankTransfers",
+          "lateFeeCharges",
+          "walletTransactions",
+          "walletRefundRequests",
+          "complaints",
+          "visitors",
+          "mealSubscriptions",
+          "mealParticipation",
+          "documents",
+        ];
+        for (const colName of tenantOwnedCols) {
+          const storageKey = COLLECTION_CACHE_MAP[colName];
+          const q = query(
+            collection(firestore, "hostels", hostelId, colName),
+            where("studentId", "==", linkedStudentId)
+          );
+          newUnsubs.push(
+            onSnapshot(
+              q,
+              (snapshot) => {
+                if (!isStillActiveSession()) return;
+                const docs = snapshot.docs.map((d) =>
+                  stripCloudMeta({ id: d.id, ...d.data() } as Record<string, unknown>)
+                );
+                localStorage.setItem(storageKey, JSON.stringify(docs));
+                dispatchDomainSignals(colName);
+              },
+              () => undefined
+            )
+          );
+        }
+      }
+      const tenantSharedCols: SyncedCollectionName[] = [
+        "mealMenus",
+        "announcements",
+        "inAppNotifications",
+      ];
+      for (const colName of tenantSharedCols) {
+        const storageKey = COLLECTION_CACHE_MAP[colName];
+        newUnsubs.push(
+          onSnapshot(
+            collection(firestore, "hostels", hostelId, colName),
+            (snapshot) => {
+              if (!isStillActiveSession()) return;
+              const docs = snapshot.docs.map((d) =>
+                stripCloudMeta({ id: d.id, ...d.data() } as Record<string, unknown>)
+              );
+              localStorage.setItem(storageKey, JSON.stringify(docs));
+              dispatchDomainSignals(colName);
+            },
+            () => undefined
+          )
+        );
+      }
+    } else {
+      const subcollections = (Object.keys(COLLECTION_CACHE_MAP) as SyncedCollectionName[]).filter(
+        (k) => k !== "hostels"
       );
+
+      for (const colName of subcollections) {
+        const storageKey = COLLECTION_CACHE_MAP[colName];
+        const colRef = collection(firestore, "hostels", hostelId, colName);
+
+        newUnsubs.push(
+          onSnapshot(
+            colRef,
+            (snapshot) => {
+              if (!isStillActiveSession()) return;
+              const docs = snapshot.docs.map((d) =>
+                stripCloudMeta({ id: d.id, ...d.data() } as Record<string, unknown>)
+              );
+              localStorage.setItem(storageKey, JSON.stringify(docs));
+              dispatchDomainSignals(colName);
+              updateStatus({
+                syncState: typeof navigator !== "undefined" && !navigator.onLine ? "offline" : "synced",
+                lastSyncedAt: new Date().toISOString(),
+                lastError: null,
+              });
+            },
+            (err) => {
+              // Operations/staff users do not read owner-only collections like auditLogs/events/automationLogs/payroll
+              if (err.code === "permission-denied" && activeRole !== "owner" && activeRole !== "super_admin") {
+                return;
+              }
+              console.error(`[CLOUD SYNC] Listener error for ${colName}:`, err);
+              updateStatus({ syncState: "error", lastError: `${colName}: ${err.message}` });
+            }
+          )
+        );
+      }
     }
 
-    // 3. Singleton documents (settings/main, customizations/main, settings/docTypes, paymentSettings/main)
+    // 3. Singleton documents
     const singletonPaths: Array<{ name: SingletonName; segments: [string, string] }> = [
       { name: "settings", segments: ["settings", "main"] },
       { name: "customizations", segments: ["customizations", "main"] },
       { name: "docTypes", segments: ["settings", "docTypes"] },
       { name: "paymentSettings", segments: ["paymentSettings", "main"] },
+      { name: "lateFeePolicy", segments: ["settings", "lateFeePolicy"] },
+      { name: "roleMatrix", segments: ["settings", "roleMatrix"] },
     ];
 
     for (const s of singletonPaths) {
@@ -489,7 +578,11 @@ export const cloudSyncService = {
           ? ["customizations", "main"]
           : name === "paymentSettings"
             ? ["paymentSettings", "main"]
-            : ["settings", "docTypes"];
+            : name === "lateFeePolicy"
+              ? ["settings", "lateFeePolicy"]
+              : name === "roleMatrix"
+                ? ["settings", "roleMatrix"]
+                : ["settings", "docTypes"];
 
     updateStatus({
       pendingWrites: statusState.pendingWrites + 1,

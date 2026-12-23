@@ -1,0 +1,119 @@
+# Spiral Stay — Production Deployment, Database & Recovery Guide
+
+## 1. Environment Variables & Secrets Configuration
+
+### Frontend (`.env`, never commit)
+Configured via Vite `import.meta.env`:
+- `VITE_FIREBASE_API_KEY`
+- `VITE_FIREBASE_AUTH_DOMAIN`
+- `VITE_FIREBASE_PROJECT_ID`
+- `VITE_FIREBASE_STORAGE_BUCKET`
+- `VITE_FIREBASE_MESSAGING_SENDER_ID`
+- `VITE_FIREBASE_APP_ID`
+- `VITE_FIREBASE_MEASUREMENT_ID` (optional)
+- `VITE_USE_FIREBASE_EMULATORS` (`"true"` only for local emulator testing)
+- `VITE_FUNCTIONS_BASE_URL` (Cloud Functions HTTPS base URL for public `/pay/:token` checkout)
+
+### Backend Cloud Functions Secrets (`functions/.env.example`)
+Must be provisioned in **Firebase Functions Secrets** (never placed in client `.env` or Firestore documents):
+```bash
+firebase functions:secrets:set RAZORPAY_KEY_ID
+firebase functions:secrets:set RAZORPAY_KEY_SECRET
+firebase functions:secrets:set RAZORPAY_WEBHOOK_SECRET
+firebase functions:secrets:set CASHFREE_APP_ID
+firebase functions:secrets:set CASHFREE_SECRET_KEY
+firebase functions:secrets:set CASHFREE_WEBHOOK_SECRET
+firebase functions:secrets:set REMINDER_WEBHOOK_URL
+firebase functions:secrets:set REMINDER_WEBHOOK_TOKEN
+```
+Additional runtime environment vars in `functions`:
+- `CASHFREE_ENV=sandbox` (`production` only after owner sign-off)
+- `APP_BASE_URL=https://<your-domain>`
+
+---
+
+## 2. Multi-Tenant Firestore & Storage Data Architecture
+
+Root tenant isolation boundary: `hostels/{hostelId}/...`
+Additional top-level collections:
+- `organisations/{orgId}` — Organisation metadata & `propertyIds[]`
+- `users/{uid}` — Role, `hostelId`, `assignedPropertyIds[]`, `linkedStudentId`, `status`
+- `publicPaymentLinks/{token}` — Tokenized student payment view (masked resident name only; zero PII)
+
+Subcollections under `hostels/{hostelId}/`:
+- **Core Operations:** `buildings`, `floors`, `rooms`, `beds` (atomic allocation), `roomOccupancyHistory`
+- **Residents & KYC:** `students`, `documents`
+- **Accounting & Smart Rent:** `ledgers`, `transactions` (immutable), `invoices`, `payments` (gateway verification locked server-side), `paymentOrders`, `paymentLinks`, `paymentCommitments`, `paymentReminders`, `gatewaySettlements`, `webhookEvents`
+- **Phase C Financial Completion:**
+  - `utrRegistry/{utrNormalized}` — Create-only atomic lock preventing duplicate UTR reuse across transfers
+  - `bankTransfers/{id}` — Tenant/staff submitted NEFT/IMPS records (`PendingVerification` -> `Verified`/`Rejected`)
+  - `lateFeeCharges/{LF-invoiceId-cycleKey}` — Idempotent late-fee assessment & reversal history
+  - `walletTransactions/{id}` — Append-only Advance Wallet ledger (`Credit`/`Debit`, reconciled strictly via sum)
+  - `walletRefundRequests/{id}` — Tenant refund requests & Owner/Accountant review state
+  - `settings/lateFeePolicy` — Property due day, grace days, fixed/% rate, frequency, max cap, exemptions
+  - `settings/roleMatrix` — Configurable permission overrides per role (`super_admin` and `org_owner` protected in `firestore.rules`)
+- **Daily Hostel Operations (Phase B):** `visitors`, `mealMenus`, `mealSubscriptions`, `mealParticipation`, `facilityAssets`, `assetMovements`, `recurringExpenses`, `staffAttendance`, `staffLeaves`, `salaryStructures`, `payrollRecords`, `opsTasks`, `notifications`, `announcements`
+- **Governance:** `auditLogs` (append-only), `events`, `expenses`, `inventory`, `complaints`, `staff`, `invites`
+
+### Firebase Storage Security (DPDP)
+All KYC files and bank transfer proofs are stored privately under:
+- `hostels/{hostelId}/documents/Student/{studentId}/{fileName}`
+  - Authorized hostel staff/owners can manage files for their `hostelId`.
+  - Tenants (`role == 'tenant' || role == 'customer'`) can read only their own `linkedStudentId` folder and upload proofs matching `bankProof_*` (max 10 MB, PDF/PNG/JPEG/WEBP).
+  - Unauthenticated reads of student documents are strictly denied.
+
+---
+
+## 3. Financial Workflows & Server Scheduling
+
+### A. Bank Transfer (NEFT / IMPS) Manual Verification
+1. Tenant (via `/tenant`) or Staff submits transfer amount, normalized UTR (`>= 6` chars), date, bank, and optional proof file.
+2. Atomic write reserves `utrRegistry/{utrNormalized}` and creates `bankTransfers/{id}` with `status: "PendingVerification"`, `manualVerificationRequired: true`. Neither ledger nor invoice balance changes yet.
+3. Accountant / Org Admin / Owner matches the UTR against actual bank statements and clicks **Verify** (or **Reject** with reason).
+4. Verification atomically marks `bankTransfers` as `Verified`, posts a cleared `Transaction` + `PaymentRecord` up to invoice `balanceDue`, reconciles the invoice (`Paid` or `Partially Paid`), and credits any overpayment automatically to the tenant's Advance Wallet (`Overpayment Credit`).
+
+### B. Scheduled Monthly Rent & Automatic Late Fees
+- Deployed Cloud Functions (Node.js 20, TypeScript in `functions/`):
+  - `runScheduledRentBilling` (`onSchedule("5 0 1 * *", "Asia/Kolkata")`) — Monthly idempotent invoice generation.
+  - `runScheduledLateFees` (`onSchedule("30 2 * * *", "Asia/Kolkata")`) — Evaluates active overdue invoices against `settings/lateFeePolicy`, respecting `graceDays`, `exemptStudentIds`, `exemptPeriods`, `maxCapPerPeriod`, and deterministic IDs (`LF-{invoiceId}-{cycleKey}`).
+  - `runScheduledRentReminders` (`onSchedule("0 10 * * *", "Asia/Kolkata")`) — Respects opt-out flags and configured messaging relay webhook.
+- Blaze Plan is required in Firebase Console to deploy Cloud Functions v2 & Cloud Scheduler jobs.
+
+### C. Tenant Portal Configuration
+- Create or provision a Firebase Auth account for the resident, set `users/{uid}` with `role: "tenant"`, `hostelId: "<hostelId>"`, `linkedStudentId: "<studentId>"`, and `status: "active"`.
+- On sign-in, `/tenant` automatically syncs only that resident's scoped invoices, payments, bank transfers, late fee charges, wallet entries, complaints, visitors, meal menus, and announcements.
+
+---
+
+## 4. Deploying Rules, Indexes & Functions
+Run after verifying `npm run lint`, `npx tsc -b --noEmit`, `npm test`, `npm run test:emulators`, and `npm run build`:
+```bash
+firebase use <production-project-id>
+firebase deploy --only firestore:rules,firestore:indexes,storage
+Push-Location functions; npm run build; Pop-Location
+firebase deploy --only functions
+firebase deploy --only hosting
+```
+
+---
+
+## 5. Backup, Export & Disaster Recovery
+
+1. **Automated Firestore Managed Exports (Recommended for Production):**
+   Enable scheduled daily exports in GCP / Firebase Console to a locked GCS bucket (`gcloud firestore export gs://<backup-bucket>/daily`).
+2. **In-App Tenant Backup (`backupService.exportBackup`):**
+   Available to Owners in System Settings -> Cloud & Data Recovery. Exports structured JSON across property, resident, finance, Phase B daily ops, and Phase C bank transfer/late fee/wallet/settings collections.
+   - **Important:** Binary files stored in Firebase Storage (`hostels/{hostelId}/documents/...`) are **not** embedded inside JSON exports; enable Cloud Storage Object Versioning / Coldline replication on the Firebase Storage bucket separately.
+3. **Append-Only Collection Restore Rules:**
+   Immutable financial/audit logs (`transactions`, `auditLogs`, `walletTransactions`, `lateFeeCharges`, `bankTransfers`, `payrollRecords`, `assetMovements`, `roomOccupancyHistory`) are restored additively (existing IDs are never overwritten; rollback checkpoints preserve pre-restore state).
+4. **Legacy Data Migration Backfill:**
+   Older `invoices` or `students` documents lacking `propertyId` fall back to the hostel's primary `hostelId` automatically in `analyticsHelper` and `invoiceService`, requiring no destructive schema rewrite.
+
+---
+
+## 6. External Credentials & Manual Steps Still Required for Live Go-Live
+1. Firebase production project creation + Blaze plan upgrade (for Cloud Functions & Scheduler).
+2. Setting `VITE_FIREBASE_*` and `VITE_FUNCTIONS_BASE_URL` in production hosting CI/CD.
+3. Provisioning live Razorpay or Cashfree keys & webhook URLs in Firebase Functions Secrets + Gateway Dashboards.
+4. Configuring WhatsApp/SMS/Email relay (`REMINDER_WEBHOOK_URL`) if external automated notifications are desired.
+5. Provisioning Cloud Storage lifecycle versioning for uploaded KYC & bank-proof files.

@@ -63,6 +63,8 @@ export const Login: React.FC = () => {
           email: matched.email,
           role: matched.role,
           displayName: matched.displayName,
+          linkedStudentId: matched.linkedStudentId,
+          hostelId: "H-101",
           createdAt: matched.createdAt,
         };
 

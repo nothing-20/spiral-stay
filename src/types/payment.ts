@@ -148,6 +148,8 @@ export type CollectionMethod =
 export type PaymentVerificationSource =
   | "manual_cash"
   | "manual_upi_verified"
+  | "manual_bank_transfer"
+  | "wallet_advance"
   | "gateway_webhook";
 
 export type VerifiedPaymentStatus =

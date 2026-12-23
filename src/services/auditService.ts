@@ -53,7 +53,18 @@ export type AuditAction =
   | "AttendanceMarked"
   | "PayrollDisbursed"
   | "TaskUpdated"
-  | "AnnouncementPublished";
+  | "AnnouncementPublished"
+  | "BankTransferSubmitted"
+  | "BankTransferVerified"
+  | "BankTransferRejected"
+  | "LateFeeCharged"
+  | "LateFeeReversed"
+  | "WalletDeposited"
+  | "WalletAppliedToRent"
+  | "WalletAdjusted"
+  | "WalletRefundApproved"
+  | "RoleMatrixUpdated"
+  | "ReceiptGenerated";
 
 export interface AuditLogEntry {
   id: string;
@@ -74,7 +85,9 @@ export interface AuditLogEntry {
     | "meals"
     | "assets"
     | "payroll"
-    | "notifications";
+    | "notifications"
+    | "wallet"
+    | "rbac";
   entityId: string;
   summary: string;
   actorUid: string;
