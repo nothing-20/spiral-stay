@@ -9,6 +9,8 @@ import { supportService } from "../src/services/supportService";
 import { organisationService } from "../src/services/organisationService";
 import { propertyService } from "../src/services/propertyService";
 import { staffService } from "../src/services/staffService";
+import { cloudSyncService, SAAS_CACHE_KEYS } from "../src/services/cloudSyncService";
+import { navigationItems } from "../src/constants/navigation";
 import {
   enforceOrgEntitlementServer,
   processSaasWebhook,
@@ -450,4 +452,20 @@ test("Phase E: Customer Support Tickets isolation & Super Admin internal-notes s
 
   const adminTickets = supportService.getAllTicketsForSuperAdmin("super_admin");
   assert.equal(adminTickets[0].messages.some((m) => m.isInternalNote), true);
+});
+
+test("Complete Readiness: clearLocalTenantCache purges SaaS org/billing/support caches and Tasks nav aligns", () => {
+  localStorage.clear();
+  for (const key of Object.values(SAAS_CACHE_KEYS)) {
+    localStorage.setItem(key, JSON.stringify([{ leaked: true }]));
+  }
+  cloudSyncService.clearLocalTenantCache();
+  for (const key of Object.values(SAAS_CACHE_KEYS)) {
+    assert.equal(localStorage.getItem(key), null, `Expected SaaS cache key '${key}' to be purged`);
+  }
+
+  const tasksNav = navigationItems.find((item) => item.path === "/dashboard/operations/tasks");
+  assert.ok(tasksNav, "Tasks & Audits navigation item must exist");
+  assert.ok(tasksNav.roles.includes("receptionist"), "Receptionist can open /dashboard/operations/tasks");
+  assert.ok(tasksNav.roles.includes("org_owner"), "Owner can open /dashboard/operations/tasks");
 });

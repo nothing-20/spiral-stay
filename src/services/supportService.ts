@@ -1,4 +1,4 @@
-import { doc, setDoc } from "firebase/firestore";
+import { collection, doc, getDocs, orderBy, query, setDoc } from "firebase/firestore";
 import { db, isFirebaseConfigured } from "../firebase/config";
 import {
   ContactInquiry,
@@ -55,6 +55,34 @@ export const supportService = {
       .filter((t) => t.organisationId === organisationId)
       .map((t) => sanitizeTicketForRole(t, viewerRole))
       .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+  },
+
+  async fetchInternalNotesForTicket(
+    ticketId: string,
+    actorRole?: UserRole | string | null
+  ): Promise<SupportTicketMessage[]> {
+    assertSuperAdmin(actorRole, "read internal support notes");
+    if (!isFirebaseConfigured || !db) return [];
+    const snap = await getDocs(
+      query(collection(db, "supportTickets", ticketId, "internalNotes"), orderBy("createdAt", "asc"))
+    );
+    if (snap.empty) return [];
+    const notes = snap.docs.map((d) => ({
+      ...(d.data() as SupportTicketMessage),
+      id: d.id,
+      isInternalNote: true,
+    }));
+    const tickets = readList<SupportTicket>(TICKETS_KEY);
+    const updated = tickets.map((t) => {
+      if (t.id !== ticketId) return t;
+      const existingIds = new Set(t.messages.map((m) => m.id));
+      const merged = [...t.messages, ...notes.filter((n) => !existingIds.has(n.id))].sort((a, b) =>
+        a.createdAt.localeCompare(b.createdAt)
+      );
+      return { ...t, messages: merged };
+    });
+    writeList(TICKETS_KEY, updated);
+    return notes;
   },
 
   async createTicket(input: {

@@ -1,12 +1,13 @@
 import { doc, setDoc } from "firebase/firestore";
-import { db, isFirebaseConfigured } from "../firebase/config";
+import { httpsCallable } from "firebase/functions";
+import { db, functions, isFirebaseConfigured } from "../firebase/config";
 import {
   OrgSubscription,
   SaasBillingInterval,
   SaasSubscriptionInvoice,
 } from "../types/saas";
-import { UserRole } from "../types/user";
-import { stripUndefinedDeep } from "./cloudSyncService";
+import { normalizeCanonicalRole, UserRole } from "../types/user";
+import { cloudSyncService, stripUndefinedDeep } from "./cloudSyncService";
 import { auditService } from "./auditService";
 import { assertSuperAdmin, saasPlanService } from "./saasPlanService";
 import { eventBus } from "./eventBus";
@@ -151,6 +152,7 @@ export const saasSubscriptionService = {
     gatewayProvider?: "razorpay" | "cashfree";
     gatewayOrderId?: string;
     idempotencyKey?: string;
+    actorRole?: UserRole | string;
   }): Promise<SaasSubscriptionInvoice> {
     const sub = saasSubscriptionService.getOrgSubscription(input.organisationId);
     if (!sub) throw new Error("Organization subscription not found.");
@@ -196,7 +198,87 @@ export const saasSubscriptionService = {
     };
 
     writeList(SAAS_INVOICES_KEY, [inv, ...readList<SaasSubscriptionInvoice>(SAAS_INVOICES_KEY)]);
+    if (isFirebaseConfigured && db && normalizeCanonicalRole(input.actorRole) === "super_admin") {
+      await setDoc(doc(db, "saasInvoices", inv.id), stripUndefinedDeep({ ...inv }), { merge: true });
+    }
     return inv;
+  },
+
+  async createCloudUpgradeOrder(input: {
+    organisationId: string;
+    planId: string;
+    billingInterval: SaasBillingInterval;
+    provider?: "razorpay" | "cashfree";
+  }): Promise<{
+    invoiceId: string;
+    amount: number;
+    currency: "INR";
+    gatewayOrderId: string;
+    provider: "razorpay" | "cashfree";
+  }> {
+    if (!cloudSyncService.isCloudEnabled() || !functions) {
+      throw new Error("Cloud billing order requires an authenticated Firebase session and Cloud Functions.");
+    }
+    const sub = saasSubscriptionService.getOrgSubscription(input.organisationId);
+    const plan = saasPlanService.getPlan(input.planId);
+    if (!sub || !plan || !plan.isAvailable) {
+      throw new Error("Selected plan or organization subscription is unavailable.");
+    }
+
+    const callable = httpsCallable<
+      {
+        organisationId: string;
+        planId: string;
+        billingInterval: SaasBillingInterval;
+        provider: "razorpay" | "cashfree";
+      },
+      {
+        invoiceId: string;
+        amount: number;
+        currency: "INR";
+        order: { gatewayOrderId: string; provider: "razorpay" | "cashfree" };
+      }
+    >(functions, "createSaasOrder");
+
+    const provider = input.provider === "cashfree" ? "cashfree" : "razorpay";
+    const resp = await callable({
+      organisationId: input.organisationId,
+      planId: input.planId,
+      billingInterval: input.billingInterval,
+      provider,
+    });
+    const data = resp.data;
+    const now = new Date().toISOString();
+    const durationDays = input.billingInterval === "annual" ? 365 : 30;
+    const localInv: SaasSubscriptionInvoice = {
+      id: data.invoiceId,
+      invoiceNumber: data.invoiceId,
+      organisationId: sub.organisationId,
+      organisationName: sub.organisationName,
+      subscriptionId: sub.id,
+      planId: plan.id,
+      planName: plan.name,
+      billingInterval: input.billingInterval,
+      amount: Number(data.amount || 0),
+      currency: "INR",
+      status: "Pending",
+      gatewayProvider: data.order?.provider || provider,
+      gatewayOrderId: data.order?.gatewayOrderId || "",
+      periodStart: now,
+      periodEnd: addDaysIso(now, durationDays),
+      createdAt: now,
+    };
+    const existing = readList<SaasSubscriptionInvoice>(SAAS_INVOICES_KEY).filter(
+      (i) => i.id !== localInv.id
+    );
+    writeList(SAAS_INVOICES_KEY, [localInv, ...existing]);
+    return {
+      invoiceId: data.invoiceId,
+      amount: Number(data.amount || 0),
+      currency: "INR",
+      gatewayOrderId: data.order?.gatewayOrderId || "",
+      provider: data.order?.provider || provider,
+    };
   },
 
   /**
@@ -271,6 +353,9 @@ export const saasSubscriptionService = {
 
     if (isFirebaseConfigured && db) {
       await setDoc(doc(db, "orgSubscriptions", nextSub.id), stripUndefinedDeep({ ...nextSub }), { merge: true });
+      if (!input.verifiedByWebhook) {
+        await setDoc(doc(db, "saasInvoices", paidInv.id), stripUndefinedDeep({ ...paidInv }), { merge: true });
+      }
     }
 
     auditService.recordAudit({
@@ -510,6 +595,9 @@ export const saasSubscriptionService = {
       SAAS_INVOICES_KEY,
       invoices.map((i) => (i.id === invoiceId ? updated : i))
     );
+    if (isFirebaseConfigured && db) {
+      await setDoc(doc(db, "saasInvoices", updated.id), stripUndefinedDeep({ ...updated }), { merge: true });
+    }
     saasPlanService.recordPlatformAudit({
       action: "SaasInvoiceRefunded",
       actorUid,

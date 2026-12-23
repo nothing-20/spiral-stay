@@ -1,4 +1,4 @@
-import { doc, setDoc } from "firebase/firestore";
+import { arrayUnion, doc, setDoc, updateDoc } from "firebase/firestore";
 import { db, isFirebaseConfigured } from "../firebase/config";
 import { Organisation, Hostel, PropertyCategory, PropertyGenderPolicy } from "../types/property";
 import { UserProfile, normalizeCanonicalRole } from "../types/user";
@@ -76,7 +76,23 @@ export const organisationService = {
       const found = orgs.find((o) => o.id === orgId);
       if (found) return found;
     }
-    return orgs[0] || SEED_ORGANISATION;
+    if (orgs[0]) return orgs[0];
+    if (cloudSyncService.isCloudEnabled()) {
+      return {
+        id: orgId || user?.hostelId || "ORG-PENDING",
+        name: user?.hostelName || "My Organization",
+        ownerUid: user?.uid || "",
+        ownerName: user?.displayName || user?.email || "Owner",
+        email: user?.email || "",
+        defaultCurrency: "INR",
+        defaultLanguage: "en",
+        propertyIds: user?.hostelId ? [user.hostelId] : [],
+        dpdpRetentionDays: 1095,
+        createdAt: "",
+        updatedAt: "",
+      };
+    }
+    return SEED_ORGANISATION;
   },
 
   async saveOrganisation(
@@ -177,6 +193,11 @@ export const organisationService = {
 
     if (isFirebaseConfigured && db && cloudSyncService.isCloudEnabled()) {
       await setDoc(doc(db, "hostels", id), stripUndefinedDeep({ ...newProperty, id, ownerUid: actorUid }));
+      if (actorUid && !actorUid.startsWith("local-")) {
+        await updateDoc(doc(db, "users", actorUid), {
+          assignedPropertyIds: arrayUnion(id),
+        }).catch(() => undefined);
+      }
     }
 
     auditService.recordAudit({

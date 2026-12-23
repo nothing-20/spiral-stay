@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from "react";
 import { useParams } from "react-router-dom";
 import { paymentGatewayService } from "../services/paymentGatewayService";
-import { cloudSyncService } from "../services/cloudSyncService";
+import { isFirebaseConfigured } from "../firebase/config";
 import { Button } from "../components/ui/Button";
 import { Card, CardContent } from "../components/ui/Card";
 import {
@@ -57,7 +57,7 @@ export const PublicPaymentPage: React.FC = () => {
     setCheckoutError(null);
     try {
       const fnBase = (import.meta.env.VITE_FUNCTIONS_BASE_URL || "").trim().replace(/\/+$/, "");
-      if (cloudSyncService.isCloudEnabled()) {
+      if (isFirebaseConfigured) {
         if (!fnBase) {
           throw new Error(
             "Online gateway checkout requires Cloud Functions deployment and VITE_FUNCTIONS_BASE_URL configuration."
@@ -319,7 +319,7 @@ export const PublicPaymentPage: React.FC = () => {
                   )}
 
                   {activeOrder && (
-                    <div className="p-3 rounded-xl bg-amber-500/10 border border-amber-500/30 space-y-1.5 text-[11px]">
+                    <div className="p-3 rounded-xl bg-amber-500/10 border border-amber-500/30 space-y-2 text-[11px]">
                       <div className="flex items-center justify-between font-bold text-amber-900 dark:text-amber-300">
                         <span>Sandbox Order Created</span>
                         <span className="font-mono">{activeOrder.gatewayOrderId}</span>
@@ -327,6 +327,17 @@ export const PublicPaymentPage: React.FC = () => {
                       <p className="text-muted-foreground leading-relaxed">
                         Payment order created for verified amount <strong>₹{activeOrder.amount.toLocaleString()} INR</strong>. Invoice status updates automatically only after the backend gateway webhook confirms cryptographic payment signature.
                       </p>
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        className="h-8 text-[11px] font-semibold"
+                        onClick={async () => {
+                          const refreshed = await paymentGatewayService.getPublicPaymentLinkView(token);
+                          if (refreshed) setLinkView(refreshed);
+                        }}
+                      >
+                        Check Payment Status
+                      </Button>
                     </div>
                   )}
                 </div>

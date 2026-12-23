@@ -1,6 +1,8 @@
 import {
   collection,
   doc,
+  getDoc,
+  getDocs,
   limit,
   onSnapshot,
   orderBy,
@@ -13,6 +15,7 @@ import {
   Unsubscribe,
 } from "firebase/firestore";
 import { auth, db, isFirebaseConfigured } from "../firebase/config";
+import { normalizeCanonicalRole } from "../types/user";
 
 export type SyncState = "mock" | "idle" | "syncing" | "synced" | "offline" | "error";
 
@@ -93,6 +96,18 @@ export const SINGLETON_CACHE_MAP = {
   roleMatrix: "hostelos_db_role_matrix",
 } as const;
 
+export const SAAS_CACHE_KEYS = {
+  organisations: "hostelos_db_organisations",
+  activeOrganisationId: "hostelos_active_org_id",
+  platformPlans: "hostelos_saas_plans",
+  platformConfig: "hostelos_platform_config",
+  platformAuditLogs: "hostelos_platform_audit_logs",
+  orgSubscriptions: "hostelos_saas_subscriptions",
+  saasInvoices: "hostelos_saas_invoices",
+  processedSaasPayments: "hostelos_saas_processed_payments",
+  supportTickets: "hostelos_saas_support_tickets",
+} as const;
+
 export type SingletonName = keyof typeof SINGLETON_CACHE_MAP;
 
 export function stripUndefinedDeep<T>(value: T): T {
@@ -160,7 +175,6 @@ const NOTIFY_MAP: Partial<Record<SyncedCollectionName | SingletonName, string[]>
 
 let activeHostelId: string | null = null;
 let activeActorUid: string | null = null;
-let activeRole: string | null = null;
 let unsubscribers: Unsubscribe[] = [];
 let statusState: CloudSyncStatus = {
   mode: isFirebaseConfigured ? "cloud" : "mock",
@@ -190,6 +204,28 @@ function dispatchDomainSignals(key: SyncedCollectionName | SingletonName): void 
     window.dispatchEvent(new Event(evtName));
   }
   window.dispatchEvent(new Event("hostelos_cloud_synced"));
+}
+
+function dispatchSaasSignals(): void {
+  if (typeof window === "undefined") return;
+  window.dispatchEvent(new Event("hostelos_saas_updated"));
+  window.dispatchEvent(new Event("hostelos_cloud_synced"));
+}
+
+function mergeHostelIntoCache(cleanHostel: Record<string, unknown>): void {
+  try {
+    const raw = localStorage.getItem(COLLECTION_CACHE_MAP.hostels);
+    const parsed = raw ? (JSON.parse(raw) as Array<Record<string, unknown>>) : [];
+    const list = Array.isArray(parsed) ? parsed : [];
+    const idx = list.findIndex((item) => item.id === cleanHostel.id);
+    const next =
+      idx >= 0
+        ? list.map((item, i) => (i === idx ? cleanHostel : item))
+        : [...list, cleanHostel];
+    localStorage.setItem(COLLECTION_CACHE_MAP.hostels, JSON.stringify(next));
+  } catch {
+    localStorage.setItem(COLLECTION_CACHE_MAP.hostels, JSON.stringify([cleanHostel]));
+  }
 }
 
 function stripCloudMeta<T extends Record<string, unknown>>(docData: T): T {
@@ -254,10 +290,9 @@ export const cloudSyncService = {
     return owner.hostelId !== hostelId || owner.uid !== uid;
   },
 
-  setSessionContext(hostelId: string | null, uid: string | null, role: string | null): void {
+  setSessionContext(hostelId: string | null, uid: string | null, _role: string | null): void {
     activeHostelId = hostelId;
     activeActorUid = uid;
-    activeRole = role;
     updateStatus({
       mode: isFirebaseConfigured ? "cloud" : "mock",
       hostelId,
@@ -272,7 +307,28 @@ export const cloudSyncService = {
     });
   },
 
-  startRealtimeSync(hostelId: string, uid: string, role: string, linkedStudentId?: string): void {
+  async syncPublicPlans(): Promise<void> {
+    if (!isFirebaseConfigured || !db) return;
+    try {
+      const snap = await getDocs(collection(db, "platformPlans"));
+      if (snap.empty) return;
+      const plans = snap.docs
+        .map((d) => stripCloudMeta({ id: d.id, ...d.data() } as Record<string, unknown>))
+        .sort((a, b) => Number(a.sortOrder || 0) - Number(b.sortOrder || 0));
+      localStorage.setItem(SAAS_CACHE_KEYS.platformPlans, JSON.stringify(plans));
+      dispatchSaasSignals();
+    } catch {
+      // Keep default/cached plans if offline or rules disallow
+    }
+  },
+
+  startRealtimeSync(
+    hostelId: string,
+    uid: string,
+    role: string,
+    linkedStudentId?: string,
+    organisationId?: string
+  ): void {
     cloudSyncService.stopRealtimeSync();
     if (cloudSyncService.hasCacheOwnerMismatch(hostelId, uid)) {
       cloudSyncService.clearLocalTenantCache();
@@ -287,9 +343,251 @@ export const cloudSyncService = {
     updateStatus({ syncState: "syncing", lastError: null });
 
     const isStillActiveSession = () => activeHostelId === hostelId && activeActorUid === uid;
-    const isTenantUser = role === "tenant" || role === "customer";
+    const canonicalRole = normalizeCanonicalRole(role);
+    const isTenantUser = canonicalRole === "tenant";
+    const isSuperAdmin = canonicalRole === "super_admin";
 
-    // 1. Hostel root document listener -> maps to hostelos_db_hostels ([hostel])
+    // Public/authenticated catalog: platform plans
+    newUnsubs.push(
+      onSnapshot(
+        collection(firestore, "platformPlans"),
+        (snapshot) => {
+          if (!isStillActiveSession() || snapshot.empty) return;
+          const plans = snapshot.docs
+            .map((d) => stripCloudMeta({ id: d.id, ...d.data() } as Record<string, unknown>))
+            .sort((a, b) => Number(a.sortOrder || 0) - Number(b.sortOrder || 0));
+          localStorage.setItem(SAAS_CACHE_KEYS.platformPlans, JSON.stringify(plans));
+          dispatchSaasSignals();
+        },
+        () => undefined
+      )
+    );
+
+    let attachedOrgId: string | null = null;
+    const attachOrgScopeListeners = (resolvedOrgId: string) => {
+      if (!resolvedOrgId || attachedOrgId === resolvedOrgId || isSuperAdmin) return;
+      attachedOrgId = resolvedOrgId;
+      localStorage.setItem(SAAS_CACHE_KEYS.activeOrganisationId, resolvedOrgId);
+
+      // Organization profile + authorized properties
+      const orgUnsub = onSnapshot(
+        doc(firestore, "organisations", resolvedOrgId),
+        (snap) => {
+          if (!isStillActiveSession() || !snap.exists()) return;
+          const orgData = stripCloudMeta({ id: snap.id, ...snap.data() } as Record<string, unknown>);
+          localStorage.setItem(SAAS_CACHE_KEYS.organisations, JSON.stringify([orgData]));
+          localStorage.setItem(SAAS_CACHE_KEYS.activeOrganisationId, resolvedOrgId);
+          dispatchSaasSignals();
+
+          if (
+            ["org_owner", "org_admin"].includes(canonicalRole) &&
+            Array.isArray(orgData.propertyIds)
+          ) {
+            const propIds = (orgData.propertyIds as unknown[])
+              .filter((p): p is string => typeof p === "string" && p.trim().length > 0 && p !== hostelId)
+              .slice(0, 50);
+            for (const propId of propIds) {
+              void getDoc(doc(firestore, "hostels", propId))
+                .then((propSnap) => {
+                  if (!isStillActiveSession() || !propSnap.exists()) return;
+                  mergeHostelIntoCache(
+                    stripCloudMeta({ id: propSnap.id, ...propSnap.data() } as Record<string, unknown>)
+                  );
+                  dispatchDomainSignals("hostels");
+                })
+                .catch(() => undefined);
+            }
+          }
+        },
+        () => undefined
+      );
+      newUnsubs.push(orgUnsub);
+
+      if (["org_owner", "org_admin"].includes(canonicalRole)) {
+        const subUnsub = onSnapshot(
+          doc(firestore, "orgSubscriptions", resolvedOrgId),
+          (snap) => {
+            if (!isStillActiveSession() || !snap.exists()) return;
+            const subData = stripCloudMeta({ id: snap.id, ...snap.data() } as Record<string, unknown>);
+            localStorage.setItem(SAAS_CACHE_KEYS.orgSubscriptions, JSON.stringify([subData]));
+            dispatchSaasSignals();
+          },
+          () => undefined
+        );
+        newUnsubs.push(subUnsub);
+      }
+
+      if (["org_owner", "org_admin", "accountant"].includes(canonicalRole)) {
+        const invUnsub = onSnapshot(
+          query(
+            collection(firestore, "saasInvoices"),
+            where("organisationId", "==", resolvedOrgId)
+          ),
+          (snapshot) => {
+            if (!isStillActiveSession()) return;
+            const docs = snapshot.docs.map((d) =>
+              stripCloudMeta({ id: d.id, ...d.data() } as Record<string, unknown>)
+            );
+            localStorage.setItem(SAAS_CACHE_KEYS.saasInvoices, JSON.stringify(docs));
+            dispatchSaasSignals();
+          },
+          () => undefined
+        );
+        newUnsubs.push(invUnsub);
+      }
+
+      if (!isTenantUser) {
+        const tktUnsub = onSnapshot(
+          query(
+            collection(firestore, "supportTickets"),
+            where("organisationId", "==", resolvedOrgId)
+          ),
+          (snapshot) => {
+            if (!isStillActiveSession()) return;
+            const docs = snapshot.docs.map((d) =>
+              stripCloudMeta({ id: d.id, ...d.data() } as Record<string, unknown>)
+            );
+            localStorage.setItem(SAAS_CACHE_KEYS.supportTickets, JSON.stringify(docs));
+            dispatchSaasSignals();
+          },
+          () => undefined
+        );
+        newUnsubs.push(tktUnsub);
+      }
+
+      updateStatus({ activeListeners: unsubscribers.length + newUnsubs.length });
+    };
+
+    if (isSuperAdmin) {
+      newUnsubs.push(
+        onSnapshot(
+          doc(firestore, "platformConfig", "main"),
+          (snap) => {
+            if (!isStillActiveSession() || !snap.exists()) return;
+            const cfg = stripCloudMeta({ ...snap.data() } as Record<string, unknown>);
+            localStorage.setItem(SAAS_CACHE_KEYS.platformConfig, JSON.stringify(cfg));
+            dispatchSaasSignals();
+          },
+          () => undefined
+        ),
+        onSnapshot(
+          query(
+            collection(firestore, "platformAuditLogs"),
+            orderBy("timestamp", "desc"),
+            limit(200)
+          ),
+          (snapshot) => {
+            if (!isStillActiveSession()) return;
+            const logs = snapshot.docs.map((d) =>
+              stripCloudMeta({ id: d.id, ...d.data() } as Record<string, unknown>)
+            );
+            localStorage.setItem(SAAS_CACHE_KEYS.platformAuditLogs, JSON.stringify(logs));
+            dispatchSaasSignals();
+          },
+          () => undefined
+        ),
+        onSnapshot(
+          collection(firestore, "organisations"),
+          (snapshot) => {
+            if (!isStillActiveSession()) return;
+            const orgs = snapshot.docs.map((d) =>
+              stripCloudMeta({ id: d.id, ...d.data() } as Record<string, unknown>)
+            );
+            localStorage.setItem(SAAS_CACHE_KEYS.organisations, JSON.stringify(orgs));
+            dispatchSaasSignals();
+            updateStatus({
+              syncState: typeof navigator !== "undefined" && !navigator.onLine ? "offline" : "synced",
+              lastSyncedAt: new Date().toISOString(),
+              lastError: null,
+            });
+          },
+          (err) => {
+            console.error("[CLOUD SYNC] Organisations listener error:", err);
+          }
+        ),
+        onSnapshot(
+          collection(firestore, "orgSubscriptions"),
+          (snapshot) => {
+            if (!isStillActiveSession()) return;
+            const subs = snapshot.docs.map((d) =>
+              stripCloudMeta({ id: d.id, ...d.data() } as Record<string, unknown>)
+            );
+            localStorage.setItem(SAAS_CACHE_KEYS.orgSubscriptions, JSON.stringify(subs));
+            dispatchSaasSignals();
+          },
+          () => undefined
+        ),
+        onSnapshot(
+          collection(firestore, "saasInvoices"),
+          (snapshot) => {
+            if (!isStillActiveSession()) return;
+            const invs = snapshot.docs.map((d) =>
+              stripCloudMeta({ id: d.id, ...d.data() } as Record<string, unknown>)
+            );
+            localStorage.setItem(SAAS_CACHE_KEYS.saasInvoices, JSON.stringify(invs));
+            dispatchSaasSignals();
+          },
+          () => undefined
+        ),
+        onSnapshot(
+          collection(firestore, "supportTickets"),
+          (snapshot) => {
+            if (!isStillActiveSession()) return;
+            let prevTickets: Array<Record<string, unknown>>;
+            try {
+              const raw = localStorage.getItem(SAAS_CACHE_KEYS.supportTickets);
+              prevTickets = raw ? (JSON.parse(raw) as Array<Record<string, unknown>>) : [];
+            } catch {
+              prevTickets = [];
+            }
+            const internalById = new Map<string, Array<Record<string, unknown>>>();
+            for (const prev of prevTickets) {
+              if (typeof prev.id === "string" && Array.isArray(prev.messages)) {
+                const priv = (prev.messages as Array<Record<string, unknown>>).filter(
+                  (m) => m.isInternalNote === true
+                );
+                if (priv.length > 0) internalById.set(prev.id, priv);
+              }
+            }
+            const nextTickets = snapshot.docs.map((d) => {
+              const clean = stripCloudMeta({ id: d.id, ...d.data() } as Record<string, unknown>);
+              const priv = internalById.get(d.id);
+              if (priv && Array.isArray(clean.messages)) {
+                const existingIds = new Set(
+                  (clean.messages as Array<Record<string, unknown>>).map((m) => String(m.id || ""))
+                );
+                const merged = [
+                  ...(clean.messages as Array<Record<string, unknown>>),
+                  ...priv.filter((m) => !existingIds.has(String(m.id || ""))),
+                ].sort((a, b) =>
+                  String(a.createdAt || "").localeCompare(String(b.createdAt || ""))
+                );
+                return { ...clean, messages: merged };
+              }
+              return clean;
+            });
+            localStorage.setItem(SAAS_CACHE_KEYS.supportTickets, JSON.stringify(nextTickets));
+            dispatchSaasSignals();
+          },
+          () => undefined
+        )
+      );
+    } else if (organisationId) {
+      attachOrgScopeListeners(organisationId);
+    }
+
+    if (isSuperAdmin && hostelId === "PLATFORM_ROOT") {
+      unsubscribers = newUnsubs;
+      updateStatus({
+        syncState: typeof navigator !== "undefined" && !navigator.onLine ? "offline" : "synced",
+        activeListeners: newUnsubs.length,
+        lastSyncedAt: new Date().toISOString(),
+        lastError: null,
+      });
+      return;
+    }
+
+    // 1. Hostel root document listener -> merges into hostelos_db_hostels
     const hostelRef = doc(firestore, "hostels", hostelId);
     newUnsubs.push(
       onSnapshot(
@@ -298,8 +596,15 @@ export const cloudSyncService = {
           if (!isStillActiveSession()) return;
           if (snap.exists()) {
             const clean = stripCloudMeta(snap.data() as Record<string, unknown>);
-            localStorage.setItem(COLLECTION_CACHE_MAP.hostels, JSON.stringify([clean]));
+            mergeHostelIntoCache(clean);
             dispatchDomainSignals("hostels");
+            if (
+              !isSuperAdmin &&
+              typeof clean.organisationId === "string" &&
+              clean.organisationId.trim()
+            ) {
+              attachOrgScopeListeners(clean.organisationId.trim());
+            }
           }
           updateStatus({
             syncState: typeof navigator !== "undefined" && !navigator.onLine ? "offline" : "synced",
@@ -422,7 +727,10 @@ export const cloudSyncService = {
             },
             (err) => {
               // Operations/staff users do not read owner-only collections like auditLogs/events/automationLogs/payroll
-              if (err.code === "permission-denied" && activeRole !== "owner" && activeRole !== "super_admin") {
+              if (
+                err.code === "permission-denied" &&
+                !["org_owner", "org_admin", "super_admin"].includes(canonicalRole)
+              ) {
                 return;
               }
               console.error(`[CLOUD SYNC] Listener error for ${colName}:`, err);
@@ -472,8 +780,8 @@ export const cloudSyncService = {
       );
     }
 
-    unsubscribers = newUnsubs;
-    updateStatus({ activeListeners: newUnsubs.length });
+    unsubscribers.push(...newUnsubs);
+    updateStatus({ activeListeners: unsubscribers.length });
   },
 
   stopRealtimeSync(): void {
@@ -487,7 +795,6 @@ export const cloudSyncService = {
     unsubscribers = [];
     activeHostelId = null;
     activeActorUid = null;
-    activeRole = null;
     updateStatus({
       hostelId: null,
       activeListeners: 0,
@@ -503,11 +810,15 @@ export const cloudSyncService = {
     for (const key of Object.values(SINGLETON_CACHE_MAP)) {
       localStorage.removeItem(key);
     }
+    for (const key of Object.values(SAAS_CACHE_KEYS)) {
+      localStorage.removeItem(key);
+    }
     localStorage.removeItem(LEGACY_MIGRATION_PENDING_KEY);
     localStorage.removeItem("hostelos_db_mock_invites");
     window.dispatchEvent(new Event("hostelos_event_published"));
     window.dispatchEvent(new Event("hostelos_dms_updated"));
     window.dispatchEvent(new Event("hostelos_settings_updated"));
+    window.dispatchEvent(new Event("hostelos_saas_updated"));
   },
 
   async persistDoc(
