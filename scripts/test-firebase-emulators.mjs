@@ -1151,6 +1151,116 @@ async function run() {
   );
   console.log("✔ Phase A Organisations, 8-Role RBAC, Tenant DPDP Storage isolation & immutable occupancy history verified");
 
+  // =========================================================================
+  // 7G. PHASE B DAILY OPS SECURITY: EXPENSE APPROVALS, PAYROLL & VISITORS
+  // =========================================================================
+  // Receptionist (opsA) submits PendingApproval expense -> allowed, but cannot forge Approved or self-approve
+  await setDoc(doc(opsA.db, "hostels", hostelA, "expenses", "EXP-P5B-1"), {
+    id: "EXP-P5B-1",
+    title: "Pending Tap Fix",
+    category: "Maintenance",
+    amount: 2500,
+    approvalStatus: "PendingApproval",
+    hostelId: hostelA,
+  });
+  await expectDenied(
+    "receptionist cannot forge pre-approved expense",
+    setDoc(doc(opsA.db, "hostels", hostelA, "expenses", "EXP-P5B-FORGED"), {
+      id: "EXP-P5B-FORGED",
+      title: "Fake Approved Expense",
+      category: "Maintenance",
+      amount: 5000,
+      approvalStatus: "Approved",
+      hostelId: hostelA,
+    })
+  );
+  await expectDenied(
+    "receptionist cannot self-approve pending expense",
+    updateDoc(doc(opsA.db, "hostels", hostelA, "expenses", "EXP-P5B-1"), {
+      approvalStatus: "Approved",
+    })
+  );
+  // Accountant CAN approve pending expense
+  await updateDoc(doc(accClient.db, "hostels", hostelA, "expenses", "EXP-P5B-1"), {
+    approvalStatus: "Approved",
+  });
+
+  // Accountant manages recurringExpenses & payrollRecords, Receptionist CANNOT, Payroll cannot be deleted
+  await setDoc(doc(accClient.db, "hostels", hostelA, "recurringExpenses", "REC-EMU-1"), {
+    id: "REC-EMU-1",
+    title: "Fiber Broadband",
+    amount: 1999,
+  });
+  await expectDenied(
+    "receptionist cannot create recurringExpenses",
+    setDoc(doc(opsA.db, "hostels", hostelA, "recurringExpenses", "REC-OPS-FAIL"), {
+      id: "REC-OPS-FAIL",
+      title: "Rogue Recurring",
+      amount: 1000,
+    })
+  );
+
+  await setDoc(doc(accClient.db, "hostels", hostelA, "payrollRecords", "PAYROLL-2026-08-STF1"), {
+    id: "PAYROLL-2026-08-STF1",
+    periodKey: "2026-08",
+    staffProfileId: "STF-1",
+    netPayable: 15000,
+    status: "Paid",
+  });
+  await expectDenied(
+    "receptionist cannot read/write payrollRecords",
+    setDoc(doc(opsA.db, "hostels", hostelA, "payrollRecords", "PAYROLL-OPS-SPOOF"), {
+      id: "PAYROLL-OPS-SPOOF",
+      netPayable: 99999,
+      status: "Paid",
+    })
+  );
+  await expectDenied(
+    "payrollRecords cannot be deleted even by Owner (immutable payroll audit)",
+    deleteDoc(doc(ownerA.db, "hostels", hostelA, "payrollRecords", "PAYROLL-2026-08-STF1"))
+  );
+
+  // Visitors & Assets + Tenant isolation on visitors/mealSubscriptions
+  await setDoc(doc(opsA.db, "hostels", hostelA, "visitors", "VIS-EMU-1"), {
+    id: "VIS-EMU-1",
+    visitorName: "Father Visit",
+    studentId: "STU-LIVE-1",
+    status: "CheckedIn",
+  });
+  await setDoc(doc(opsA.db, "hostels", hostelA, "visitors", "VIS-EMU-2"), {
+    id: "VIS-EMU-2",
+    visitorName: "Other Visitor",
+    studentId: "STU-OTHER-2",
+    status: "CheckedIn",
+  });
+  const ownVisSnap = await getDoc(doc(tenClient.db, "hostels", hostelA, "visitors", "VIS-EMU-1"));
+  assert.equal(ownVisSnap.exists(), true);
+  await expectDenied(
+    "tenant cannot read another resident's visitor log",
+    getDoc(doc(tenClient.db, "hostels", hostelA, "visitors", "VIS-EMU-2"))
+  );
+
+  await setDoc(doc(opsA.db, "hostels", hostelA, "facilityAssets", "AST-EMU-1"), {
+    id: "AST-EMU-1",
+    name: "Study Table",
+    quantity: 1,
+    condition: "Good",
+  });
+  await setDoc(doc(opsA.db, "hostels", hostelA, "assetMovements", "AMV-EMU-1"), {
+    id: "AMV-EMU-1",
+    assetId: "AST-EMU-1",
+    action: "Purchased",
+  });
+  await expectDenied(
+    "assetMovements ledger cannot be deleted",
+    deleteDoc(doc(ownerA.db, "hostels", hostelA, "assetMovements", "AMV-EMU-1"))
+  );
+  await expectDenied(
+    "cross-tenant read visitors denied",
+    getDoc(doc(ownerB.db, "hostels", hostelA, "visitors", "VIS-EMU-1"))
+  );
+  console.log("✔ Phase B Expense Approval RBAC, Immutable Payroll/Asset Logs & Tenant Visitor isolation verified");
+
   // 8. Live disabled-account enforcement & cross-account logout isolation
   await updateDoc(doc(ownerA.db, "users", opsAUid), { status: "disabled" });
   await expectDenied(
