@@ -24,15 +24,18 @@ import {
   runScheduledRemindersForHostel,
 } from "./services/billingSchedulerService";
 import { runScheduledLateFeesForHostel } from "./services/lateFeeSchedulerService";
+import { createSaasSubscriptionOrderServer, processSaasWebhook, runScheduledSaasRenewalsCheck } from "./services/saasBillingService";
 import {
-  createSaasSubscriptionOrderServer,
-  processSaasWebhook,
-  runScheduledSaasRenewalsCheck,
-} from "./services/saasBillingService";
+  CASHFREE_WEBHOOK_SECRETS,
+  GATEWAY_ORDER_SECRETS,
+  RAZORPAY_WEBHOOK_SECRETS,
+  REMINDER_WEBHOOK_SECRETS,
+} from "./secrets";
 
 initializeApp();
 setGlobalOptions({ region: "asia-south1", maxInstances: 20 });
-const adminDb = getFirestore();
+const firestoreDatabaseId = process.env.FIRESTORE_DATABASE_ID?.trim();
+const adminDb = firestoreDatabaseId ? getFirestore(firestoreDatabaseId) : getFirestore();
 const adminAuth = getAuth();
 const ENFORCE_APP_CHECK = process.env.ENFORCE_APP_CHECK === "true";
 const ENFORCE_PUBLIC_APP_CHECK = process.env.ENFORCE_PUBLIC_APP_CHECK === "true";
@@ -211,7 +214,9 @@ export const getPublicPaymentPage = onRequest({ cors: ALLOWED_CORS_ORIGINS }, as
   }
 });
 
-export const createGatewayPaymentOrder = onRequest({ cors: ALLOWED_CORS_ORIGINS }, async (req, res) => {
+export const createGatewayPaymentOrder = onRequest(
+  { cors: ALLOWED_CORS_ORIGINS, secrets: GATEWAY_ORDER_SECRETS },
+  async (req, res) => {
   if (req.method !== "POST") {
     res.status(405).json({ error: "Method not allowed" });
     return;
@@ -286,7 +291,9 @@ export const createGatewayPaymentOrder = onRequest({ cors: ALLOWED_CORS_ORIGINS 
   }
 });
 
-export const paymentWebhookRazorpay = onRequest(async (req, res) => {
+export const paymentWebhookRazorpay = onRequest(
+  { secrets: RAZORPAY_WEBHOOK_SECRETS },
+  async (req, res) => {
   if (req.method !== "POST") {
     res.status(405).json({ error: "Method not allowed" });
     return;
@@ -308,7 +315,9 @@ export const paymentWebhookRazorpay = onRequest(async (req, res) => {
   }
 });
 
-export const paymentWebhookCashfree = onRequest(async (req, res) => {
+export const paymentWebhookCashfree = onRequest(
+  { secrets: CASHFREE_WEBHOOK_SECRETS },
+  async (req, res) => {
   if (req.method !== "POST") {
     res.status(405).json({ error: "Method not allowed" });
     return;
@@ -330,7 +339,9 @@ export const paymentWebhookCashfree = onRequest(async (req, res) => {
   }
 });
 
-export const initiateGatewayRefund = onCall({ enforceAppCheck: ENFORCE_APP_CHECK }, async (request) => {
+export const initiateGatewayRefund = onCall(
+  { enforceAppCheck: ENFORCE_APP_CHECK, secrets: GATEWAY_ORDER_SECRETS },
+  async (request) => {
   const data = (request.data || {}) as Record<string, unknown>;
   const hostelId = String(data.hostelId || "");
   const paymentId = String(data.paymentId || "");
@@ -491,7 +502,7 @@ export const runScheduledRentBilling = onSchedule(
 );
 
 export const runScheduledRentReminders = onSchedule(
-  { schedule: "0 9 * * *", timeZone: "Asia/Kolkata" },
+  { schedule: "0 9 * * *", timeZone: "Asia/Kolkata", secrets: REMINDER_WEBHOOK_SECRETS },
   async () => {
     const hostelsSnap = await adminDb.collection("hostels").get();
     const now = new Date();
@@ -526,7 +537,9 @@ export const runScheduledLateFees = onSchedule(
   }
 );
 
-export const createSaasOrder = onCall({ enforceAppCheck: ENFORCE_APP_CHECK }, async (request) => {
+export const createSaasOrder = onCall(
+  { enforceAppCheck: ENFORCE_APP_CHECK, secrets: GATEWAY_ORDER_SECRETS },
+  async (request) => {
   const uid = request.auth?.uid;
   if (!uid) throw new HttpsError("unauthenticated", "Authentication required.");
   const data = (request.data || {}) as Record<string, unknown>;
@@ -554,7 +567,9 @@ export const createSaasOrder = onCall({ enforceAppCheck: ENFORCE_APP_CHECK }, as
   });
 });
 
-export const saasWebhookRazorpay = onRequest(async (req, res) => {
+export const saasWebhookRazorpay = onRequest(
+  { secrets: RAZORPAY_WEBHOOK_SECRETS },
+  async (req, res) => {
   if (req.method !== "POST") {
     res.status(405).json({ error: "Method not allowed" });
     return;
@@ -579,7 +594,9 @@ export const saasWebhookRazorpay = onRequest(async (req, res) => {
   }
 });
 
-export const saasWebhookCashfree = onRequest(async (req, res) => {
+export const saasWebhookCashfree = onRequest(
+  { secrets: CASHFREE_WEBHOOK_SECRETS },
+  async (req, res) => {
   if (req.method !== "POST") {
     res.status(405).json({ error: "Method not allowed" });
     return;

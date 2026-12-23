@@ -32,4 +32,4 @@ Before onboarding paying commercial hostels, configure the following **Cloud Mon
 | :--- | :--- | :--- |
 | **SEV-1 (Critical Auth/Security/Data)** | Cross-tenant read suspected, leaked key, corrupted auth state | Rotate compromised secrets immediately, deploy emergency `firestore.rules` fix or set `maintenanceMode: true` in Platform Config (`/super-admin`), audit `platformAuditLogs` & `auditLogs`. |
 | **SEV-2 (Payment / Webhook Failure)** | Gateway webhooks returning 401/500 | Verify secret versions in Secret Manager vs Merchant Dashboard, inspect redacted Cloud Functions logs, replay failed events cleanly using idempotent `webhookEvents` / `saasWebhookEvents`. |
-| **SEV-3 (Scheduled Job / Client Bug)** | Scheduled billing or UI error spike | Inspect `billingLocks` / `logStructured` logs; run staging verification and rollback Hosting release if client-side. |
+| **SEV-3 (Scheduled Job / Client Bug)** | Scheduled billing or UI error spike | Inspect `billingLocks` / `logStructured` logs; verify fix via local Emulator Suite (`npm run test:emulators`) and rollback Hosting release (`firebase hosting:rollback`) if client-side. |

@@ -19,7 +19,9 @@ The following items **cannot** be completed purely inside local repository code 
 
 ---
 
-## 2. Exact Production Deployment Sequence
+## 2. Exact Single-Project Production Deployment Sequence (`hostel-os1`)
+
+> Uses the single production project **`hostel-os1`** (configured in `.firebaserc`). No separate cloud staging project is used; validate locally with `npm run test:emulators` and deploy in **sandbox gateway mode (`GATEWAY_MODE=sandbox`)** on `hostel-os1` before activating live charges.
 
 ```bash
 # 1. Verify all automated tests and builds from clean install
@@ -28,13 +30,13 @@ npm run lint
 npx tsc -b --noEmit
 npm test
 npm run test:emulators
-npm run build
 Push-Location functions; npm ci; npm run typecheck; npm run build; Pop-Location
 
-# 2. Target intended Firebase project (create `.firebaserc` from `.firebaserc.example` first)
+# 2. Target sole Firebase project (`hostel-os1`) & capture pre-deploy snapshot first
 firebase use production
+# PROJECT_ID="hostel-os1" BACKUP_BUCKET="gs://hostel-os1-dr-backups" ./scripts/backup-ops.sh
 
-# 3. Provision server secrets (interactive, never saved to Git)
+# 3. Provision Secret Manager secrets bound via defineSecret() in functions/src/secrets.ts
 firebase functions:secrets:set RAZORPAY_KEY_ID
 firebase functions:secrets:set RAZORPAY_KEY_SECRET
 firebase functions:secrets:set RAZORPAY_WEBHOOK_SECRET
@@ -44,9 +46,10 @@ firebase functions:secrets:set CASHFREE_WEBHOOK_SECRET
 firebase functions:secrets:set REMINDER_WEBHOOK_URL
 firebase functions:secrets:set REMINDER_WEBHOOK_TOKEN
 
-# 4. Deploy security rules, indexes, functions (asia-south1), and frontend hosting
+# 4. Deploy security rules, indexes, functions (asia-south1), and frontend hosting after explicit owner approval
 firebase deploy --only firestore:rules,firestore:indexes,storage
 firebase deploy --only functions
+npm run build
 firebase deploy --only hosting
 ```
 

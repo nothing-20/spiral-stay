@@ -20,9 +20,9 @@ A ready-to-run shell template is available at [`scripts/backup-ops.sh`](../scrip
 
 ### Managed Firestore & Storage Snapshot (Requires `gcloud` + Blaze Billing)
 ```bash
-# Set target project & dedicated backup bucket
-export PROJECT_ID="your-production-firebase-project"
-export BACKUP_BUCKET="gs://${PROJECT_ID}-dr-backups"
+# Set target single Firebase project (`hostel-os1`) & dedicated backup bucket
+export PROJECT_ID="hostel-os1"
+export BACKUP_BUCKET="gs://hostel-os1-dr-backups"
 export STAMP=$(date -u +"%Y%m%d-%H%M%SZ")
 
 # 1. Export full Firestore database (non-blocking)
@@ -44,29 +44,29 @@ gcloud storage rsync -r "gs://${PROJECT_ID}.firebasestorage.app" "${BACKUP_BUCKE
    - Append-only financial collections (`transactions`, `payments`, `refunds`, `bankTransfers`, `lateFeeCharges`, `walletTransactions`, `payrollRecords`, `assetMovements`, `roomOccupancyHistory`, `auditLogs`) skip any document ID already present in Firestore so immutable financial truth is never overwritten.
 
 ### Scenario B: Database-Wide Recovery (`gcloud firestore import`)
-1. Freeze app writes temporarily or switch DNS/Hosting to maintenance notice.
-2. First restore into an **isolated staging Firebase project** and inspect financial ledger balances and document counts before touching production:
+1. Because Spiral Stay operates on a single Firebase project (`hostel-os1`) without a cloud staging project, **freeze app writes first** (`maintenanceMode: true` or Hosting maintenance page) and take a fresh safety export (`./scripts/backup-ops.sh`) before attempting any database import.
+2. Validate backup restore logic locally via **Firebase Emulator Suite** (`npm run test:emulators` Section `7G`) or inspect exported metadata offline before running an import on `hostel-os1`:
    ```bash
-   gcloud firestore import "gs://<backup-bucket>/firestore/<TIMESTAMP>" --project="<staging-or-target-project>"
+   gcloud firestore import "gs://hostel-os1-dr-backups/firestore/<TIMESTAMP>" --project="hostel-os1"
    ```
 3. Re-deploy authoritative rules and composite indexes immediately after import:
    ```bash
-   firebase deploy --only firestore:rules,firestore:indexes,storage --project="<target-project>"
+   firebase deploy --only firestore:rules,firestore:indexes,storage --project="hostel-os1"
    ```
 
 ### Scenario C: Compromised Secret / Key Rotation
 1. Rotate the leaked secret immediately in Razorpay/Cashfree/Messaging provider dashboard.
 2. Update Firebase Secret Manager without downtime:
    ```bash
-   firebase functions:secrets:set RAZORPAY_WEBHOOK_SECRET
-   firebase deploy --only functions
+   firebase functions:secrets:set RAZORPAY_WEBHOOK_SECRET --project hostel-os1
+   firebase deploy --only functions --project hostel-os1
    ```
 
 ---
 
 ## 4. Disaster Recovery Verification Checklist
-- [ ] Latest `gcloud firestore export` status shows `SUCCEEDED`.
-- [ ] Storage bucket has **Object Versioning** enabled (`gcloud storage buckets describe ...`).
-- [ ] Quarterly dry-run restore executed in a staging project (`npm run test:emulators` also verifies Section `7G` restore idempotency & duplicate skip).
+- [ ] Latest `gcloud firestore export` status shows `SUCCEEDED` for `hostel-os1`.
+- [ ] Storage bucket (`hostel-os1`) has **Object Versioning** enabled (`gcloud storage buckets describe ...`).
+- [ ] Quarterly dry-run restore verification executed against **Firebase Emulator Suite** (`npm run test:emulators` verifies Section `7G` restore idempotency & duplicate skip).
 - [ ] `walletTransactions` sum matches `walletService.getReconciledBalance(studentId)` after restore.
 - [ ] `invoices` balances reconcile against cleared `transactions` & `payments`.

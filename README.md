@@ -31,7 +31,7 @@ Push-Location functions; npm ci; Pop-Location
 ```
 
 ### 3. Configure Environment Variables
-Copy `.firebaserc.example` to `.firebaserc` when binding staging/production Firebase projects, and copy `.env.example` to `.env` for the Vite frontend:
+`.firebaserc` configures the sole production Firebase project (`hostel-os1`). Copy `.env.example` to `.env` for the Vite frontend (use `npm run test:emulators` for local Firebase Emulator verification):
 ```env
 VITE_FIREBASE_API_KEY=...
 VITE_FIREBASE_AUTH_DOMAIN=...

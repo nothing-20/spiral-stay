@@ -72,12 +72,13 @@ All KYC files and bank transfer proofs are stored privately under:
 3. Accountant / Org Admin / Owner matches the UTR against actual bank statements and clicks **Verify** (or **Reject** with reason).
 4. Verification atomically marks `bankTransfers` as `Verified`, posts a cleared `Transaction` + `PaymentRecord` up to invoice `balanceDue`, reconciles the invoice (`Paid` or `Partially Paid`), and credits any overpayment automatically to the tenant's Advance Wallet (`Overpayment Credit`).
 
-### B. Scheduled Monthly Rent & Automatic Late Fees
-- Deployed Cloud Functions (Node.js 20, TypeScript in `functions/`):
-  - `runScheduledRentBilling` (`onSchedule("5 0 1 * *", "Asia/Kolkata")`) — Monthly idempotent invoice generation.
-  - `runScheduledLateFees` (`onSchedule("30 2 * * *", "Asia/Kolkata")`) — Evaluates active overdue invoices against `settings/lateFeePolicy`, respecting `graceDays`, `exemptStudentIds`, `exemptPeriods`, `maxCapPerPeriod`, and deterministic IDs (`LF-{invoiceId}-{cycleKey}`).
-  - `runScheduledRentReminders` (`onSchedule("0 10 * * *", "Asia/Kolkata")`) — Respects opt-out flags and configured messaging relay webhook.
-- Blaze Plan is required in Firebase Console to deploy Cloud Functions v2 & Cloud Scheduler jobs.
+### B. Scheduled Monthly Rent, Renewals & Automatic Late Fees
+- Deployed Cloud Functions (`asia-south1`, Node.js 20 TypeScript in `functions/src/index.ts`):
+  - `runScheduledRentBilling` (`0 2 * * *`, `Asia/Kolkata`) — Monthly idempotent invoice generation.
+  - `runScheduledLateFees` (`30 2 * * *`, `Asia/Kolkata`) — Evaluates active overdue invoices against `settings/lateFeePolicy`, respecting `graceDays`, `exemptStudentIds`, `exemptPeriods`, `maxCapPerPeriod`, and deterministic IDs (`LF-{invoiceId}-{cycleKey}`).
+  - `runScheduledSaasRenewals` (`0 3 * * *`, `Asia/Kolkata`) — Sweeps expired SaaS trials, past-due grace windows, and cancelled period ends.
+  - `runScheduledRentReminders` (`0 9 * * *`, `Asia/Kolkata`) — Respects opt-out flags and Secret Manager–bound `REMINDER_WEBHOOK_URL` / `REMINDER_WEBHOOK_TOKEN`.
+- Blaze Plan is required in Firebase Console (`hostel-os1`) to deploy Cloud Functions v2 & Cloud Scheduler jobs.
 
 ### C. Tenant Portal Configuration
 - Create or provision a Firebase Auth account for the resident, set `users/{uid}` with `role: "tenant"`, `hostelId: "<hostelId>"`, `linkedStudentId: "<studentId>"`, and `status: "active"`.
@@ -85,13 +86,14 @@ All KYC files and bank transfer proofs are stored privately under:
 
 ---
 
-## 4. Deploying Rules, Indexes & Functions
-Run after verifying `npm run lint`, `npx tsc -b --noEmit`, `npm test`, `npm run test:emulators`, and `npm run build`:
+## 4. Deploying Rules, Indexes & Functions (`hostel-os1` Single Project)
+Run only after verifying `npm run lint`, `npx tsc -b --noEmit`, `npm test`, `npm run test:emulators`, pre-deploy backups, and explicit owner approval:
 ```bash
-firebase use <production-project-id>
+firebase use production
 firebase deploy --only firestore:rules,firestore:indexes,storage
 Push-Location functions; npm run build; Pop-Location
 firebase deploy --only functions
+npm run build
 firebase deploy --only hosting
 ```
 
@@ -111,9 +113,8 @@ firebase deploy --only hosting
 
 ---
 
-## 6. External Credentials & Manual Steps Still Required for Live Go-Live
-1. Firebase production project creation + Blaze plan upgrade (for Cloud Functions & Scheduler).
-2. Setting `VITE_FIREBASE_*` and `VITE_FUNCTIONS_BASE_URL` in production hosting CI/CD.
-3. Provisioning live Razorpay or Cashfree keys & webhook URLs in Firebase Functions Secrets + Gateway Dashboards.
-4. Configuring WhatsApp/SMS/Email relay (`REMINDER_WEBHOOK_URL`) if external automated notifications are desired.
-5. Provisioning Cloud Storage lifecycle versioning for uploaded KYC & bank-proof files.
+## 6. External Credentials & Manual Steps Still Required for Live Go-Live (`hostel-os1`)
+1. Confirm `hostel-os1` existing Firestore named DB `"default"` vs `(default)` target + enable Blaze plan & Cloud Functions API.
+2. Setting `VITE_FIREBASE_*`, `VITE_FUNCTIONS_BASE_URL`, `VITE_FIREBASE_APPCHECK_SITE_KEY`, and `APP_BASE_URL` for `hostel-os1`.
+3. Provisioning Secret Manager values (`RAZORPAY_*`, `CASHFREE_*`, `REMINDER_WEBHOOK_*`) bound via `defineSecret()` in `functions/src/secrets.ts` — testing in **sandbox gateway mode (`GATEWAY_MODE=sandbox`)** on `hostel-os1` before switching to live gateway keys.
+4. Provisioning Cloud Storage lifecycle versioning + scheduled Firestore backups (`gs://hostel-os1-dr-backups`).
