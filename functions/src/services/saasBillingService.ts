@@ -359,3 +359,57 @@ export async function runScheduledSaasRenewalsCheck(
   }
   return { expiredCount };
 }
+
+export async function toggleOrgSubscriptionRenewalServer(
+  db: FirestoreLike,
+  input: {
+    organisationId: string;
+    action: "cancel" | "reactivate";
+    actorName: string;
+  }
+) {
+  const subRef = db.doc(`orgSubscriptions/${input.organisationId}`);
+  const snap = await db.getDoc(subRef);
+  if (!snap.exists) {
+    throw new Error("Organization subscription not found.");
+  }
+  const sub = snap.data() || {};
+  const currentStatus = String(sub.status || "trialing");
+  if (currentStatus === "suspended") {
+    throw new Error("Suspended organizations require Super Admin reactivation.");
+  }
+  if (currentStatus === "expired") {
+    throw new Error("Expired subscriptions require selecting/paying a plan to reactivate.");
+  }
+
+  const now = new Date().toISOString();
+  const periodValid = Date.parse(String(sub.currentPeriodEnd || "")) > Date.now();
+
+  if (input.action === "cancel") {
+    const patch = {
+      status: "cancelled",
+      cancelAtPeriodEnd: true,
+      cancelledAt: now,
+      updatedAt: now,
+      updatedBy: input.actorName,
+    };
+    await db.setDoc(subRef, patch, { merge: true });
+    return { ...sub, ...patch };
+  }
+
+  const nextStatus = periodValid
+    ? sub.trialEndsAt && Date.parse(String(sub.trialEndsAt)) > Date.now()
+      ? "trialing"
+      : "active"
+    : "past_due";
+
+  const patch = {
+    status: nextStatus,
+    cancelAtPeriodEnd: false,
+    cancelledAt: null,
+    updatedAt: now,
+    updatedBy: input.actorName,
+  };
+  await db.setDoc(subRef, patch, { merge: true });
+  return { ...sub, ...patch };
+}

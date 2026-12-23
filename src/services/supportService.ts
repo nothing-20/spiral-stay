@@ -282,6 +282,12 @@ export const supportService = {
       createdAt: new Date().toISOString(),
     };
     writeList(INQUIRIES_KEY, [inquiry, ...readList<ContactInquiry>(INQUIRIES_KEY)]);
+    if (isFirebaseConfigured && db) {
+      void setDoc(
+        doc(db, "publicContactInquiries", inquiry.id),
+        stripUndefinedDeep({ ...inquiry })
+      ).catch(() => undefined);
+    }
     return inquiry;
   },
 

@@ -44,7 +44,7 @@ export const OperationsDashboard: React.FC = () => {
   // Tasks Form Modal
   const [isTaskModalOpen, setIsTaskModalOpen] = useState(false);
   const [taskTitle, setTaskTitle] = useState("");
-  const [taskDueDate, setTaskDueDate] = useState("2026-07-17");
+  const [taskDueDate, setTaskDueDate] = useState(() => new Date().toISOString().split("T")[0]);
   const [taskPriority, setTaskPriority] = useState<"High" | "Medium" | "Low">("Medium");
 
   // Collect Payment Form Modal

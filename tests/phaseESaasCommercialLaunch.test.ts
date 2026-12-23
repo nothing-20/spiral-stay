@@ -15,6 +15,7 @@ import {
   enforceOrgEntitlementServer,
   processSaasWebhook,
   runScheduledSaasRenewalsCheck,
+  toggleOrgSubscriptionRenewalServer,
 } from "../functions/src/services/saasBillingService";
 import type {
   DocRefLike,
@@ -468,4 +469,75 @@ test("Complete Readiness: clearLocalTenantCache purges SaaS org/billing/support 
   assert.ok(tasksNav, "Tasks & Audits navigation item must exist");
   assert.ok(tasksNav.roles.includes("receptionist"), "Receptionist can open /dashboard/operations/tasks");
   assert.ok(tasksNav.roles.includes("org_owner"), "Owner can open /dashboard/operations/tasks");
+});
+
+test("Complete Readiness: toggleOrgSubscriptionRenewalServer handles cancel, reactivate & blocks suspended orgs", async () => {
+  const store = new Map<string, Record<string, unknown>>();
+  const makeDb = (): FirestoreLike => ({
+    doc: (path: string) => ({ path }),
+    getDoc: async (ref) => ({
+      exists: store.has(ref.path),
+      id: ref.path.split("/").pop() || "",
+      data: () => store.get(ref.path),
+    }),
+    setDoc: async (ref, data, opts) => {
+      const prev = opts?.merge ? store.get(ref.path) || {} : {};
+      store.set(ref.path, { ...prev, ...data });
+    },
+    queryCollection: async () => [],
+    runTransaction: async (fn) =>
+      fn({
+        get: async (ref) => ({
+          exists: store.has(ref.path),
+          id: ref.path.split("/").pop() || "",
+          data: () => store.get(ref.path),
+        }),
+        set: (ref, data) => {
+          store.set(ref.path, data);
+        },
+        update: (ref, data) => {
+          store.set(ref.path, { ...(store.get(ref.path) || {}), ...data });
+        },
+      }),
+  });
+
+  const db = makeDb();
+  store.set("orgSubscriptions/ORG-RENEW", {
+    id: "ORG-RENEW",
+    organisationId: "ORG-RENEW",
+    status: "active",
+    currentPeriodEnd: new Date(Date.now() + 15 * 86400000).toISOString(),
+  });
+
+  const cancelled = await toggleOrgSubscriptionRenewalServer(db, {
+    organisationId: "ORG-RENEW",
+    action: "cancel",
+    actorName: "Owner User",
+  });
+  assert.equal(cancelled.status, "cancelled");
+  assert.equal(cancelled.cancelAtPeriodEnd, true);
+
+  const reactivated = await toggleOrgSubscriptionRenewalServer(db, {
+    organisationId: "ORG-RENEW",
+    action: "reactivate",
+    actorName: "Owner User",
+  });
+  assert.equal(reactivated.status, "active");
+  assert.equal(reactivated.cancelAtPeriodEnd, false);
+
+  store.set("orgSubscriptions/ORG-SUSP", {
+    id: "ORG-SUSP",
+    organisationId: "ORG-SUSP",
+    status: "suspended",
+    currentPeriodEnd: new Date(Date.now() + 15 * 86400000).toISOString(),
+  });
+  await assert.rejects(
+    () =>
+      toggleOrgSubscriptionRenewalServer(db, {
+        organisationId: "ORG-SUSP",
+        action: "reactivate",
+        actorName: "Owner User",
+      }),
+    /Super Admin reactivation/i
+  );
 });

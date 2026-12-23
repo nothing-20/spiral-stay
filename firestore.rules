@@ -314,6 +314,23 @@ service cloud.firestore {
       }
     }
 
+    match /publicContactInquiries/{inquiryId} {
+      allow get, list: if isPlatformSuperAdmin();
+      allow create: if request.resource.data.id == inquiryId
+        && request.resource.data.name is string
+        && request.resource.data.name.size() >= 2
+        && request.resource.data.name.size() <= 120
+        && request.resource.data.email is string
+        && request.resource.data.email.size() >= 5
+        && request.resource.data.email.size() <= 160
+        && request.resource.data.message is string
+        && request.resource.data.message.size() >= 5
+        && request.resource.data.message.size() <= 2000
+        && (!('phone' in request.resource.data) || request.resource.data.phone is string)
+        && (!('hostelName' in request.resource.data) || request.resource.data.hostelName is string);
+      allow update, delete: if false;
+    }
+
     // =========================================================
     // ORGANISATIONS (Multi-property root container)
     // =========================================================

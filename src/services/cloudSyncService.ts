@@ -106,6 +106,7 @@ export const SAAS_CACHE_KEYS = {
   saasInvoices: "hostelos_saas_invoices",
   processedSaasPayments: "hostelos_saas_processed_payments",
   supportTickets: "hostelos_saas_support_tickets",
+  contactInquiries: "hostelos_saas_contact_inquiries",
 } as const;
 
 export type SingletonName = keyof typeof SINGLETON_CACHE_MAP;
@@ -567,6 +568,22 @@ export const cloudSyncService = {
               return clean;
             });
             localStorage.setItem(SAAS_CACHE_KEYS.supportTickets, JSON.stringify(nextTickets));
+            dispatchSaasSignals();
+          },
+          () => undefined
+        ),
+        onSnapshot(
+          query(
+            collection(firestore, "publicContactInquiries"),
+            orderBy("createdAt", "desc"),
+            limit(100)
+          ),
+          (snapshot) => {
+            if (!isStillActiveSession()) return;
+            const rows = snapshot.docs.map((d) =>
+              stripCloudMeta({ id: d.id, ...d.data() } as Record<string, unknown>)
+            );
+            localStorage.setItem(SAAS_CACHE_KEYS.contactInquiries, JSON.stringify(rows));
             dispatchSaasSignals();
           },
           () => undefined

@@ -864,6 +864,40 @@ export const SuperAdminConsole: React.FC = () => {
                 </>
               )}
             </div>
+
+            <div className="lg:col-span-3 bg-card border border-border rounded-xl p-4 space-y-3">
+              <div className="flex items-center justify-between">
+                <h3 className="font-bold text-sm">
+                  Public Website Contact &amp; Onboarding Inquiries ({inquiries.length})
+                </h3>
+                <span className="text-[11px] text-muted-foreground">
+                  Submitted via public landing page
+                </span>
+              </div>
+              {inquiries.length === 0 ? (
+                <p className="text-muted-foreground">No inbound website inquiries recorded yet.</p>
+              ) : (
+                <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
+                  {inquiries.map((inq) => (
+                    <div key={inq.id} className="p-3 rounded-xl border border-border bg-muted/20 space-y-1">
+                      <div className="flex justify-between items-start gap-2">
+                        <span className="font-bold text-foreground">{inq.name}</span>
+                        <span className="text-[10px] font-mono text-muted-foreground">
+                          {inq.createdAt.slice(0, 10)}
+                        </span>
+                      </div>
+                      <div className="text-[11px] text-primary break-all">{inq.email}</div>
+                      {(inq.hostelName || inq.phone) && (
+                        <div className="text-[11px] text-muted-foreground">
+                          {[inq.hostelName, inq.phone].filter(Boolean).join(" · ")}
+                        </div>
+                      )}
+                      <p className="text-[11px] text-foreground pt-1">{inq.message}</p>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
           </div>
         )}
 

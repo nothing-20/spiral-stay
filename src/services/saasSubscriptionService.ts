@@ -451,6 +451,21 @@ export const saasSubscriptionService = {
     const subs = saasSubscriptionService.getAllSubscriptions();
     const sub = subs.find((s) => s.organisationId === organisationId);
     if (!sub) throw new Error("Subscription not found.");
+
+    if (cloudSyncService.isCloudEnabled() && functions) {
+      const callable = httpsCallable<
+        { organisationId: string; action: "cancel" | "reactivate" },
+        OrgSubscription
+      >(functions, "toggleOrgSubscriptionRenewal");
+      const resp = await callable({ organisationId, action: "cancel" });
+      const next = resp.data;
+      writeList(
+        SUBS_KEY,
+        subs.map((s) => (s.id === sub.id ? next : s))
+      );
+      return next;
+    }
+
     const now = new Date().toISOString();
     const next: OrgSubscription = {
       ...sub,
@@ -474,6 +489,21 @@ export const saasSubscriptionService = {
     if (sub.status === "suspended") {
       throw new Error("Suspended organization requires Super Admin reactivation.");
     }
+
+    if (cloudSyncService.isCloudEnabled() && functions) {
+      const callable = httpsCallable<
+        { organisationId: string; action: "cancel" | "reactivate" },
+        OrgSubscription
+      >(functions, "toggleOrgSubscriptionRenewal");
+      const resp = await callable({ organisationId, action: "reactivate" });
+      const next = resp.data;
+      writeList(
+        SUBS_KEY,
+        subs.map((s) => (s.id === sub.id ? next : s))
+      );
+      return next;
+    }
+
     const now = new Date().toISOString();
     const periodValid = Date.parse(sub.currentPeriodEnd) > Date.now();
     const nextStatus = periodValid ? (sub.trialEndsAt && Date.parse(sub.trialEndsAt) > Date.now() ? "trialing" : "active") : "past_due";

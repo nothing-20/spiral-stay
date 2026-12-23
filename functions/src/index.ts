@@ -24,7 +24,12 @@ import {
   runScheduledRemindersForHostel,
 } from "./services/billingSchedulerService";
 import { runScheduledLateFeesForHostel } from "./services/lateFeeSchedulerService";
-import { createSaasSubscriptionOrderServer, processSaasWebhook, runScheduledSaasRenewalsCheck } from "./services/saasBillingService";
+import {
+  createSaasSubscriptionOrderServer,
+  processSaasWebhook,
+  runScheduledSaasRenewalsCheck,
+  toggleOrgSubscriptionRenewalServer,
+} from "./services/saasBillingService";
 import {
   CASHFREE_WEBHOOK_SECRETS,
   GATEWAY_ORDER_SECRETS,
@@ -571,6 +576,36 @@ export const createSaasOrder = onCall(
     actorName: String(user.displayName || user.email || uid),
   });
 });
+
+export const toggleOrgSubscriptionRenewal = onCall(
+  { enforceAppCheck: ENFORCE_APP_CHECK },
+  async (request) => {
+    const uid = request.auth?.uid;
+    if (!uid) throw new HttpsError("unauthenticated", "Authentication required.");
+    const data = (request.data || {}) as Record<string, unknown>;
+    const organisationId = String(data.organisationId || "");
+    const action = data.action === "reactivate" ? "reactivate" : "cancel";
+
+    const userSnap = await adminDb.doc(`users/${uid}`).get();
+    if (!userSnap.exists) throw new HttpsError("permission-denied", "User profile missing.");
+    const user = userSnap.data() || {};
+    if (user.status === "disabled") {
+      throw new HttpsError("permission-denied", "Account is disabled.");
+    }
+    const isAdmin =
+      user.role === "super_admin" ||
+      (user.organisationId === organisationId && ["owner", "org_owner", "org_admin"].includes(String(user.role)));
+    if (!isAdmin) {
+      throw new HttpsError("permission-denied", "Only Organization Owner/Admin can change renewal status.");
+    }
+
+    return toggleOrgSubscriptionRenewalServer(dbAdapter, {
+      organisationId,
+      action,
+      actorName: String(user.displayName || user.email || uid),
+    });
+  }
+);
 
 export const saasWebhookRazorpay = onRequest(
   { secrets: RAZORPAY_WEBHOOK_SECRETS },
