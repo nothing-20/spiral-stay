@@ -43,7 +43,17 @@ export type AuditAction =
   | "OrganisationUpdated"
   | "PropertySwitched"
   | "BedReserved"
-  | "ReservationCancelled";
+  | "ReservationCancelled"
+  | "VisitorCheckedIn"
+  | "VisitorCheckedOut"
+  | "MealPlanUpdated"
+  | "AssetUpdated"
+  | "ExpenseApproved"
+  | "RecurringExpenseRun"
+  | "AttendanceMarked"
+  | "PayrollDisbursed"
+  | "TaskUpdated"
+  | "AnnouncementPublished";
 
 export interface AuditLogEntry {
   id: string;
@@ -59,7 +69,12 @@ export interface AuditLogEntry {
     | "migration"
     | "maintenance"
     | "payments"
-    | "organisation";
+    | "organisation"
+    | "visitors"
+    | "meals"
+    | "assets"
+    | "payroll"
+    | "notifications";
   entityId: string;
   summary: string;
   actorUid: string;

@@ -74,7 +74,35 @@ export interface HostelExpense {
   recordedBy: string;
   recordedByUid?: string;
   receiptRef?: string;
+  attachmentUrl?: string;
+  attachmentPath?: string;
+  approvalStatus?: "Approved" | "PendingApproval" | "Rejected";
+  paymentStatus?: "Paid" | "Unpaid";
+  approvedBy?: string;
+  approvedAt?: string;
+  rejectionReason?: string;
+  recurringScheduleId?: string;
+  periodKey?: string;
   createdAt: string;
+}
+
+export interface RecurringExpenseSchedule {
+  id: string;
+  hostelId?: string;
+  title: string;
+  category: string;
+  amount: number;
+  paymentMode: "Cash" | "UPI" | "Bank Transfer" | "Card";
+  vendorName?: string;
+  frequency: "Monthly" | "Quarterly" | "Yearly";
+  dayOfMonth: number;
+  lastRunPeriod?: string;
+  nextDueDate: string;
+  active: boolean;
+  notes?: string;
+  createdBy: string;
+  createdAt: string;
+  updatedAt: string;
 }
 
 export interface FinanceDashboardMetrics {

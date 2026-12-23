@@ -575,7 +575,7 @@ service cloud.firestore {
       }
 
       // -------------------------------------------------------
-      // HOSTEL OPERATING EXPENSES
+      // HOSTEL OPERATING EXPENSES & RECURRING SCHEDULES
       // -------------------------------------------------------
       match /expenses/{expenseId} {
         allow read: if isOpsOrOwner(hostelId);
@@ -589,9 +589,22 @@ service cloud.firestore {
           && request.resource.data.title.size() > 0
           && request.resource.data.category is string
           && request.resource.data.category.size() > 0
+          && (!('approvalStatus' in request.resource.data)
+              || request.resource.data.approvalStatus == 'PendingApproval'
+              || (request.resource.data.approvalStatus == 'Approved' && isFinanceRole(hostelId)))
           && (!('recordedByUid' in request.resource.data) || request.resource.data.recordedByUid == request.auth.uid)
           && (!('hostelId' in request.resource.data) || request.resource.data.hostelId == hostelId);
-        allow update, delete: if isOwner(hostelId);
+        allow update: if isFinanceRole(hostelId);
+        allow delete: if isOwner(hostelId);
+      }
+
+      match /recurringExpenses/{scheduleId} {
+        allow read: if isOpsOrOwner(hostelId);
+        allow create, update: if isFinanceRole(hostelId)
+          && request.resource.data.id == scheduleId
+          && request.resource.data.amount is number
+          && request.resource.data.amount > 0;
+        allow delete: if isOwner(hostelId);
       }
 
       // -------------------------------------------------------
@@ -810,6 +823,120 @@ service cloud.firestore {
         allow read: if isOpsOrOwner(hostelId);
         allow create, update: if isOwner(hostelId);
         allow delete: if false;
+      }
+
+      // -------------------------------------------------------
+      // PHASE B DAILY HOSTEL OPERATIONS COLLECTIONS
+      // -------------------------------------------------------
+      match /visitors/{visitorId} {
+        allow read: if isStaffMember(hostelId)
+          || (
+            isActiveMember(hostelId)
+            && currentUser().role in ['tenant', 'customer']
+            && resource.data.studentId == currentUser().linkedStudentId
+          );
+        allow create, update: if isStaffMember(hostelId)
+          && request.resource.data.id == visitorId
+          && request.resource.data.visitorName is string
+          && request.resource.data.visitorName.size() > 0
+          && request.resource.data.status in ['PendingApproval', 'CheckedIn', 'CheckedOut', 'Rejected'];
+        allow delete: if isOwner(hostelId);
+      }
+
+      match /mealMenus/{menuId} {
+        allow read: if isActiveMember(hostelId);
+        allow create, update: if isStaffMember(hostelId) && request.resource.data.id == menuId;
+        allow delete: if isOwner(hostelId);
+      }
+
+      match /mealSubscriptions/{subId} {
+        allow read: if isStaffMember(hostelId)
+          || (
+            isActiveMember(hostelId)
+            && currentUser().role in ['tenant', 'customer']
+            && resource.data.studentId == currentUser().linkedStudentId
+          );
+        allow create, update: if isStaffMember(hostelId) && request.resource.data.id == subId;
+        allow delete: if isOwner(hostelId);
+      }
+
+      match /mealParticipation/{partId} {
+        allow read: if isStaffMember(hostelId)
+          || (
+            isActiveMember(hostelId)
+            && currentUser().role in ['tenant', 'customer']
+            && resource.data.studentId == currentUser().linkedStudentId
+          );
+        allow create, update: if isStaffMember(hostelId) && request.resource.data.id == partId;
+        allow delete: if isOwner(hostelId);
+      }
+
+      match /facilityAssets/{assetId} {
+        allow read: if isStaffMember(hostelId);
+        allow create, update: if isStaffMember(hostelId)
+          && request.resource.data.id == assetId
+          && request.resource.data.quantity is number
+          && request.resource.data.quantity >= 0
+          && request.resource.data.condition in ['Good', 'Needs Repair', 'Damaged', 'Missing', 'Retired'];
+        allow delete: if isOwner(hostelId);
+      }
+
+      match /assetMovements/{movId} {
+        allow read: if isStaffMember(hostelId);
+        allow create: if isStaffMember(hostelId) && request.resource.data.id == movId;
+        allow update, delete: if false;
+      }
+
+      match /staffAttendance/{attId} {
+        allow read: if isStaffMember(hostelId);
+        allow create, update: if isStaffMember(hostelId)
+          && request.resource.data.id == attId
+          && request.resource.data.status in ['Present', 'Absent', 'Half Day', 'On Leave'];
+        allow delete: if isOwner(hostelId);
+      }
+
+      match /staffLeaves/{leaveId} {
+        allow read: if isStaffMember(hostelId);
+        allow create: if isStaffMember(hostelId)
+          && request.resource.data.id == leaveId
+          && request.resource.data.status == 'Pending';
+        allow update: if isOwner(hostelId)
+          || (isOpsOrOwner(hostelId) && request.resource.data.status in ['Pending', 'Approved', 'Rejected']);
+        allow delete: if isOwner(hostelId);
+      }
+
+      match /salaryStructures/{structId} {
+        allow read: if isFinanceRole(hostelId)
+          || (isStaffMember(hostelId) && resource.data.staffUid == request.auth.uid);
+        allow create, update: if isFinanceRole(hostelId)
+          && request.resource.data.id == structId
+          && request.resource.data.baseSalary is number
+          && request.resource.data.baseSalary >= 0;
+        allow delete: if isOwner(hostelId);
+      }
+
+      match /payrollRecords/{payId} {
+        allow read: if isFinanceRole(hostelId)
+          || (isStaffMember(hostelId) && resource.data.staffUid == request.auth.uid);
+        allow create, update: if isFinanceRole(hostelId)
+          && request.resource.data.id == payId
+          && request.resource.data.netPayable is number
+          && request.resource.data.netPayable >= 0
+          && request.resource.data.status in ['Calculated', 'Paid'];
+        allow delete: if false;
+      }
+
+      match /inAppNotifications/{notifId} {
+        allow read: if isActiveMember(hostelId);
+        allow create: if isStaffMember(hostelId) && request.resource.data.id == notifId;
+        allow update: if isActiveMember(hostelId) && request.resource.data.id == resource.data.id;
+        allow delete: if isOwner(hostelId);
+      }
+
+      match /announcements/{annId} {
+        allow read: if isActiveMember(hostelId);
+        allow create, update: if isOpsOrOwner(hostelId) && request.resource.data.id == annId;
+        allow delete: if isOwner(hostelId);
       }
     }
   }
