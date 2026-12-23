@@ -326,12 +326,34 @@ export const bankTransferService = {
     }
 
     const now = new Date().toISOString();
+    const cleanRejection = reason.trim() || "UTR not found in bank statement";
+    const hostelId = cloudSyncService.getActiveHostelId();
+    if (cloudSyncService.isCloudEnabled() && db && hostelId) {
+      const ref = doc(db, "hostels", hostelId, "bankTransfers", target.id);
+      await runTransaction(db, async (tx) => {
+        const snap = await tx.get(ref);
+        if (!snap.exists()) throw new Error("Bank transfer missing on server.");
+        const serverData = snap.data() as { status?: string };
+        if (serverData.status !== "PendingVerification") {
+          throw new Error(`Transfer cannot be rejected because current status is '${serverData.status}'.`);
+        }
+        tx.update(ref, {
+          status: "Rejected",
+          verifiedBy: actorName,
+          verifiedAt: now,
+          rejectionReason: cleanRejection,
+          updatedAt: now,
+          cloudUpdatedAt: serverTimestamp(),
+        });
+      });
+    }
+
     const updated: BankTransferRecord = {
       ...target,
       status: "Rejected",
       verifiedBy: actorName,
       verifiedAt: now,
-      rejectionReason: reason.trim() || "UTR not found in bank statement",
+      rejectionReason: cleanRejection,
       updatedAt: now,
     };
     writeTransfers(list.map((t) => (t.id === transferId ? updated : t)));

@@ -1,3 +1,5 @@
+import { doc, runTransaction, serverTimestamp } from "firebase/firestore";
+import { db } from "../firebase/config";
 import { auditService } from "./auditService";
 import { cloudSyncService, COLLECTION_CACHE_MAP, SINGLETON_CACHE_MAP } from "./cloudSyncService";
 import { eventBus } from "./eventBus";
@@ -264,6 +266,28 @@ export const lateFeeService = {
       throw new Error("Late fee has already been reversed.");
     }
 
+    const now = new Date().toISOString();
+    const cleanReason = reason.trim() || "Waived by finance desk";
+    const activeHostelId = cloudSyncService.getActiveHostelId();
+    if (cloudSyncService.isCloudEnabled() && db && activeHostelId) {
+      const chgRef = doc(db, "hostels", activeHostelId, "lateFeeCharges", target.id);
+      await runTransaction(db, async (tx) => {
+        const snap = await tx.get(chgRef);
+        if (!snap.exists()) throw new Error("Late fee charge missing on server.");
+        const serverData = snap.data() as { status?: string };
+        if (serverData.status === "Reversed") {
+          throw new Error("Late fee has already been reversed on another device.");
+        }
+        tx.update(chgRef, {
+          status: "Reversed",
+          reversedBy: actorName,
+          reversedAt: now,
+          reversalReason: cleanReason,
+          cloudUpdatedAt: serverTimestamp(),
+        });
+      });
+    }
+
     const invoice = invoiceService.getInvoice(target.invoiceId);
     if (invoice) {
       const nextTotal = Math.max(0, invoice.totalAmount - target.amount);
@@ -299,13 +323,12 @@ export const lateFeeService = {
       }
     }
 
-    const now = new Date().toISOString();
     const updatedCharge: LateFeeChargeRecord = {
       ...target,
       status: "Reversed",
       reversedBy: actorName,
       reversedAt: now,
-      reversalReason: reason.trim() || "Waived by finance desk",
+      reversalReason: cleanReason,
     };
 
     writeCharges(list.map((c) => (c.id === chargeId ? updatedCharge : c)));
