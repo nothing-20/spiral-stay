@@ -1,5 +1,5 @@
 import { collection, getDocs } from "firebase/firestore";
-import { db } from "../firebase/config";
+import { db, isProductionRuntime } from "../firebase/config";
 import {
   cloudSyncService,
   COLLECTION_CACHE_MAP,
@@ -205,7 +205,7 @@ export const backupService = {
       roleMatrix: safeParseObject(SINGLETON_CACHE_MAP.roleMatrix),
       staffMembers:
         staffExtras?.staffMembers ??
-        safeParseArray("hostelos_mock_accounts").map((u) => ({
+        (isProductionRuntime ? [] : safeParseArray("hostelos_mock_accounts")).map((u) => ({
           uid: String(u.uid || ""),
           email: String(u.email || ""),
           displayName: typeof u.displayName === "string" ? u.displayName : undefined,

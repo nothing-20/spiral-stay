@@ -1,8 +1,10 @@
 import { initializeApp } from "firebase-admin/app";
 import { getAuth } from "firebase-admin/auth";
 import { getFirestore, type Firestore } from "firebase-admin/firestore";
+import { setGlobalOptions } from "firebase-functions/v2";
 import { HttpsError, onCall, onRequest } from "firebase-functions/v2/https";
 import { onSchedule } from "firebase-functions/v2/scheduler";
+import * as logger from "firebase-functions/logger";
 import type { PaymentGatewayProvider } from "./gateways/types";
 import { getGatewayAdapter, resolveServerGatewayCredentials } from "./gateways/gatewayRegistry";
 import type { DocSnapshotLike, FirestoreLike, TransactionLike } from "./services/firestoreTypes";
@@ -21,8 +23,29 @@ import {
 } from "./services/saasBillingService";
 
 initializeApp();
+setGlobalOptions({ region: "asia-south1", maxInstances: 20 });
 const adminDb = getFirestore();
 const adminAuth = getAuth();
+const ENFORCE_APP_CHECK = process.env.ENFORCE_APP_CHECK === "true";
+
+const SENSITIVE_KEY_RE = /(secret|token|key|signature|password|aadhaar|phone|email)/i;
+function logStructured(
+  severity: "info" | "warn" | "error",
+  module: string,
+  message: string,
+  meta?: Record<string, unknown>
+): void {
+  const safeMeta: Record<string, unknown> = {};
+  if (meta) {
+    for (const [k, v] of Object.entries(meta)) {
+      safeMeta[k] = SENSITIVE_KEY_RE.test(k) ? "[REDACTED]" : v;
+    }
+  }
+  const payload = { module, message, ...safeMeta };
+  if (severity === "error") logger.error(message, payload);
+  else if (severity === "warn") logger.warn(message, payload);
+  else logger.info(message, payload);
+}
 
 function wrapAdminFirestore(firestore: Firestore): FirestoreLike {
   return {
@@ -321,7 +344,7 @@ export const paymentWebhookCashfree = onRequest(async (req, res) => {
   }
 });
 
-export const initiateGatewayRefund = onCall(async (request) => {
+export const initiateGatewayRefund = onCall({ enforceAppCheck: ENFORCE_APP_CHECK }, async (request) => {
   const data = (request.data || {}) as Record<string, unknown>;
   const hostelId = String(data.hostelId || "");
   const paymentId = String(data.paymentId || "");
@@ -471,7 +494,11 @@ export const runScheduledRentBilling = onSchedule(
       try {
         await runScheduledBillingForHostel(dbAdapter, h.id, undefined, now);
       } catch (err) {
-        console.error(`[BILLING SCHEDULER] Hostel ${h.id} failed for ${defaultPeriod}:`, err);
+        logStructured("error", "billing-scheduler", "Monthly billing failed for hostel", {
+          hostelId: h.id,
+          period: defaultPeriod,
+          reason: err instanceof Error ? err.message : "unknown",
+        });
       }
     }
   }
@@ -486,7 +513,10 @@ export const runScheduledRentReminders = onSchedule(
       try {
         await runScheduledRemindersForHostel(dbAdapter, h.id, now);
       } catch (err) {
-        console.error(`[REMINDER SCHEDULER] Hostel ${h.id} failed:`, err);
+        logStructured("error", "reminder-scheduler", "Reminder run failed for hostel", {
+          hostelId: h.id,
+          reason: err instanceof Error ? err.message : "unknown",
+        });
       }
     }
   }
@@ -501,13 +531,16 @@ export const runScheduledLateFees = onSchedule(
       try {
         await runScheduledLateFeesForHostel(dbAdapter, h.id, now);
       } catch (err) {
-        console.error(`[LATE FEE SCHEDULER] Hostel ${h.id} failed:`, err);
+        logStructured("error", "late-fee-scheduler", "Late fee assessment failed for hostel", {
+          hostelId: h.id,
+          reason: err instanceof Error ? err.message : "unknown",
+        });
       }
     }
   }
 );
 
-export const createSaasOrder = onCall(async (request) => {
+export const createSaasOrder = onCall({ enforceAppCheck: ENFORCE_APP_CHECK }, async (request) => {
   const uid = request.auth?.uid;
   if (!uid) throw new HttpsError("unauthenticated", "Authentication required.");
   const data = (request.data || {}) as Record<string, unknown>;
@@ -540,13 +573,24 @@ export const saasWebhookRazorpay = onRequest(async (req, res) => {
     res.status(405).json({ error: "Method not allowed" });
     return;
   }
-  const rawBody = req.rawBody ? req.rawBody.toString("utf8") : "";
-  const result = await processSaasWebhook(dbAdapter, {
-    provider: "razorpay",
-    rawBody,
-    headers: req.headers as Record<string, string | undefined>,
-  });
-  res.status(result.accepted ? 200 : 401).json(result);
+  try {
+    const rawBody = req.rawBody ? req.rawBody.toString("utf8") : "";
+    if (!rawBody) {
+      res.status(400).json({ error: "Missing raw webhook body." });
+      return;
+    }
+    const result = await processSaasWebhook(dbAdapter, {
+      provider: "razorpay",
+      rawBody,
+      headers: req.headers as Record<string, string | undefined>,
+    });
+    res.status(result.accepted ? 200 : 401).json(result);
+  } catch (err) {
+    logStructured("error", "saas-webhook-razorpay", "SaaS Razorpay webhook processing error", {
+      reason: err instanceof Error ? err.message : "unknown",
+    });
+    res.status(500).json({ error: "Webhook processing failed" });
+  }
 });
 
 export const saasWebhookCashfree = onRequest(async (req, res) => {
@@ -554,18 +598,57 @@ export const saasWebhookCashfree = onRequest(async (req, res) => {
     res.status(405).json({ error: "Method not allowed" });
     return;
   }
-  const rawBody = req.rawBody ? req.rawBody.toString("utf8") : "";
-  const result = await processSaasWebhook(dbAdapter, {
-    provider: "cashfree",
-    rawBody,
-    headers: req.headers as Record<string, string | undefined>,
-  });
-  res.status(result.accepted ? 200 : 401).json(result);
+  try {
+    const rawBody = req.rawBody ? req.rawBody.toString("utf8") : "";
+    if (!rawBody) {
+      res.status(400).json({ error: "Missing raw webhook body." });
+      return;
+    }
+    const result = await processSaasWebhook(dbAdapter, {
+      provider: "cashfree",
+      rawBody,
+      headers: req.headers as Record<string, string | undefined>,
+    });
+    res.status(result.accepted ? 200 : 401).json(result);
+  } catch (err) {
+    logStructured("error", "saas-webhook-cashfree", "SaaS Cashfree webhook processing error", {
+      reason: err instanceof Error ? err.message : "unknown",
+    });
+    res.status(500).json({ error: "Webhook processing failed" });
+  }
 });
 
 export const runScheduledSaasRenewals = onSchedule(
   { schedule: "0 3 * * *", timeZone: "Asia/Kolkata" },
   async () => {
-    await runScheduledSaasRenewalsCheck(dbAdapter, new Date());
+    try {
+      const res = await runScheduledSaasRenewalsCheck(dbAdapter, new Date());
+      logStructured("info", "saas-renewal-scheduler", "SaaS renewal sweep completed", {
+        expiredCount: res.expiredCount,
+      });
+    } catch (err) {
+      logStructured("error", "saas-renewal-scheduler", "SaaS renewal sweep failed", {
+        reason: err instanceof Error ? err.message : "unknown",
+      });
+    }
   }
 );
+
+export const healthCheck = onRequest({ cors: ALLOWED_CORS_ORIGINS }, async (_req, res) => {
+  try {
+    // Non-PII lightweight Firestore ping
+    await adminDb.doc("platformConfig/main").get();
+    res.status(200).json({
+      ok: true,
+      service: "spiral-stay-backend",
+      region: "asia-south1",
+      appCheckEnforced: ENFORCE_APP_CHECK,
+      timestamp: new Date().toISOString(),
+    });
+  } catch (err) {
+    logStructured("error", "health-check", "Firestore health ping failed", {
+      reason: err instanceof Error ? err.message : "unknown",
+    });
+    res.status(503).json({ ok: false, service: "spiral-stay-backend" });
+  }
+});

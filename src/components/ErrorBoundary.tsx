@@ -1,5 +1,6 @@
 import { Component, ErrorInfo, ReactNode } from "react";
 import { ErrorBoundaryFallback } from "../pages/ErrorPage";
+import { monitoringService } from "../services/monitoringService";
 
 interface Props {
   children: ReactNode;
@@ -21,6 +22,7 @@ export class ErrorBoundary extends Component<Props, State> {
   }
 
   public componentDidCatch(error: Error, errorInfo: ErrorInfo) {
+    monitoringService.captureException(error, "ErrorBoundary");
     console.error("HostelOS Runtime Exception:", error, errorInfo);
   }
 

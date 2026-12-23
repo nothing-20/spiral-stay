@@ -3,8 +3,8 @@ import { Link, useNavigate } from "react-router-dom";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import * as zod from "zod";
-import { signInWithEmailAndPassword, signOut } from "firebase/auth";
-import { auth, db } from "../firebase/config";
+import { sendPasswordResetEmail, signInWithEmailAndPassword, signOut } from "firebase/auth";
+import { auth, db, isProductionRuntime } from "../firebase/config";
 import { doc, getDoc, updateDoc } from "firebase/firestore";
 import { Button } from "../components/ui/Button";
 import { Input } from "../components/ui/Input";
@@ -27,6 +27,9 @@ export const Login: React.FC = () => {
   const navigate = useNavigate();
   const { isMockMode, setSessionUser } = useAuth();
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [infoMsg, setInfoMsg] = useState<string | null>(null);
+  const [resetEmail, setResetEmail] = useState("");
+  const [showReset, setShowReset] = useState(false);
   const [loading, setLoading] = useState(false);
 
   const {
@@ -47,7 +50,12 @@ export const Login: React.FC = () => {
     try {
       const cleanEmail = data.email.trim().toLowerCase();
 
-      if (isMockMode || !auth || !db) {
+      if (isProductionRuntime && (!auth || !db)) {
+        setErrorMsg("Production Firebase Authentication is not configured.");
+        return;
+      }
+
+      if (isMockMode && !isProductionRuntime && (!auth || !db)) {
         const accounts = getMockAccounts();
         const matched = accounts.find((acc) => acc.email.toLowerCase() === cleanEmail);
 
@@ -74,6 +82,13 @@ export const Login: React.FC = () => {
       }
 
       // Live Firebase Authentication Flow
+      if (!auth || !db) {
+        setErrorMsg(
+          "Firebase authentication is unavailable. Please verify production environment variables."
+        );
+        return;
+      }
+
       const userCredential = await signInWithEmailAndPassword(auth, data.email, data.password);
       const firebaseUser = userCredential.user;
 
@@ -118,6 +133,30 @@ export const Login: React.FC = () => {
     }
   };
 
+  const handlePasswordReset = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setErrorMsg(null);
+    setInfoMsg(null);
+    const clean = resetEmail.trim().toLowerCase();
+    if (!clean || !clean.includes("@")) {
+      setErrorMsg("Please enter a valid account email address.");
+      return;
+    }
+    if (!auth) {
+      setInfoMsg("Sandbox mode active — password reset emails require Firebase Authentication in cloud mode.");
+      return;
+    }
+    try {
+      await sendPasswordResetEmail(auth, clean);
+      setInfoMsg("If an account exists for that email, a password reset link has been sent.");
+      setShowReset(false);
+    } catch {
+      // Anti-enumeration: always return neutral confirmation message
+      setInfoMsg("If an account exists for that email, a password reset link has been sent.");
+      setShowReset(false);
+    }
+  };
+
   return (
     <Card className="border-border/60 shadow-premium">
       <CardHeader className="space-y-1">
@@ -133,6 +172,11 @@ export const Login: React.FC = () => {
           <div className="mb-4 p-3 rounded-lg bg-destructive/10 border border-destructive/20 text-destructive text-xs flex items-center space-x-2">
             <AlertTriangle className="h-4 w-4 shrink-0" />
             <span>{errorMsg}</span>
+          </div>
+        )}
+        {infoMsg && (
+          <div className="mb-4 p-3 rounded-lg bg-emerald-500/10 border border-emerald-500/30 text-emerald-700 dark:text-emerald-300 text-xs">
+            {infoMsg}
           </div>
         )}
 
@@ -158,9 +202,13 @@ export const Login: React.FC = () => {
           <div className="space-y-1.5">
             <div className="flex justify-between items-center">
               <Label htmlFor="password">Password</Label>
-              <Link to="/register" className="text-xs text-primary font-medium hover:underline">
-                Create account
-              </Link>
+              <button
+                type="button"
+                onClick={() => setShowReset((v) => !v)}
+                className="text-xs text-primary font-medium hover:underline"
+              >
+                {showReset ? "Hide reset" : "Forgot password?"}
+              </button>
             </div>
             <div className="relative">
               <KeyRound className="absolute left-3 top-2.5 h-4 w-4 text-muted-foreground/60" />
@@ -183,6 +231,25 @@ export const Login: React.FC = () => {
           </Button>
         </form>
 
+        {showReset && (
+          <form onSubmit={(e) => void handlePasswordReset(e)} className="mt-4 p-3 rounded-xl border border-border bg-muted/30 space-y-2">
+            <Label htmlFor="reset-email" className="text-xs">Account Recovery Email</Label>
+            <div className="flex gap-2">
+              <Input
+                id="reset-email"
+                type="email"
+                value={resetEmail}
+                onChange={(e) => setResetEmail(e.target.value)}
+                placeholder="you@example.com"
+                className="h-8 text-xs"
+              />
+              <Button type="submit" size="sm" variant="outline" className="h-8 text-xs shrink-0">
+                Send Reset Link
+              </Button>
+            </div>
+          </form>
+        )}
+
         <div className="mt-6 text-center text-xs text-muted-foreground">
           New property?{" "}
           <Link to="/register" className="text-primary font-semibold hover:underline">
@@ -190,7 +257,7 @@ export const Login: React.FC = () => {
           </Link>
         </div>
 
-        {isMockMode && (
+        {isMockMode && !isProductionRuntime && (
           <div className="mt-6 pt-6 border-t border-border/40 bg-neutral-50 dark:bg-neutral-900/50 p-3 rounded-lg text-[10px] text-muted-foreground space-y-1">
             <span className="font-bold uppercase tracking-wider block text-[9px] mb-1">
               Developer Sandbox (Mock Mode):

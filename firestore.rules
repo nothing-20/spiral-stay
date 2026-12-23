@@ -254,9 +254,19 @@ service cloud.firestore {
         );
       allow list: if isPlatformSuperAdmin();
       allow create: if isSignedIn()
+        && request.resource.data.id == orgId
         && request.resource.data.organisationId == orgId
         && request.resource.data.ownerUid == request.auth.uid
-        && request.resource.data.status == 'trialing';
+        && request.resource.data.status == 'trialing'
+        && (!('failedPaymentAttempts' in request.resource.data) || request.resource.data.failedPaymentAttempts == 0)
+        && (!('lastPaymentId' in request.resource.data) || request.resource.data.lastPaymentId == null)
+        && exists(/databases/$(database)/documents/organisations/$(orgId))
+        && get(/databases/$(database)/documents/organisations/$(orgId)).data.ownerUid == request.auth.uid
+        && (
+          !('planId' in request.resource.data)
+          || !exists(/databases/$(database)/documents/platformPlans/$(request.resource.data.planId))
+          || get(/databases/$(database)/documents/platformPlans/$(request.resource.data.planId)).data.isAvailable == true
+        );
       allow update, delete: if isPlatformSuperAdmin();
     }
 
@@ -291,9 +301,11 @@ service cloud.firestore {
         || (
           hasProfile()
           && resource.data.organisationId == currentUser().get('organisationId', '')
+          && currentUser().role in ['owner', 'org_owner', 'org_admin', 'property_manager', 'accountant', 'receptionist', 'staff', 'operations']
           && request.resource.data.organisationId == resource.data.organisationId
           && request.resource.data.get('assignedAdminUid', null) == resource.data.get('assignedAdminUid', null)
           && request.resource.data.status == resource.data.status
+          && !('internalNotes' in request.resource.data)
         );
       allow delete: if isPlatformSuperAdmin();
 
@@ -318,7 +330,15 @@ service cloud.firestore {
         && hasProfile()
         && currentUser().role in ['owner', 'org_owner', 'org_admin', 'super_admin']
         && (resource.data.ownerUid == request.auth.uid || currentUser().organisationId == orgId)
-        && request.resource.data.ownerUid == resource.data.ownerUid;
+        && request.resource.data.ownerUid == resource.data.ownerUid
+        && (
+          currentUser().role == 'super_admin'
+          || !('propertyIds' in request.resource.data)
+          || ('propertyIds' in resource.data && request.resource.data.propertyIds.size() <= resource.data.propertyIds.size())
+          || !exists(/databases/$(database)/documents/orgSubscriptions/$(orgId))
+          || !exists(/databases/$(database)/documents/platformPlans/$(get(/databases/$(database)/documents/orgSubscriptions/$(orgId)).data.planId))
+          || request.resource.data.propertyIds.size() <= get(/databases/$(database)/documents/platformPlans/$(get(/databases/$(database)/documents/orgSubscriptions/$(orgId)).data.planId)).data.maxProperties
+        );
       allow delete: if false;
     }
 
@@ -431,7 +451,12 @@ service cloud.firestore {
           )
         );
         allow list: if isOwner(hostelId);
-        allow create, delete: if isOwner(hostelId);
+        allow create: if isOwner(hostelId)
+          && request.resource.data.role in [
+            'operations', 'org_admin', 'property_manager', 'accountant',
+            'receptionist', 'staff', 'tenant', 'kitchen', 'waiter', 'customer'
+          ];
+        allow delete: if isOwner(hostelId);
         allow update: if isOwner(hostelId)
           || (
             isSignedIn()
@@ -795,7 +820,12 @@ service cloud.firestore {
       // -------------------------------------------------------
       match /staffProfiles/{staffId} {
         allow read: if isOpsOrOwner(hostelId);
-        allow create, delete: if isOwner(hostelId);
+        allow create: if isOwner(hostelId)
+          && request.resource.data.role in [
+            'operations', 'org_admin', 'property_manager', 'accountant',
+            'receptionist', 'staff', 'tenant', 'kitchen', 'waiter', 'customer'
+          ];
+        allow delete: if isOwner(hostelId);
         allow update: if isOwner(hostelId)
           || (
             isOpsOrOwner(hostelId)

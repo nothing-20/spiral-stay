@@ -77,8 +77,9 @@ export async function createSaasSubscriptionOrderServer(
     throw new Error("Selected SaaS plan pricing must be configured (> 0) by Super Admin first.");
   }
 
+  const gatewayMode: "sandbox" | "live" = process.env.GATEWAY_MODE === "live" ? "live" : "sandbox";
   const adapter = getGatewayAdapter(input.provider);
-  const creds = resolveServerGatewayCredentials(input.provider, "sandbox");
+  const creds = resolveServerGatewayCredentials(input.provider, gatewayMode);
   const invoiceId = `SINV-${Date.now().toString(36).toUpperCase()}`;
   const durationDays = input.billingInterval === "annual" ? 365 : 30;
   const now = new Date().toISOString();
@@ -137,8 +138,9 @@ export async function processSaasWebhook(
     webhookSecretOverride?: string;
   }
 ): Promise<{ accepted: boolean; duplicate: boolean; status: string; reason?: string }> {
+  const gatewayMode: "sandbox" | "live" = process.env.GATEWAY_MODE === "live" ? "live" : "sandbox";
   const adapter = getGatewayAdapter(params.provider);
-  const creds = resolveServerGatewayCredentials(params.provider, "sandbox");
+  const creds = resolveServerGatewayCredentials(params.provider, gatewayMode);
   const secret = params.webhookSecretOverride ?? creds.webhookSecret ?? "";
   if (!secret) {
     throw new Error(`SaaS webhook secret for '${params.provider}' is not configured.`);
@@ -181,6 +183,14 @@ export async function processSaasWebhook(
       return { accepted: false, duplicate: false, status: "rejected", reason: "SaaS invoice missing." };
     }
     const inv = invSnap.data() || {};
+    if (inv.gatewayOrderId && event.gatewayOrderId !== String(inv.gatewayOrderId)) {
+      return {
+        accepted: false,
+        duplicate: false,
+        status: "rejected",
+        reason: `Gateway order mismatch (expected ${inv.gatewayOrderId}, got ${event.gatewayOrderId}).`,
+      };
+    }
     const orgId = String(inv.organisationId || "");
     const subRef = db.doc(`orgSubscriptions/${orgId}`);
     const subSnap = await tx.get(subRef);

@@ -9,6 +9,7 @@ import { DialogProvider } from "./DialogProvider";
 import { ErrorBoundary } from "../components/ErrorBoundary";
 import { router } from "./routes";
 import { initEventSubscriptions } from "./eventRegistrar";
+import { monitoringService } from "../services/monitoringService";
 
 // Setup global TanStack Query Client for REST/Firebase states sync
 const queryClient = new QueryClient({
@@ -22,9 +23,10 @@ const queryClient = new QueryClient({
 });
 
 export const App: React.FC = () => {
-  // Initialize Enterprise Event Bus subscriptions
+  // Initialize Enterprise Event Bus subscriptions & global client error capture
   useEffect(() => {
     initEventSubscriptions();
+    return monitoringService.installGlobalHandlers();
   }, []);
 
   return (
