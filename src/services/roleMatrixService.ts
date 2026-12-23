@@ -1,5 +1,6 @@
 import { CANONICAL_ROLE_PERMISSIONS, Permission } from "../constants/permissions";
 import { auditService } from "./auditService";
+import { entitlementService } from "./entitlementService";
 import { cloudSyncService, SINGLETON_CACHE_MAP } from "./cloudSyncService";
 import { eventBus } from "./eventBus";
 import { CanonicalSaasRole, normalizeCanonicalRole, UserRole } from "../types/user";
@@ -82,6 +83,9 @@ export const roleMatrixService = {
     const actorCanon = normalizeCanonicalRole(actorRole);
     if (!["super_admin", "org_owner", "org_admin"].includes(actorCanon)) {
       throw new Error("Only Super Admin, Organisation Owner, or Org Admin can edit the Role Matrix.");
+    }
+    if (actorCanon !== "super_admin") {
+      entitlementService.assertFeature(undefined, "custom_role_matrix", "Custom Role Matrix");
     }
     if (targetRole === "super_admin") {
       throw new Error("Platform Super Admin privileges are system-protected and cannot be modified.");

@@ -15,6 +15,7 @@ export const getDashboardRoute = (role?: UserRole | string | null | undefined): 
   const canonical = normalizeCanonicalRole(role);
   switch (canonical) {
     case "super_admin":
+      return "/super-admin";
     case "org_owner":
     case "org_admin":
       return "/dashboard/owner";

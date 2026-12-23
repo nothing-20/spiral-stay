@@ -27,6 +27,10 @@ import { AssetConsole } from "../pages/AssetConsole";
 import { AnnouncementsConsole } from "../pages/AnnouncementsConsole";
 import { VoiceAiComingSoon } from "../pages/VoiceAiComingSoon";
 import { TenantPortal } from "../pages/TenantPortal";
+import { LandingPage } from "../pages/LandingPage";
+import { LegalPage } from "../pages/LegalPages";
+import { SuperAdminConsole } from "../pages/SuperAdminConsole";
+import { SupportConsole } from "../pages/SupportConsole";
 import { NotFoundPage, UnauthorizedPage } from "../pages/ErrorPage";
 import { ProtectedRoute } from "../components/ProtectedRoute";
 import { useAuth } from "../hooks/useAuth";
@@ -51,7 +55,7 @@ const RootRedirect = () => {
     return <Navigate to={getDashboardRoute(user.role)} replace />;
   }
 
-  return <Navigate to="/login" replace />;
+  return <LandingPage />;
 };
 
 export const router = createBrowserRouter([
@@ -59,6 +63,14 @@ export const router = createBrowserRouter([
   {
     path: "/",
     element: <RootRedirect />,
+  },
+  {
+    path: "/legal/privacy",
+    element: <LegalPage docType="privacy" />,
+  },
+  {
+    path: "/legal/terms",
+    element: <LegalPage docType="terms" />,
   },
   {
     path: "/pay/:token",
@@ -222,12 +234,7 @@ export const router = createBrowserRouter([
           // Shared Auth Routes
           {
             path: "support",
-            element: (
-              <div className="p-6 border border-border bg-card rounded-xl shadow-soft">
-                <h3 className="font-display font-bold text-lg mb-2">Property Helpdesk</h3>
-                <p className="text-sm text-muted-foreground">Submit operational bugs or device diagnostics.</p>
-              </div>
-            ),
+            element: <SupportConsole />,
           },
         ],
       },
@@ -235,6 +242,15 @@ export const router = createBrowserRouter([
   },
 
   // Error fallback paths
+  {
+    element: <ProtectedRoute allowedRoles={["super_admin"]} />,
+    children: [
+      {
+        path: "super-admin",
+        element: <SuperAdminConsole />,
+      },
+    ],
+  },
   {
     element: <ProtectedRoute allowedRoles={["tenant", "customer", "super_admin"]} />,
     children: [

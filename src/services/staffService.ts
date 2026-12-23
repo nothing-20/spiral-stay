@@ -10,6 +10,7 @@ import {
 } from "../types/operations";
 import { auditService } from "./auditService";
 import { cloudSyncService, COLLECTION_CACHE_MAP } from "./cloudSyncService";
+import { entitlementService } from "./entitlementService";
 import { eventBus } from "./eventBus";
 import { financeService } from "./financeService";
 
@@ -76,6 +77,11 @@ export const staffService = {
     role: StaffInvite["role"] = "operations",
     linkedStudentId?: string
   ): Promise<StaffInvite> {
+    if (role === "tenant") {
+      entitlementService.assertFeature(undefined, "tenant_portal", "Tenant Portal Invitations");
+    } else {
+      entitlementService.assertStaffQuota(undefined, 1);
+    }
     const invite: StaffInvite = {
       id: generateInviteCode(),
       hostelId,
