@@ -6,8 +6,14 @@ import { inventoryService } from "../services/inventoryService";
 import { studentService } from "../services/studentService";
 import { maintenanceService, isComplaintOverdue } from "../services/maintenanceService";
 import { eventBus } from "../services/eventBus";
+import { useAuth } from "../hooks/useAuth";
 import { useToast } from "../hooks/useToast";
 import { usePaymentSubmissionKey } from "../utils/paymentRequestKey";
+import {
+  computeOwnerAnalytics,
+  DatePreset,
+  getDateRangeForPreset,
+} from "../utils/analyticsHelper";
 import { Card, CardHeader, CardTitle, CardContent } from "../components/ui/Card";
 import { Button } from "../components/ui/Button";
 import { BottomSheet } from "../components/ui/BottomSheet";
@@ -31,11 +37,16 @@ import {
 import { HostelEvent } from "../types/event";
 
 export const OwnerDashboard: React.FC = () => {
+  const { user } = useAuth();
   const toast = useToast();
   const navigate = useNavigate();
 
   // State buffers
   const [renderCount, setRenderCount] = useState(0);
+  const [selectedPropertyId, setSelectedPropertyId] = useState<string>("ALL");
+  const [datePreset, setDatePreset] = useState<DatePreset>("month");
+  const [customFrom, setCustomFrom] = useState("");
+  const [customTo, setCustomTo] = useState("");
   const [liveEvents, setLiveEvents] = useState<HostelEvent[]>(() => eventBus.getEventHistory().slice(0, 8));
   const [activeTab, setActiveTab] = useState<"overview" | "alerts" | "activity">("overview");
 
@@ -67,6 +78,21 @@ export const OwnerDashboard: React.FC = () => {
       window.removeEventListener("hostelos_event_published", handleEventUpdate);
     };
   }, []);
+
+  const activeRange = useMemo(
+    () => getDateRangeForPreset(datePreset, customFrom, customTo),
+    [datePreset, customFrom, customTo]
+  );
+
+  const ownerAnalytics = useMemo(() => {
+    void renderCount;
+    return computeOwnerAnalytics({
+      propertyId: selectedPropertyId,
+      fromDate: activeRange.fromDate,
+      toDate: activeRange.toDate,
+      user,
+    });
+  }, [selectedPropertyId, activeRange.fromDate, activeRange.toDate, user, renderCount]);
 
   // 1. PROPERTY STATS
   const propertyStats = useMemo(() => {
@@ -298,17 +324,66 @@ export const OwnerDashboard: React.FC = () => {
       <div className="rounded-2xl sm:rounded-3xl bg-gradient-to-br from-neutral-900 via-neutral-900 to-neutral-950 text-white p-4 sm:p-6 shadow-xl border border-neutral-800 relative overflow-hidden">
         <div className="absolute top-0 right-0 w-64 h-64 bg-primary/20 rounded-full blur-3xl -mr-20 -mt-20 pointer-events-none" />
         
-        {/* Hostel Header Info */}
-        <div className="flex items-center justify-between relative z-10">
+        {/* Hostel Header Info + Property & Date Analytics Filters */}
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 relative z-10">
           <div>
             <span className="text-[10px] sm:text-xs uppercase tracking-wider text-primary font-bold">Live Hostel Pulse</span>
-            <h1 className="text-lg sm:text-2xl font-display font-bold leading-tight mt-0.5">HostelOS Residency</h1>
+            <h1 className="text-lg sm:text-2xl font-display font-bold leading-tight mt-0.5">
+              {selectedPropertyId === "ALL"
+                ? `All Authorized Properties (${ownerAnalytics.properties.length})`
+                : ownerAnalytics.properties.find((p) => p.id === selectedPropertyId)?.name || "Spiral Stay"}
+            </h1>
           </div>
-          <div className="flex items-center space-x-1.5 bg-emerald-500/20 text-emerald-400 border border-emerald-500/30 px-2.5 py-1 rounded-full text-[11px] font-semibold">
-            <span className="h-2 w-2 rounded-full bg-emerald-400 animate-pulse" />
-            <span>Active</span>
+          <div className="flex flex-wrap items-center gap-1.5">
+            <select
+              aria-label="Filter Property"
+              value={selectedPropertyId}
+              onChange={(e) => setSelectedPropertyId(e.target.value)}
+              className="h-8 px-2.5 rounded-full bg-white/10 border border-white/15 text-[11px] font-semibold text-white"
+            >
+              <option value="ALL" className="text-neutral-900">All Properties</option>
+              {ownerAnalytics.properties.map((p) => (
+                <option key={p.id} value={p.id} className="text-neutral-900">
+                  {p.name}
+                </option>
+              ))}
+            </select>
+            <select
+              aria-label="Filter Date Range"
+              value={datePreset}
+              onChange={(e) => setDatePreset(e.target.value as DatePreset)}
+              className="h-8 px-2.5 rounded-full bg-white/10 border border-white/15 text-[11px] font-semibold text-white"
+            >
+              <option value="today" className="text-neutral-900">Today</option>
+              <option value="week" className="text-neutral-900">This Week</option>
+              <option value="month" className="text-neutral-900">This Month</option>
+              <option value="prev_month" className="text-neutral-900">Previous Month</option>
+              <option value="all" className="text-neutral-900">All Recorded</option>
+              <option value="custom" className="text-neutral-900">Custom Range</option>
+            </select>
+            <div className="flex items-center space-x-1.5 bg-emerald-500/20 text-emerald-400 border border-emerald-500/30 px-2.5 py-1 rounded-full text-[11px] font-semibold">
+              <span className="h-2 w-2 rounded-full bg-emerald-400 animate-pulse" />
+              <span>Active</span>
+            </div>
           </div>
         </div>
+
+        {datePreset === "custom" && (
+          <div className="mt-2 flex flex-wrap gap-2 relative z-10 text-xs">
+            <input
+              type="date"
+              value={customFrom}
+              onChange={(e) => setCustomFrom(e.target.value)}
+              className="px-2.5 py-1 rounded-lg bg-white/10 border border-white/20 text-white text-[11px]"
+            />
+            <input
+              type="date"
+              value={customTo}
+              onChange={(e) => setCustomTo(e.target.value)}
+              className="px-2.5 py-1 rounded-lg bg-white/10 border border-white/20 text-white text-[11px]"
+            />
+          </div>
+        )}
 
         {/* 4 CORE KPI MICRO CARDS */}
         <div className="grid grid-cols-2 gap-2.5 sm:gap-4 mt-4 relative z-10">
@@ -518,16 +593,38 @@ export const OwnerDashboard: React.FC = () => {
                   <span className="font-bold font-mono text-foreground">₹{financialStats.expectedMonthlyRent.toLocaleString()}</span>
                 </div>
                 <div className="flex items-center justify-between text-xs">
-                  <span className="text-muted-foreground">Collected Inflow:</span>
-                  <span className="font-bold font-mono text-emerald-600">₹{financialStats.monthlyRevenue.toLocaleString()}</span>
+                  <span className="text-muted-foreground">Collected Inflow ({datePreset}):</span>
+                  <span className="font-bold font-mono text-emerald-600">₹{ownerAnalytics.rentCollected.toLocaleString()}</span>
                 </div>
                 <div className="flex items-center justify-between text-xs">
-                  <span className="text-muted-foreground">Recorded Expenses:</span>
-                  <span className="font-bold font-mono text-amber-600">₹{financialStats.expensesTotal.toLocaleString()}</span>
+                  <span className="text-muted-foreground">Recorded Expenses ({datePreset}):</span>
+                  <span className="font-bold font-mono text-amber-600">₹{ownerAnalytics.totalExpenses.toLocaleString()}</span>
+                </div>
+                <div className="flex items-center justify-between text-xs">
+                  <span className="text-muted-foreground">Net Operating Position:</span>
+                  <span className="font-bold font-mono text-foreground">₹{ownerAnalytics.netOperatingPosition.toLocaleString()}</span>
+                </div>
+                <div className="flex items-center justify-between text-xs">
+                  <span className="text-muted-foreground">Late Fees (Paid / Outstanding):</span>
+                  <span className="font-bold font-mono text-foreground">
+                    ₹{ownerAnalytics.lateFeesCollected.toLocaleString()} / ₹{ownerAnalytics.lateFeesOutstanding.toLocaleString()}
+                  </span>
+                </div>
+                <div className="flex items-center justify-between text-xs">
+                  <span className="text-muted-foreground">Advance Wallet Liabilities:</span>
+                  <span className="font-bold font-mono text-indigo-600">
+                    ₹{ownerAnalytics.advanceWalletLiabilities.toLocaleString()}
+                  </span>
+                </div>
+                <div className="flex items-center justify-between text-xs">
+                  <span className="text-muted-foreground">Pending NEFT/IMPS Transfers:</span>
+                  <span className="font-bold font-mono text-amber-600">
+                    {ownerAnalytics.pendingBankTransfersCount} (₹{ownerAnalytics.pendingBankTransfersAmount.toLocaleString()})
+                  </span>
                 </div>
                 <div className="flex items-center justify-between text-xs">
                   <span className="text-muted-foreground">Pending Rent Balance:</span>
-                  <span className="font-bold font-mono text-rose-600">₹{financialStats.outstandingRent.toLocaleString()}</span>
+                  <span className="font-bold font-mono text-rose-600">₹{ownerAnalytics.outstandingRent.toLocaleString()}</span>
                 </div>
                 <div className="grid grid-cols-3 gap-2 pt-1">
                   <Button

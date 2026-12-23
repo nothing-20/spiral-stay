@@ -30,6 +30,7 @@ export interface Student {
   emergencyContactPhone?: string;
 
   // Accommodation (References IDs)
+  propertyId?: string;
   buildingId: string;
   roomId: string;
   bedId: string;

@@ -5,6 +5,14 @@ import { migrationService } from "../services/migrationService";
 import { backupService } from "../services/backupService";
 import { staffService } from "../services/staffService";
 import { auditService, AuditLogEntry } from "../services/auditService";
+import {
+  ALL_CANONICAL_ROLES,
+  CONFIGURABLE_PERMISSIONS,
+  roleMatrixService,
+  SYSTEM_PROTECTED_PERMISSIONS,
+} from "../services/roleMatrixService";
+import { Permission } from "../constants/permissions";
+import { CanonicalSaasRole, normalizeCanonicalRole } from "../types/user";
 import { useToast } from "../hooks/useToast";
 import { useDialog } from "../hooks/useDialog";
 import { useAuth } from "../hooks/useAuth";
@@ -62,6 +70,31 @@ export const SystemSettings: React.FC = () => {
   const [cloudBusy, setCloudBusy] = useState(false);
   const [auditLogs, setAuditLogs] = useState<AuditLogEntry[]>(() => auditService.getAuditLogs());
   const [syncStatus, setSyncStatus] = useState(() => cloudSyncService.getStatus());
+  const [matrixTick, setMatrixTick] = useState(0);
+
+  const handleToggleRoleMatrixPermission = async (
+    targetRole: CanonicalSaasRole,
+    perm: Permission,
+    checked: boolean
+  ) => {
+    const currentEffective = roleMatrixService.getEffectivePermissions(targetRole);
+    const currentConfigOnly = currentEffective.filter((p) => CONFIGURABLE_PERMISSIONS.includes(p));
+    const nextConfigurable = checked
+      ? Array.from(new Set([...currentConfigOnly, perm]))
+      : currentConfigOnly.filter((p) => p !== perm);
+    try {
+      await roleMatrixService.updateRolePermissions(
+        targetRole,
+        nextConfigurable,
+        actorName,
+        currentUser?.role || "org_owner"
+      );
+      setMatrixTick((t) => t + 1);
+      toast.success(`Updated permissions for ${targetRole}`);
+    } catch (err: unknown) {
+      toast.error(err instanceof Error ? err.message : "Failed updating role matrix.");
+    }
+  };
 
   // CRUD Dialog controllers
   const [dialogTarget, setDialogTarget] = useState<
@@ -1080,6 +1113,105 @@ export const SystemSettings: React.FC = () => {
                 </Table>
               </CardContent>
             </Card>
+
+              <Card className="border-border/60">
+                <CardHeader className="pb-3">
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                    <div>
+                      <CardTitle className="flex items-center gap-2">
+                        <ShieldCheck className="h-4 w-4 text-primary" />
+                        <span>SaaS Role Matrix Settings (All 8 Roles)</span>
+                      </CardTitle>
+                      <CardDescription>
+                        System-protected permissions ({SYSTEM_PROTECTED_PERMISSIONS.join(", ")}) are locked by backend RBAC rules. Configurable operational permissions can be tuned for managers, accountants, receptionists, and staff.
+                      </CardDescription>
+                    </div>
+                  </div>
+                </CardHeader>
+                <CardContent className="p-0 overflow-x-auto">
+                  {void matrixTick}
+                  <Table>
+                    <TableHeader>
+                      <TableRow>
+                        <TableHead className="text-xs">Role</TableHead>
+                        <TableHead className="text-xs">System-Protected (Locked)</TableHead>
+                        <TableHead className="text-xs">Configurable Operational Scopes</TableHead>
+                      </TableRow>
+                    </TableHeader>
+                    <TableBody>
+                      {ALL_CANONICAL_ROLES.map((roleKey) => {
+                        const effective = roleMatrixService.getEffectivePermissions(roleKey);
+                        const actorCanon = normalizeCanonicalRole(currentUser?.role || "staff");
+                        const isRoleLocked =
+                          roleKey === "super_admin" ||
+                          roleKey === "org_owner" ||
+                          roleKey === "tenant" ||
+                          roleKey === actorCanon;
+                        const canManageMatrix = ["super_admin", "org_owner", "org_admin"].includes(actorCanon);
+
+                        return (
+                          <TableRow key={roleKey}>
+                            <TableCell className="text-xs font-bold whitespace-nowrap align-top">
+                              <span className="font-mono">{roleKey}</span>
+                              {isRoleLocked && (
+                                <span className="block text-[10px] font-medium text-amber-600 mt-0.5">
+                                  Protected Role
+                                </span>
+                              )}
+                            </TableCell>
+                            <TableCell className="align-top">
+                              <div className="flex flex-wrap gap-1 max-w-xs">
+                                {SYSTEM_PROTECTED_PERMISSIONS.map((perm) => {
+                                  const has = effective.includes(perm);
+                                  return (
+                                    <span
+                                      key={perm}
+                                      className={`px-1.5 py-0.5 rounded text-[10px] font-mono border ${
+                                        has
+                                          ? "bg-amber-500/15 text-amber-700 border-amber-500/30 font-semibold"
+                                          : "bg-muted/40 text-muted-foreground/50 border-border/30 line-through"
+                                      }`}
+                                    >
+                                      {perm}
+                                    </span>
+                                  );
+                                })}
+                              </div>
+                            </TableCell>
+                            <TableCell className="align-top">
+                              <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5 text-[11px]">
+                                {CONFIGURABLE_PERMISSIONS.map((perm) => {
+                                  const checked = effective.includes(perm);
+                                  return (
+                                    <label
+                                      key={perm}
+                                      className={`flex items-center gap-1.5 px-2 py-1 rounded border ${
+                                        checked
+                                          ? "border-primary/40 bg-primary/5 font-semibold text-foreground"
+                                          : "border-border/50 text-muted-foreground"
+                                      } ${isRoleLocked || !canManageMatrix ? "opacity-70 cursor-not-allowed" : "cursor-pointer"}`}
+                                    >
+                                      <input
+                                        type="checkbox"
+                                        disabled={isRoleLocked || !canManageMatrix}
+                                        checked={checked}
+                                        onChange={(e) =>
+                                          void handleToggleRoleMatrixPermission(roleKey, perm, e.target.checked)
+                                        }
+                                      />
+                                      <span className="font-mono text-[10px]">{perm}</span>
+                                    </label>
+                                  );
+                                })}
+                              </div>
+                            </TableCell>
+                          </TableRow>
+                        );
+                      })}
+                    </TableBody>
+                  </Table>
+                </CardContent>
+              </Card>
             </div>
           )}
 

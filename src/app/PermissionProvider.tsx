@@ -1,100 +1,15 @@
-import React, { createContext, useContext } from "react";
+import React, { createContext, useContext, useEffect, useState } from "react";
 import { useAuth } from "../hooks/useAuth";
 import { CanonicalSaasRole, normalizeCanonicalRole, UserRole } from "../types/user";
+import {
+  CANONICAL_ROLE_PERMISSIONS,
+  getPermissionsForRole,
+  Permission,
+} from "../constants/permissions";
+import { roleMatrixService } from "../services/roleMatrixService";
 
-export type Permission =
-  | "read:finance"
-  | "write:finance"
-  | "manage:finance"
-  | "approve:expenses"
-  | "read:operations"
-  | "write:operations"
-  | "read:kitchen"
-  | "write:kitchen"
-  | "view:pii"
-  | "manage:organisation"
-  | "manage:system"
-  | "read:tenant_portal";
-
-const OWNER_PERMISSIONS: Permission[] = [
-  "read:finance",
-  "write:finance",
-  "manage:finance",
-  "approve:expenses",
-  "read:operations",
-  "write:operations",
-  "read:kitchen",
-  "write:kitchen",
-  "view:pii",
-  "manage:organisation",
-  "manage:system",
-];
-
-const ORG_ADMIN_PERMISSIONS: Permission[] = [
-  "read:finance",
-  "write:finance",
-  "manage:finance",
-  "approve:expenses",
-  "read:operations",
-  "write:operations",
-  "read:kitchen",
-  "write:kitchen",
-  "view:pii",
-  "manage:organisation",
-  "manage:system",
-];
-
-const PROPERTY_MANAGER_PERMISSIONS: Permission[] = [
-  "read:finance",
-  "write:finance",
-  "read:operations",
-  "write:operations",
-  "read:kitchen",
-  "write:kitchen",
-  "view:pii",
-];
-
-const ACCOUNTANT_PERMISSIONS: Permission[] = [
-  "read:finance",
-  "write:finance",
-  "manage:finance",
-  "approve:expenses",
-  "read:operations",
-];
-
-const RECEPTIONIST_PERMISSIONS: Permission[] = [
-  "read:finance",
-  "write:finance",
-  "read:operations",
-  "write:operations",
-  "read:kitchen",
-  "write:kitchen",
-];
-
-const STAFF_PERMISSIONS: Permission[] = [
-  "read:operations",
-  "read:kitchen",
-  "write:kitchen",
-];
-
-const TENANT_PERMISSIONS: Permission[] = ["read:tenant_portal"];
-
-export const CANONICAL_ROLE_PERMISSIONS: Record<CanonicalSaasRole, Permission[]> = {
-  super_admin: OWNER_PERMISSIONS,
-  org_owner: OWNER_PERMISSIONS,
-  org_admin: ORG_ADMIN_PERMISSIONS,
-  property_manager: PROPERTY_MANAGER_PERMISSIONS,
-  accountant: ACCOUNTANT_PERMISSIONS,
-  receptionist: RECEPTIONIST_PERMISSIONS,
-  staff: STAFF_PERMISSIONS,
-  tenant: TENANT_PERMISSIONS,
-};
-
-export function getPermissionsForRole(role?: UserRole | string | null): Permission[] {
-  if (!role) return [];
-  const canonical = normalizeCanonicalRole(role);
-  return CANONICAL_ROLE_PERMISSIONS[canonical] || [];
-}
+export { CANONICAL_ROLE_PERMISSIONS, getPermissionsForRole };
+export type { Permission };
 
 interface PermissionContextType {
   hasPermission: (permission: Permission) => boolean;
@@ -112,10 +27,17 @@ const PermissionContext = createContext<PermissionContextType>({
 
 export const PermissionProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const { user } = useAuth();
+  const [, setMatrixTick] = useState(0);
+
+  useEffect(() => {
+    const refresh = () => setMatrixTick((t) => t + 1);
+    window.addEventListener("hostelos_settings_updated", refresh);
+    return () => window.removeEventListener("hostelos_settings_updated", refresh);
+  }, []);
 
   const userRole = user?.role;
   const canonicalRole = userRole ? normalizeCanonicalRole(userRole) : null;
-  const permissions = getPermissionsForRole(userRole);
+  const permissions = userRole ? roleMatrixService.getEffectivePermissions(userRole) : [];
 
   const hasPermission = (permission: Permission): boolean => {
     return permissions.includes(permission);

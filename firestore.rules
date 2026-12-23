@@ -349,9 +349,10 @@ service cloud.firestore {
       // FINANCIAL TRANSACTIONS (APPEND-ONLY & ROLE-RESTRICTED)
       // -------------------------------------------------------
       match /transactions/{txnId} {
-        allow read: if isOpsOrOwner(hostelId);
+        allow read: if isOpsOrOwner(hostelId)
+          || isTenantSelf(hostelId, resource.data.studentId);
 
-        // Owner can post any valid transaction (credits, debits, adjustments, refunds, billing).
+        // Owner/Finance can post any valid transaction (credits, debits, adjustments, refunds, billing, late fees, wallet).
         // Operations/Receptionist can ONLY post positive payment Credits (Monthly Rent / Security Deposit).
         // No client may mark a payment record as gateway-verified (reserved for trusted Phase 4 server webhooks).
         allow create: if isOpsOrOwner(hostelId)
@@ -369,6 +370,8 @@ service cloud.firestore {
             'Monthly Rent',
             'Security Deposit',
             'Deposit Refund',
+            'Advance Deposit',
+            'Late Fee',
             'Utility Charge',
             'Food Charge',
             'Penalty',
@@ -386,7 +389,7 @@ service cloud.firestore {
           && !('gatewaySignature' in request.resource.data)
           && (!('verificationSource' in request.resource.data) || request.resource.data.verificationSource == 'manual')
           && (
-            isOwner(hostelId)
+            isFinanceRole(hostelId)
             || (
               request.resource.data.type == 'Credit'
               && request.resource.data.category in ['Monthly Rent', 'Security Deposit']
@@ -456,9 +459,17 @@ service cloud.firestore {
       // OWNER-ONLY CONFIGURATION, AUTOMATION, EVENTS & BACKUPS
       // -------------------------------------------------------
       match /settings/{docId} {
-        // Ops needs read access to rent plans, room types, meal timings for admissions/kitchen
-        allow read: if isOpsOrOwner(hostelId);
-        allow write: if isOwner(hostelId);
+        allow read: if isOpsOrOwner(hostelId)
+          || (docId in ['roleMatrix', 'lateFeePolicy'] && isActiveMember(hostelId));
+        allow write: if isOwner(hostelId)
+          && (
+            docId != 'roleMatrix'
+            || (
+              !('roleOverrides' in request.resource.data)
+              || (!('super_admin' in request.resource.data.roleOverrides)
+                  && !('org_owner' in request.resource.data.roleOverrides))
+            )
+          );
       }
 
       match /customizations/{docId} {
@@ -491,7 +502,9 @@ service cloud.firestore {
       // DOCUMENTS VAULT (Verification & Delete are Owner-Only)
       // -------------------------------------------------------
       match /documents/{docId} {
-        allow read, create: if isOpsOrOwner(hostelId);
+        allow read: if isOpsOrOwner(hostelId)
+          || (resource.data.entityType == 'Student' && isTenantSelf(hostelId, resource.data.entityId));
+        allow create: if isOpsOrOwner(hostelId);
         allow update: if isOwner(hostelId)
           || (
             isOpsOrOwner(hostelId)
@@ -506,7 +519,20 @@ service cloud.firestore {
       match /students/{studentId} {
         allow get: if isOpsOrOwner(hostelId) || isTenantSelf(hostelId, studentId);
         allow list: if isOpsOrOwner(hostelId);
-        allow create, update: if isOpsOrOwner(hostelId);
+        allow create: if isOpsOrOwner(hostelId);
+        allow update: if isOpsOrOwner(hostelId)
+          || (
+            isTenantSelf(hostelId, studentId)
+            && request.resource.data.id == resource.data.id
+            && request.resource.data.name == resource.data.name
+            && request.resource.data.get('roomId', null) == resource.data.get('roomId', null)
+            && request.resource.data.get('bedId', null) == resource.data.get('bedId', null)
+            && request.resource.data.get('rentPlanId', null) == resource.data.get('rentPlanId', null)
+            && request.resource.data.get('depositPaid', 0) == resource.data.get('depositPaid', 0)
+            && request.resource.data.get('outstandingBalance', 0) == resource.data.get('outstandingBalance', 0)
+            && request.resource.data.status == resource.data.status
+            && request.resource.data.stage == resource.data.stage
+          );
         allow delete: if isOwner(hostelId);
       }
 
@@ -617,7 +643,15 @@ service cloud.firestore {
             && currentUser().role in ['tenant', 'customer']
             && resource.data.studentId == currentUser().linkedStudentId
           );
-        allow create: if isStaffMember(hostelId)
+        allow create: if (
+          isStaffMember(hostelId)
+          || (
+            isActiveMember(hostelId)
+            && currentUser().role in ['tenant', 'customer']
+            && request.resource.data.studentId == currentUser().linkedStudentId
+            && request.resource.data.status == 'Open'
+          )
+        )
           && request.resource.data.id is string
           && request.resource.data.id == complaintId
           && request.resource.data.title is string
@@ -689,7 +723,8 @@ service cloud.firestore {
       // PHASE 4: SMART RENT INVOICES, PAYMENT LINKS, ORDERS & VERIFIED PAYMENTS
       // -------------------------------------------------------
       match /invoices/{invoiceId} {
-        allow read: if isOpsOrOwner(hostelId);
+        allow read: if isOpsOrOwner(hostelId)
+          || isTenantSelf(hostelId, resource.data.studentId);
         allow create: if isOpsOrOwner(hostelId)
           && request.resource.data.id == invoiceId
           && request.resource.data.studentId is string
@@ -753,9 +788,10 @@ service cloud.firestore {
         allow delete: if false;
       }
 
-      // Clients may only write verified manual cash or verified direct UPI entries with gatewayVerified == false.
+      // Clients may only write verified manual cash, direct UPI, bank transfer, or wallet adjustments with gatewayVerified == false.
       match /payments/{paymentId} {
-        allow read: if isOpsOrOwner(hostelId);
+        allow read: if isOpsOrOwner(hostelId)
+          || isTenantSelf(hostelId, resource.data.studentId);
         allow create: if isOpsOrOwner(hostelId)
           && request.resource.data.id == paymentId
           && request.resource.data.amount is number
@@ -763,7 +799,7 @@ service cloud.firestore {
           && request.resource.data.amount <= 10000000
           && request.resource.data.currency == 'INR'
           && request.resource.data.gatewayVerified == false
-          && request.resource.data.verificationSource in ['manual_cash', 'manual_upi_verified']
+          && request.resource.data.verificationSource in ['manual_cash', 'manual_upi_verified', 'manual_bank_transfer', 'wallet_advance']
           && !('gatewayPaymentId' in request.resource.data)
           && (!('collectedByUid' in request.resource.data) || request.resource.data.collectedByUid == request.auth.uid)
           && (!('hostelId' in request.resource.data) || request.resource.data.hostelId == hostelId);
@@ -936,6 +972,77 @@ service cloud.firestore {
       match /announcements/{annId} {
         allow read: if isActiveMember(hostelId);
         allow create, update: if isOpsOrOwner(hostelId) && request.resource.data.id == annId;
+        allow delete: if isOwner(hostelId);
+      }
+
+      // -------------------------------------------------------
+      // PHASE C: BANK TRANSFERS, LATE FEES & ADVANCE WALLET
+      // -------------------------------------------------------
+      match /utrRegistry/{utrKey} {
+        allow read: if isOpsOrOwner(hostelId) || isActiveMember(hostelId);
+        allow create: if isActiveMember(hostelId)
+          && request.resource.data.utrNormalized == utrKey;
+        allow update, delete: if false;
+      }
+
+      match /bankTransfers/{transferId} {
+        allow read: if isOpsOrOwner(hostelId)
+          || isTenantSelf(hostelId, resource.data.studentId);
+        allow create: if (
+            isOpsOrOwner(hostelId)
+            || isTenantSelf(hostelId, request.resource.data.studentId)
+          )
+          && request.resource.data.id == transferId
+          && request.resource.data.status == 'PendingVerification'
+          && request.resource.data.manualVerificationRequired == true
+          && request.resource.data.verificationSource == 'manual_bank_transfer'
+          && request.resource.data.amount is number
+          && request.resource.data.amount > 0
+          && request.resource.data.utrNumber is string
+          && request.resource.data.utrNumber.size() >= 6;
+        allow update: if isFinanceRole(hostelId)
+          && request.resource.data.id == resource.data.id
+          && request.resource.data.utrNormalized == resource.data.utrNormalized
+          && request.resource.data.status in ['Verified', 'Rejected'];
+        allow delete: if false;
+      }
+
+      match /lateFeeCharges/{chargeId} {
+        allow read: if isOpsOrOwner(hostelId)
+          || isTenantSelf(hostelId, resource.data.studentId);
+        allow create, update: if isFinanceRole(hostelId)
+          && request.resource.data.id == chargeId
+          && request.resource.data.amount is number
+          && request.resource.data.amount > 0
+          && request.resource.data.status in ['Applied', 'Reversed'];
+        allow delete: if false;
+      }
+
+      match /walletTransactions/{entryId} {
+        allow read: if isOpsOrOwner(hostelId)
+          || isTenantSelf(hostelId, resource.data.studentId);
+        allow create: if isFinanceRole(hostelId)
+          && request.resource.data.id == entryId
+          && request.resource.data.amount is number
+          && request.resource.data.amount > 0
+          && request.resource.data.direction in ['Credit', 'Debit'];
+        allow update, delete: if false;
+      }
+
+      match /walletRefundRequests/{reqId} {
+        allow read: if isOpsOrOwner(hostelId)
+          || isTenantSelf(hostelId, resource.data.studentId);
+        allow create: if (
+            isOpsOrOwner(hostelId)
+            || isTenantSelf(hostelId, request.resource.data.studentId)
+          )
+          && request.resource.data.id == reqId
+          && request.resource.data.amount is number
+          && request.resource.data.amount > 0
+          && request.resource.data.status == 'Pending';
+        allow update: if isFinanceRole(hostelId)
+          && request.resource.data.id == resource.data.id
+          && request.resource.data.status in ['Pending', 'Approved', 'Rejected', 'Paid'];
         allow delete: if isOwner(hostelId);
       }
     }
