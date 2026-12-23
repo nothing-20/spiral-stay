@@ -2,6 +2,7 @@ import React, { useState, useEffect, useMemo } from "react";
 import { financeService } from "../services/financeService";
 import { studentService } from "../services/studentService";
 import { configService } from "../services/configService";
+import { storageService } from "../services/storageService";
 import { useAuth } from "../hooks/useAuth";
 import { useToast } from "../hooks/useToast";
 import { useDialog } from "../hooks/useDialog";
@@ -28,7 +29,7 @@ import {
   Receipt,
   Trash2,
 } from "lucide-react";
-import { HostelExpense, Transaction, StudentLedger, TransactionType } from "../types/finance";
+import { HostelExpense, RecurringExpenseSchedule, Transaction, StudentLedger, TransactionType } from "../types/finance";
 
 export const FinanceConsole: React.FC = () => {
   const { user } = useAuth();
@@ -39,6 +40,9 @@ export const FinanceConsole: React.FC = () => {
   const [ledgers, setLedgers] = useState<StudentLedger[]>(() => financeService.getLedgers());
   const [transactions, setTransactions] = useState<Transaction[]>(() => financeService.getTransactions());
   const [expenses, setExpenses] = useState<HostelExpense[]>(() => financeService.getExpenses());
+  const [recurringSchedules, setRecurringSchedules] = useState<RecurringExpenseSchedule[]>(() =>
+    financeService.getRecurringExpenses()
+  );
   const [selectedTx, setSelectedTx] = useState<Transaction | null>(null);
   const [sectionTab, setSectionTab] = useState<"transactions" | "expenses" | "overdue">("transactions");
 
@@ -78,11 +82,17 @@ export const FinanceConsole: React.FC = () => {
   const [expVendor, setExpVendor] = useState("");
   const [expDate, setExpDate] = useState(() => new Date().toISOString().split("T")[0]);
   const [expNotes, setExpNotes] = useState("");
+  const [expBillFile, setExpBillFile] = useState<File | null>(null);
+  const [recTitle, setRecTitle] = useState("");
+  const [recAmount, setRecAmount] = useState<number>(0);
+  const [recCategory, setRecCategory] = useState("Electricity");
+  const [recDay, setRecDay] = useState<number>(5);
 
   const loadData = () => {
     setLedgers(financeService.getLedgers());
     setTransactions(financeService.getTransactions());
     setExpenses(financeService.getExpenses());
+    setRecurringSchedules(financeService.getRecurringExpenses());
   };
 
   useEffect(() => {
@@ -223,7 +233,14 @@ export const FinanceConsole: React.FC = () => {
       return;
     }
     try {
-      await financeService.addExpense({
+      let attachmentUrl: string | undefined;
+      let attachmentPath: string | undefined;
+      if (expBillFile) {
+        const uploaded = await storageService.uploadExpenseAttachment(`EXP-${Date.now()}`, expBillFile);
+        attachmentUrl = uploaded.downloadURL;
+        attachmentPath = uploaded.storagePath;
+      }
+      const created = await financeService.addExpense({
         title: expTitle,
         category: expCategory,
         amount: expAmount,
@@ -232,13 +249,21 @@ export const FinanceConsole: React.FC = () => {
         expenseDate: expDate,
         notes: expNotes,
         recordedBy: user?.displayName || user?.email || "Operator",
+        actorRole: user?.role,
+        attachmentUrl,
+        attachmentPath,
       });
-      toast.success(`Recorded expense ₹${expAmount.toLocaleString()}.`);
+      toast.success(
+        created.approvalStatus === "PendingApproval"
+          ? `Submitted expense ₹${expAmount.toLocaleString()} for Owner/Accountant approval.`
+          : `Recorded expense ₹${expAmount.toLocaleString()}.`
+      );
       setIsExpenseModalOpen(false);
       setExpTitle("");
       setExpAmount(0);
       setExpVendor("");
       setExpNotes("");
+      setExpBillFile(null);
       loadData();
     } catch (err: unknown) {
       toast.error(err instanceof Error ? err.message : "Failed to record expense.");
@@ -490,7 +515,90 @@ export const FinanceConsole: React.FC = () => {
       </div>
 
       {sectionTab === "expenses" && (
-        <div className="space-y-2.5">
+        <div className="space-y-4">
+          <HasPermission permission="approve:expenses">
+            <Card className="p-4 border-border/60 space-y-3">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                <div>
+                  <h3 className="text-xs font-bold uppercase tracking-wider text-muted-foreground">
+                    Recurring Expense Schedules ({recurringSchedules.length})
+                  </h3>
+                  <p className="text-[11px] text-muted-foreground">
+                    Configure monthly utilities/rent/cleaning bills and post cleanly per period without duplicates.
+                  </p>
+                </div>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={() => {
+                    const periodKey = new Date().toISOString().slice(0, 7);
+                    void financeService
+                      .runRecurringExpensesForPeriod(
+                        periodKey,
+                        user?.displayName || "Finance Desk",
+                        user?.role || "org_owner"
+                      )
+                      .then((res) => {
+                        toast.success(`Posted ${res.posted.length} recurring bill(s), skipped ${res.skippedCount}.`);
+                        loadData();
+                      });
+                  }}
+                >
+                  Run Recurring Bills ({new Date().toISOString().slice(0, 7)})
+                </Button>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-5 gap-2 text-xs">
+                <Input
+                  placeholder="Schedule title (e.g. Fiber WiFi)"
+                  value={recTitle}
+                  onChange={(e) => setRecTitle(e.target.value)}
+                  className="sm:col-span-2 h-9"
+                />
+                <Input
+                  placeholder="Category"
+                  value={recCategory}
+                  onChange={(e) => setRecCategory(e.target.value)}
+                  className="h-9"
+                />
+                <Input
+                  type="number"
+                  min={1}
+                  placeholder="₹ Amount"
+                  value={recAmount || ""}
+                  onChange={(e) => setRecAmount(Number(e.target.value))}
+                  className="h-9"
+                />
+                <Button
+                  size="sm"
+                  className="h-9"
+                  onClick={() => {
+                    if (!recTitle.trim() || recAmount <= 0) return;
+                    void financeService
+                      .addRecurringExpense({
+                        title: recTitle,
+                        category: recCategory,
+                        amount: recAmount,
+                        paymentMode: "UPI",
+                        frequency: "Monthly",
+                        dayOfMonth: recDay,
+                        createdBy: user?.displayName || "Owner",
+                        actorRole: user?.role || "org_owner",
+                      })
+                      .then(() => {
+                        setRecTitle("");
+                        setRecAmount(0);
+                        setRecDay(5);
+                        loadData();
+                        toast.success("Recurring expense schedule saved.");
+                      });
+                  }}
+                >
+                  + Add Schedule
+                </Button>
+              </div>
+            </Card>
+          </HasPermission>
+
           {filteredExpenses.length === 0 ? (
             <EmptyState
               title="No Operating Expenses Found"
@@ -504,7 +612,7 @@ export const FinanceConsole: React.FC = () => {
                     <TableHead>Date</TableHead>
                     <TableHead>Title / Vendor</TableHead>
                     <TableHead>Category</TableHead>
-                    <TableHead>Mode</TableHead>
+                    <TableHead>Approval & Bill</TableHead>
                     <TableHead className="text-right">Amount</TableHead>
                     <TableHead className="text-right">Action</TableHead>
                   </TableRow>
@@ -516,15 +624,82 @@ export const FinanceConsole: React.FC = () => {
                       <TableCell>
                         <div className="font-semibold text-xs">{exp.title}</div>
                         <div className="text-[11px] text-muted-foreground">
-                          {exp.vendorName || "Direct"} · By {exp.recordedBy}
+                          {exp.vendorName || "Direct"} · By {exp.recordedBy} ({exp.paymentMode})
                         </div>
                       </TableCell>
                       <TableCell className="text-xs">{exp.category}</TableCell>
-                      <TableCell className="text-xs">{exp.paymentMode}</TableCell>
+                      <TableCell className="text-xs space-y-1">
+                        <span
+                          className={`px-2 py-0.5 rounded-full text-[10px] font-bold uppercase inline-block ${
+                            exp.approvalStatus === "PendingApproval"
+                              ? "bg-amber-500/15 text-amber-700"
+                              : exp.approvalStatus === "Rejected"
+                                ? "bg-rose-500/15 text-rose-700"
+                                : "bg-emerald-500/15 text-emerald-700"
+                          }`}
+                        >
+                          {exp.approvalStatus || "Approved"}
+                        </span>
+                        {exp.attachmentUrl && (
+                          <a
+                            href={exp.attachmentUrl}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="block text-[10px] text-primary underline"
+                          >
+                            View Bill
+                          </a>
+                        )}
+                      </TableCell>
                       <TableCell className="text-right font-mono font-bold text-rose-600">
                         ₹{exp.amount.toLocaleString()}
                       </TableCell>
-                      <TableCell className="text-right">
+                      <TableCell className="text-right space-x-1">
+                        {exp.approvalStatus === "PendingApproval" && (
+                          <HasPermission permission="approve:expenses">
+                            <Button
+                              size="sm"
+                              variant="outline"
+                              className="h-7 text-[10px] text-emerald-700"
+                              onClick={() =>
+                                void financeService
+                                  .approveExpense(
+                                    exp.id,
+                                    "Approved",
+                                    user?.displayName || "Owner",
+                                    user?.role || "org_owner"
+                                  )
+                                  .then(() => {
+                                    toast.success("Expense approved.");
+                                    loadData();
+                                  })
+                              }
+                            >
+                              Approve
+                            </Button>
+                            <Button
+                              size="sm"
+                              variant="ghost"
+                              className="h-7 text-[10px] text-rose-600"
+                              onClick={() =>
+                                void financeService
+                                  .approveExpense(
+                                    exp.id,
+                                    "Rejected",
+                                    user?.displayName || "Owner",
+                                    user?.role || "org_owner",
+                                    "Rejected in Finance Review"
+                                  )
+                                  .then(() => {
+                                    toast.info("Expense rejected.");
+                                    loadData();
+                                  })
+                              }
+                            >
+                              Reject
+                            </Button>
+                          </HasPermission>
+                        )}
                         <HasPermission permission="manage:finance">
                           <Button
                             size="icon"
@@ -785,6 +960,15 @@ export const FinanceConsole: React.FC = () => {
           <div>
             <Label className="mb-1 block">Notes</Label>
             <Input value={expNotes} onChange={(e) => setExpNotes(e.target.value)} placeholder="Bill reference / details" className="h-10" />
+          </div>
+          <div>
+            <Label className="mb-1 block">Attach Bill / Receipt (PDF or Image)</Label>
+            <Input
+              type="file"
+              accept="image/*,application/pdf"
+              onChange={(e) => setExpBillFile(e.target.files?.[0] || null)}
+              className="h-10 pt-1.5 text-xs"
+            />
           </div>
         </div>
       </BottomSheet>

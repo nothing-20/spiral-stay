@@ -16,6 +16,9 @@ import {
   Wrench,
   BarChart3,
   PhoneCall,
+  Package,
+  Megaphone,
+  UserCheck,
   LucideIcon,
 } from "lucide-react";
 import { UserRole } from "../types/user";
@@ -103,6 +106,24 @@ export const navigationItems: NavItem[] = [
     path: "/dashboard/operations/maintenance",
     icon: Wrench,
     roles: ["owner", "org_owner", "org_admin", "operations", "property_manager", "receptionist", "staff", "super_admin"],
+  },
+  {
+    title: "Visitor Log",
+    path: "/dashboard/operations/visitors",
+    icon: UserCheck,
+    roles: ["owner", "org_owner", "org_admin", "operations", "property_manager", "receptionist", "staff", "super_admin"],
+  },
+  {
+    title: "Facility Assets",
+    path: "/dashboard/owner/assets",
+    icon: Package,
+    roles: ["owner", "org_owner", "org_admin", "operations", "property_manager", "receptionist", "staff", "super_admin"],
+  },
+  {
+    title: "Notices & Alerts",
+    path: "/dashboard/operations/notifications",
+    icon: Megaphone,
+    roles: ["owner", "org_owner", "org_admin", "accountant", "operations", "property_manager", "receptionist", "staff", "super_admin"],
   },
   {
     title: "Staff & Team",

@@ -22,6 +22,9 @@ import { AutomationConsole } from "../pages/AutomationConsole";
 import { AdmissionWizard } from "../pages/AdmissionWizard";
 import { DocumentConsole } from "../pages/DocumentConsole";
 import { DigitalTwin } from "../pages/DigitalTwin";
+import { VisitorConsole } from "../pages/VisitorConsole";
+import { AssetConsole } from "../pages/AssetConsole";
+import { AnnouncementsConsole } from "../pages/AnnouncementsConsole";
 import { VoiceAiComingSoon } from "../pages/VoiceAiComingSoon";
 import { NotFoundPage, UnauthorizedPage } from "../pages/ErrorPage";
 import { ProtectedRoute } from "../components/ProtectedRoute";
@@ -199,6 +202,18 @@ export const router = createBrowserRouter([
               {
                 path: "operations/tasks",
                 element: <OperationsDashboard />,
+              },
+              {
+                path: "operations/visitors",
+                element: <VisitorConsole />,
+              },
+              {
+                path: "owner/assets",
+                element: <AssetConsole />,
+              },
+              {
+                path: "operations/notifications",
+                element: <AnnouncementsConsole />,
               },
             ],
           },

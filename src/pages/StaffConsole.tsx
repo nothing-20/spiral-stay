@@ -1,6 +1,14 @@
 import React, { useEffect, useState } from "react";
 import { staffService } from "../services/staffService";
+import { opsTaskService, OpsTaskItem, OpsTaskStatus } from "../services/opsTaskService";
 import { auditService, AuditLogEntry } from "../services/auditService";
+import {
+  AttendanceStatus,
+  StaffAttendanceRecord,
+  StaffLeaveRequest,
+  StaffPayrollRecord,
+  StaffSalaryStructure,
+} from "../types/operations";
 import { cloudSyncService } from "../services/cloudSyncService";
 import { useAuth } from "../hooks/useAuth";
 import { usePermission } from "../hooks/usePermission";
@@ -37,8 +45,28 @@ export const StaffConsole: React.FC = () => {
   const hostelId = user?.hostelId || cloudSyncService.getActiveHostelId() || "mock-hostel-1";
   const actorName = user?.displayName || user?.email || "Operator";
 
-  const [activeTab, setActiveTab] = useState<"roster" | "invites" | "activity">("roster");
+  const [activeTab, setActiveTab] = useState<"roster" | "attendance" | "payroll" | "tasks" | "invites" | "activity">("roster");
   const [profiles, setProfiles] = useState<StaffProfileRecord[]>(() => staffService.getStaffProfiles());
+  const [attendanceList, setAttendanceList] = useState<StaffAttendanceRecord[]>(() => staffService.getAttendance());
+  const [attDate, setAttDate] = useState(() => new Date().toISOString().split("T")[0]);
+  const [leaves, setLeaves] = useState<StaffLeaveRequest[]>(() => staffService.getLeaves());
+  const [salaryStructures, setSalaryStructures] = useState<StaffSalaryStructure[]>(() => staffService.getSalaryStructures());
+  const [payrollRecords, setPayrollRecords] = useState<StaffPayrollRecord[]>(() => staffService.getPayrollRecords());
+  const [payrollPeriod, setPayrollPeriod] = useState(() => new Date().toISOString().slice(0, 7));
+  const [salStaffId, setSalStaffId] = useState("");
+  const [salBase, setSalBase] = useState<number>(18000);
+  const [salHra, setSalHra] = useState<number>(2000);
+  const [salDed, setSalDed] = useState<number>(0);
+  const [tasks, setTasks] = useState<OpsTaskItem[]>(() => opsTaskService.getTasks());
+  const [taskTitle, setTaskTitle] = useState("");
+  const [taskAssignee, setTaskAssignee] = useState("");
+  const [taskPriority, setTaskPriority] = useState<"High" | "Medium" | "Low">("Medium");
+  const [taskDue, setTaskDue] = useState(() => new Date().toISOString().split("T")[0]);
+  const [leaveStaffId, setLeaveStaffId] = useState("");
+  const [leaveFrom, setLeaveFrom] = useState(() => new Date().toISOString().split("T")[0]);
+  const [leaveTo, setLeaveTo] = useState(() => new Date().toISOString().split("T")[0]);
+  const [leaveDays, setLeaveDays] = useState(1);
+  const [leaveReason, setLeaveReason] = useState("");
   const [invites, setInvites] = useState<StaffInvite[]>([]);
   const [accounts, setAccounts] = useState<UserProfile[]>([]);
   const [auditLogs, setAuditLogs] = useState<AuditLogEntry[]>(() => auditService.getAuditLogs());
@@ -58,6 +86,11 @@ export const StaffConsole: React.FC = () => {
 
   const reloadData = async () => {
     setProfiles(staffService.getStaffProfiles());
+    setAttendanceList(staffService.getAttendance());
+    setLeaves(staffService.getLeaves());
+    setSalaryStructures(staffService.getSalaryStructures());
+    setPayrollRecords(staffService.getPayrollRecords());
+    setTasks(opsTaskService.getTasks());
     setAuditLogs(auditService.getAuditLogs());
     if (isOwner) {
       const [invList, accList] = await Promise.all([
@@ -221,20 +254,46 @@ export const StaffConsole: React.FC = () => {
       </div>
 
       {/* Tabs */}
-      <div className="flex items-center space-x-1 bg-neutral-200/60 dark:bg-neutral-800/60 p-1 rounded-xl">
+      <div className="flex items-center space-x-1 bg-neutral-200/60 dark:bg-neutral-800/60 p-1 rounded-xl overflow-x-auto">
         <button
           onClick={() => setActiveTab("roster")}
-          className={`flex-1 py-2 text-xs font-bold rounded-lg transition-all ${
+          className={`flex-1 py-2 px-2 text-xs font-bold rounded-lg transition-all whitespace-nowrap ${
             activeTab === "roster" ? "bg-card text-foreground shadow-sm" : "text-muted-foreground"
           }`}
         >
-          Team Roster ({profiles.length})
+          Roster ({profiles.length})
+        </button>
+        <button
+          onClick={() => setActiveTab("attendance")}
+          className={`flex-1 py-2 px-2 text-xs font-bold rounded-lg transition-all whitespace-nowrap ${
+            activeTab === "attendance" ? "bg-card text-foreground shadow-sm" : "text-muted-foreground"
+          }`}
+        >
+          Attendance & Leaves
+        </button>
+        {hasPermission("manage:finance") && (
+          <button
+            onClick={() => setActiveTab("payroll")}
+            className={`flex-1 py-2 px-2 text-xs font-bold rounded-lg transition-all whitespace-nowrap ${
+              activeTab === "payroll" ? "bg-card text-foreground shadow-sm" : "text-muted-foreground"
+            }`}
+          >
+            Payroll & Salaries
+          </button>
+        )}
+        <button
+          onClick={() => setActiveTab("tasks")}
+          className={`flex-1 py-2 px-2 text-xs font-bold rounded-lg transition-all whitespace-nowrap ${
+            activeTab === "tasks" ? "bg-card text-foreground shadow-sm" : "text-muted-foreground"
+          }`}
+        >
+          Tasks ({tasks.length})
         </button>
         {isOwner && (
           <>
             <button
               onClick={() => setActiveTab("invites")}
-              className={`flex-1 py-2 text-xs font-bold rounded-lg transition-all ${
+              className={`flex-1 py-2 px-2 text-xs font-bold rounded-lg transition-all whitespace-nowrap ${
                 activeTab === "invites" ? "bg-card text-foreground shadow-sm" : "text-muted-foreground"
               }`}
             >
@@ -242,11 +301,11 @@ export const StaffConsole: React.FC = () => {
             </button>
             <button
               onClick={() => setActiveTab("activity")}
-              className={`flex-1 py-2 text-xs font-bold rounded-lg transition-all ${
+              className={`flex-1 py-2 px-2 text-xs font-bold rounded-lg transition-all whitespace-nowrap ${
                 activeTab === "activity" ? "bg-card text-foreground shadow-sm" : "text-muted-foreground"
               }`}
             >
-              Staff Activity ({auditLogs.length})
+              Activity ({auditLogs.length})
             </button>
           </>
         )}
@@ -507,6 +566,331 @@ export const StaffConsole: React.FC = () => {
             </Card>
           </div>
         </div>
+      )}
+
+      {/* TAB: ATTENDANCE & LEAVES */}
+      {activeTab === "attendance" && (
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+          <Card className="p-4 space-y-3 border-border/60">
+            <div className="flex items-center justify-between gap-2">
+              <h3 className="text-sm font-bold">Daily Attendance ({attDate})</h3>
+              <Input type="date" value={attDate} onChange={(e) => setAttDate(e.target.value)} className="h-8 w-36 text-xs" />
+            </div>
+            <div className="space-y-2">
+              {profiles.map((p) => {
+                const rec = attendanceList.find((a) => a.staffProfileId === p.id && a.dateStr === attDate);
+                return (
+                  <div key={p.id} className="p-3 rounded-xl border border-border/60 text-xs flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <div className="font-semibold">{p.displayName}</div>
+                      <div className="text-[11px] text-muted-foreground">
+                        {rec ? `Status: ${rec.status}${rec.checkInTime ? ` · In ${rec.checkInTime.slice(11, 16)}` : ""}${rec.checkOutTime ? ` · Out ${rec.checkOutTime.slice(11, 16)}` : ""}` : "Not marked today"}
+                      </div>
+                    </div>
+                    <div className="flex gap-1">
+                      {(["Present", "Half Day", "Absent"] as AttendanceStatus[]).map((st) => (
+                        <Button
+                          key={st}
+                          size="sm"
+                          variant={rec?.status === st ? "default" : "outline"}
+                          className="h-7 text-[10px] px-2"
+                          onClick={() =>
+                            void staffService
+                              .markAttendance({
+                                staffProfileId: p.id,
+                                dateStr: attDate,
+                                status: st,
+                                recordedBy: actorName,
+                              })
+                              .then(() => reloadData())
+                          }
+                        >
+                          {st}
+                        </Button>
+                      ))}
+                      {rec && !rec.checkOutTime && (rec.status === "Present" || rec.status === "Half Day") && (
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          className="h-7 text-[10px] px-2"
+                          onClick={() => void staffService.checkOutAttendance(rec.id, actorName).then(() => reloadData())}
+                        >
+                          Out
+                        </Button>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </Card>
+
+          <Card className="p-4 space-y-3 border-border/60">
+            <h3 className="text-sm font-bold">Leave Requests ({leaves.length})</h3>
+            <div className="grid grid-cols-2 gap-2 text-xs">
+              <select
+                value={leaveStaffId}
+                onChange={(e) => setLeaveStaffId(e.target.value)}
+                className="h-9 rounded-lg border border-input bg-background px-2 col-span-2"
+              >
+                <option value="">Select Staff...</option>
+                {profiles.map((p) => (
+                  <option key={p.id} value={p.id}>{p.displayName}</option>
+                ))}
+              </select>
+              <Input type="date" value={leaveFrom} onChange={(e) => setLeaveFrom(e.target.value)} className="h-9 text-xs" />
+              <Input type="date" value={leaveTo} onChange={(e) => setLeaveTo(e.target.value)} className="h-9 text-xs" />
+              <Input type="number" min={1} value={leaveDays} onChange={(e) => setLeaveDays(Number(e.target.value))} className="h-9 text-xs" placeholder="Days" />
+              <Input value={leaveReason} onChange={(e) => setLeaveReason(e.target.value)} className="h-9 text-xs" placeholder="Reason" />
+            </div>
+            <Button
+              size="sm"
+              onClick={() => {
+                if (!leaveStaffId || !leaveReason.trim()) return;
+                void staffService
+                  .requestLeave({
+                    staffProfileId: leaveStaffId,
+                    fromDate: leaveFrom,
+                    toDate: leaveTo,
+                    days: leaveDays,
+                    reason: leaveReason,
+                  })
+                  .then(() => {
+                    setLeaveReason("");
+                    toast.success("Leave request logged.");
+                    return reloadData();
+                  });
+              }}
+            >
+              Submit Leave Request
+            </Button>
+            <div className="space-y-2 max-h-56 overflow-y-auto pt-1">
+              {leaves.map((lv) => (
+                <div key={lv.id} className="p-2.5 rounded-xl border border-border/60 text-xs flex items-center justify-between gap-2">
+                  <div>
+                    <div className="font-semibold">{lv.staffName} ({lv.days}d · {lv.status})</div>
+                    <div className="text-[11px] text-muted-foreground">{lv.fromDate} → {lv.toDate}: {lv.reason}</div>
+                  </div>
+                  {lv.status === "Pending" && hasPermission("write:operations") && (
+                    <div className="flex gap-1">
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        className="h-7 text-[10px]"
+                        onClick={() => void staffService.reviewLeave(lv.id, "Approved", actorName, user?.role || "org_owner").then(() => reloadData())}
+                      >
+                        Approve
+                      </Button>
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        className="h-7 text-[10px] text-rose-600"
+                        onClick={() => void staffService.reviewLeave(lv.id, "Rejected", actorName, user?.role || "org_owner").then(() => reloadData())}
+                      >
+                        Reject
+                      </Button>
+                    </div>
+                  )}
+                </div>
+              ))}
+            </div>
+          </Card>
+        </div>
+      )}
+
+      {/* TAB: SALARY STRUCTURES & PAYROLL (OWNER / ACCOUNTANT) */}
+      {hasPermission("manage:finance") && activeTab === "payroll" && (
+        <div className="space-y-4">
+          <Card className="p-4 space-y-3 border-border/60">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h3 className="text-sm font-bold">Salary Structure & Monthly Payroll Run</h3>
+              <div className="flex gap-2">
+                <Input type="month" value={payrollPeriod} onChange={(e) => setPayrollPeriod(e.target.value)} className="h-8 w-36 text-xs" />
+                <Button
+                  size="sm"
+                  onClick={() =>
+                    void staffService
+                      .calculateMonthlyPayroll(payrollPeriod, actorName, user?.role || "org_owner")
+                      .then((recs) => {
+                        toast.success(`Calculated payroll for ${recs.length} staff member(s).`);
+                        return reloadData();
+                      })
+                  }
+                >
+                  Calculate Payroll
+                </Button>
+              </div>
+            </div>
+            <div className="grid grid-cols-2 sm:grid-cols-5 gap-2 text-xs">
+              <select
+                value={salStaffId}
+                onChange={(e) => setSalStaffId(e.target.value)}
+                className="h-9 rounded-lg border border-input bg-background px-2 sm:col-span-2"
+              >
+                <option value="">Select Staff Member...</option>
+                {profiles.map((p) => (
+                  <option key={p.id} value={p.id}>{p.displayName}</option>
+                ))}
+              </select>
+              <Input type="number" value={salBase} onChange={(e) => setSalBase(Number(e.target.value))} placeholder="Base ₹" className="h-9 text-xs" />
+              <Input type="number" value={salHra} onChange={(e) => setSalHra(Number(e.target.value))} placeholder="HRA ₹" className="h-9 text-xs" />
+              <Button
+                size="sm"
+                className="h-9"
+                onClick={() => {
+                  if (!salStaffId) return;
+                  void staffService
+                    .saveSalaryStructure(
+                      {
+                        staffProfileId: salStaffId,
+                        baseSalary: salBase,
+                        hraAllowance: salHra,
+                        otherAllowances: 0,
+                        deductions: salDed,
+                        paymentMode: "Bank Transfer",
+                      },
+                      actorName,
+                      user?.role || "org_owner"
+                    )
+                    .then(() => {
+                      setSalDed(0);
+                      toast.success("Salary structure saved.");
+                      return reloadData();
+                    });
+                }}
+              >
+                Save Salary ({salaryStructures.length})
+              </Button>
+            </div>
+            <div className="space-y-2 pt-2">
+              {payrollRecords.filter((p) => p.periodKey === payrollPeriod).map((pay) => (
+                <div key={pay.id} className="p-3 rounded-xl border border-border/60 text-xs flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <div className="font-semibold">
+                      {pay.staffName} — Net: ₹{pay.netPayable.toLocaleString()} ({pay.status})
+                    </div>
+                    <div className="text-[11px] text-muted-foreground">
+                      Gross ₹{pay.grossSalary.toLocaleString()} · Absent Deduction ₹{pay.leaveDeduction.toLocaleString()} · Present {pay.presentDays}d
+                      {pay.receiptNumber ? ` · Receipt: ${pay.receiptNumber}` : ""}
+                    </div>
+                  </div>
+                  <div className="flex gap-1.5">
+                    {pay.status === "Calculated" ? (
+                      <Button
+                        size="sm"
+                        onClick={() =>
+                          void staffService
+                            .disburseSalary(pay.id, "Bank Transfer", `NEFT-${Date.now().toString().slice(-6)}`, actorName, user?.role || "org_owner")
+                            .then(() => {
+                              toast.success(`Salary paid to ${pay.staffName} and logged to Expenses.`);
+                              return reloadData();
+                            })
+                        }
+                      >
+                        Mark Paid & Expense
+                      </Button>
+                    ) : (
+                      <Button size="sm" variant="outline" onClick={() => window.print()}>
+                        Print Slip
+                      </Button>
+                    )}
+                  </div>
+                </div>
+              ))}
+            </div>
+          </Card>
+        </div>
+      )}
+
+      {/* TAB: STAFF TASK MANAGEMENT */}
+      {activeTab === "tasks" && (
+        <Card className="p-4 space-y-3 border-border/60">
+          <h3 className="text-sm font-bold">Staff Tasks & Completion Evidence</h3>
+          <div className="grid grid-cols-1 sm:grid-cols-5 gap-2 text-xs">
+            <Input
+              placeholder="Task description..."
+              value={taskTitle}
+              onChange={(e) => setTaskTitle(e.target.value)}
+              className="sm:col-span-2 h-9"
+            />
+            <select
+              value={taskAssignee}
+              onChange={(e) => setTaskAssignee(e.target.value)}
+              className="h-9 rounded-lg border border-input bg-background px-2"
+            >
+              <option value="">Assign to Staff...</option>
+              {profiles.map((p) => (
+                <option key={p.id} value={p.id}>{p.displayName}</option>
+              ))}
+            </select>
+            <select
+              value={taskPriority}
+              onChange={(e) => setTaskPriority(e.target.value as "High" | "Medium" | "Low")}
+              className="h-9 rounded-lg border border-input bg-background px-2"
+            >
+              <option value="High">High</option>
+              <option value="Medium">Medium</option>
+              <option value="Low">Low</option>
+            </select>
+            <div className="flex gap-1.5">
+              <Input type="date" value={taskDue} onChange={(e) => setTaskDue(e.target.value)} className="h-9 text-xs" />
+              <Button
+                size="sm"
+                className="h-9 shrink-0"
+                onClick={() => {
+                  if (!taskTitle.trim()) return;
+                  const assignee = profiles.find((p) => p.id === taskAssignee);
+                  opsTaskService.addTask(
+                    {
+                      title: taskTitle.trim(),
+                      dueDate: taskDue,
+                      priority: taskPriority,
+                      completed: false,
+                      assignedToUid: assignee?.uid,
+                      assignedToName: assignee?.displayName,
+                    },
+                    actorName
+                  );
+                  setTaskTitle("");
+                  toast.success("Task assigned.");
+                  void reloadData();
+                }}
+              >
+                Assign
+              </Button>
+            </div>
+          </div>
+          <div className="space-y-2 pt-1">
+            {tasks.map((t) => (
+              <div key={t.id} className="p-3 rounded-xl border border-border/60 text-xs flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <div className="font-semibold">{t.title}</div>
+                  <div className="text-[11px] text-muted-foreground">
+                    Priority: {t.priority} · Due: {t.dueDate} {t.assignedToName ? `· Assigned: ${t.assignedToName}` : ""}
+                    {t.completionNotes ? ` · Note: ${t.completionNotes}` : ""}
+                  </div>
+                </div>
+                <select
+                  value={t.status || (t.completed ? "Completed" : "Pending")}
+                  onChange={(e) => {
+                    const nextStatus = e.target.value as OpsTaskStatus;
+                    opsTaskService.updateTaskProgress(t.id, {
+                      status: nextStatus,
+                      completionNotes: nextStatus === "Completed" ? `Completed by ${actorName}` : undefined,
+                      actorName,
+                    });
+                    void reloadData();
+                  }}
+                  className="h-8 rounded-lg border border-input bg-background px-2 text-xs font-medium"
+                >
+                  <option value="Pending">Pending</option>
+                  <option value="In Progress">In Progress</option>
+                  <option value="Completed">Completed</option>
+                </select>
+              </div>
+            ))}
+          </div>
+        </Card>
       )}
 
       {/* TAB 3: STAFF ACTIVITY VISIBILITY (OWNER ONLY) */}
