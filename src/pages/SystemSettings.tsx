@@ -857,10 +857,18 @@ export const SystemSettings: React.FC = () => {
                               <Button
                                 size="sm"
                                 variant="outline"
+                                disabled={cloudBusy}
                                 onClick={async () => {
-                                  await saasSubscriptionService.reactivateSubscription(org.id, actorName);
-                                  setMatrixTick((t) => t + 1);
-                                  toast.success("Subscription reactivated.");
+                                  setCloudBusy(true);
+                                  try {
+                                    await saasSubscriptionService.reactivateSubscription(org.id, actorName);
+                                    setMatrixTick((t) => t + 1);
+                                    toast.success("Subscription reactivated.");
+                                  } catch (err) {
+                                    toast.error(err instanceof Error ? err.message : "Unable to reactivate subscription.");
+                                  } finally {
+                                    setCloudBusy(false);
+                                  }
                                 }}
                               >
                                 Reactivate Plan
@@ -869,10 +877,18 @@ export const SystemSettings: React.FC = () => {
                               <Button
                                 size="sm"
                                 variant="outline"
+                                disabled={cloudBusy}
                                 onClick={async () => {
-                                  await saasSubscriptionService.cancelSubscription(org.id, actorName);
-                                  setMatrixTick((t) => t + 1);
-                                  toast.info("Subscription scheduled for cancellation at period end.");
+                                  setCloudBusy(true);
+                                  try {
+                                    await saasSubscriptionService.cancelSubscription(org.id, actorName);
+                                    setMatrixTick((t) => t + 1);
+                                    toast.info("Subscription scheduled for cancellation at period end.");
+                                  } catch (err) {
+                                    toast.error(err instanceof Error ? err.message : "Unable to cancel renewal.");
+                                  } finally {
+                                    setCloudBusy(false);
+                                  }
                                 }}
                               >
                                 Cancel Renewal

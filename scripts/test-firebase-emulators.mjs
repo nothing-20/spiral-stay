@@ -1873,6 +1873,24 @@ async function run() {
       name: "A",
       email: "x",
       message: "no",
+      createdAt: new Date().toISOString(),
+    })
+  );
+  await expectDenied(
+    "anon cannot inject unexpected fields onto publicContactInquiries",
+    setDoc(doc(anon.db, "publicContactInquiries", "INQ-BAD-2"), {
+      id: "INQ-BAD-2",
+      name: "Valid Name",
+      email: "valid@example.com",
+      message: "Valid inquiry message",
+      createdAt: new Date().toISOString(),
+      spoofedAdminFlag: true,
+    })
+  );
+  await expectDenied(
+    "anon cannot update existing publicContactInquiries",
+    updateDoc(doc(anon.db, "publicContactInquiries", "INQ-EMU-1"), {
+      message: "Tampered message",
     })
   );
 

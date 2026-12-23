@@ -46,6 +46,7 @@ export const LandingPage: React.FC = () => {
   const [contactHostel, setContactHostel] = useState("");
   const [contactMessage, setContactMessage] = useState("");
   const [contactStatus, setContactStatus] = useState<{ type: "ok" | "err"; text: string } | null>(null);
+  const [contactSubmitting, setContactSubmitting] = useState(false);
   const [plansTick, setPlansTick] = useState(0);
 
   useEffect(() => {
@@ -58,10 +59,12 @@ export const LandingPage: React.FC = () => {
   void plansTick;
   const plans = saasPlanService.getVisibleWebsitePlans();
 
-  const handleContactSubmit = (e: React.FormEvent) => {
+  const handleContactSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (contactSubmitting) return;
+    setContactSubmitting(true);
     try {
-      supportService.submitPublicContactInquiry({
+      await supportService.submitPublicContactInquiry({
         name: contactName,
         email: contactEmail,
         phone: contactPhone,
@@ -82,6 +85,8 @@ export const LandingPage: React.FC = () => {
         type: "err",
         text: err instanceof Error ? err.message : "Could not submit inquiry.",
       });
+    } finally {
+      setContactSubmitting(false);
     }
   };
 
@@ -425,7 +430,7 @@ export const LandingPage: React.FC = () => {
               Questions about multi-property migration or commercial rollouts? Reach out directly.
             </p>
           </div>
-          <form onSubmit={handleContactSubmit} className="bg-card border border-border rounded-2xl p-6 space-y-3 text-xs">
+          <form onSubmit={(e) => void handleContactSubmit(e)} className="bg-card border border-border rounded-2xl p-6 space-y-3 text-xs">
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
                 <label className="block font-medium mb-1">Full Name *</label>
@@ -491,9 +496,10 @@ export const LandingPage: React.FC = () => {
             )}
             <button
               type="submit"
-              className="w-full py-2.5 px-4 rounded-xl bg-primary text-primary-foreground font-bold text-xs sm:text-sm"
+              disabled={contactSubmitting}
+              className="w-full py-2.5 px-4 rounded-xl bg-primary text-primary-foreground font-bold text-xs sm:text-sm disabled:opacity-60"
             >
-              Send Inquiry
+              {contactSubmitting ? "Submitting..." : "Send Inquiry"}
             </button>
           </form>
         </div>
