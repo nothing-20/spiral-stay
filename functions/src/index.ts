@@ -371,7 +371,12 @@ export const initiateGatewayRefund = onCall(
   }
 
   const settingsSnap = await adminDb.doc(`hostels/${hostelId}/paymentSettings/main`).get();
-  const gatewayMode = settingsSnap.data()?.mode === "live" ? "live" : "sandbox";
+  const settingsData = settingsSnap.data() || {};
+  const serverLiveEnabled = process.env.GATEWAY_MODE === "live";
+  const gatewayMode: "sandbox" | "live" =
+    serverLiveEnabled && (settingsData.gatewayMode === "live" || settingsData.mode === "live")
+      ? "live"
+      : "sandbox";
   const provider = (payment.gatewayProvider || "razorpay") as PaymentGatewayProvider;
   const creds = resolveServerGatewayCredentials(provider, gatewayMode);
   const adapter = getGatewayAdapter(provider);
