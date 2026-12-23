@@ -1,6 +1,10 @@
 import React, { useState, useEffect, useMemo } from "react";
 import { inventoryService } from "../services/inventoryService";
+import { mealService } from "../services/mealService";
+import { studentService } from "../services/studentService";
+import { useAuth } from "../hooks/useAuth";
 import { useToast } from "../hooks/useToast";
+import { DayOfWeek, DietaryPreference, MealSubscription, WeeklyMenuEntry } from "../types/operations";
 import { Card } from "../components/ui/Card";
 import { Button } from "../components/ui/Button";
 import { Input } from "../components/ui/Input";
@@ -19,15 +23,29 @@ import {
 import { InventoryItem, Supplier, ConsumptionRecord, WasteRecord } from "../types/inventory";
 
 export const KitchenConsole: React.FC = () => {
+  const { user } = useAuth();
   const toast = useToast();
+  const actorName = user?.displayName || user?.email || "Kitchen Manager";
 
   const [items, setItems] = useState<InventoryItem[]>(() => inventoryService.getItems());
   const [suppliers, setSuppliers] = useState<Supplier[]>(() => inventoryService.getSuppliers());
   const [consumptionLogs, setConsumptionLogs] = useState<ConsumptionRecord[]>(() => inventoryService.getConsumptionHistory());
   const [wasteLogs, setWasteLogs] = useState<WasteRecord[]>(() => inventoryService.getWasteHistory());
+  const [weeklyMenus, setWeeklyMenus] = useState<WeeklyMenuEntry[]>(() => mealService.getWeeklyMenu());
+  const [mealSubs, setMealSubs] = useState<MealSubscription[]>(() => mealService.getSubscriptions());
+  const [mealDate, setMealDate] = useState(() => new Date().toISOString().split("T")[0]);
+  const [menuDay, setMenuDay] = useState<DayOfWeek>("Monday");
+  const [menuMealType, setMenuMealType] = useState<"Breakfast" | "Lunch" | "Dinner">("Breakfast");
+  const [menuVeg, setMenuVeg] = useState("");
+  const [menuNonVeg, setMenuNonVeg] = useState("");
+  const [menuCost, setMenuCost] = useState<number>(50);
+  const [subStudentId, setSubStudentId] = useState("");
+  const [subPlan, setSubPlan] = useState("Veg Regular");
+  const [subPref, setSubPref] = useState<DietaryPreference>("Veg");
+  const [subFee, setSubFee] = useState<number>(3500);
 
   // Workspace layout states
-  const [activeTab, setActiveTab] = useState<"inventory" | "consumption" | "suppliers" | "waste">("inventory");
+  const [activeTab, setActiveTab] = useState<"inventory" | "meals" | "consumption" | "suppliers" | "waste">("inventory");
   const [searchQuery, setSearchQuery] = useState("");
   const [activeCategoryFilter, setActiveCategoryFilter] = useState("all");
 
@@ -392,6 +410,15 @@ export const KitchenConsole: React.FC = () => {
           }`}
         >
           Stock Items ({items.length})
+        </button>
+
+        <button
+          onClick={() => setActiveTab("meals")}
+          className={`flex-1 py-2 text-xs font-bold rounded-lg transition-all ${
+            activeTab === "meals" ? "bg-card text-foreground shadow-sm" : "text-muted-foreground hover:text-foreground"
+          }`}
+        >
+          Menus & Meals
         </button>
 
         <button
@@ -1007,6 +1034,229 @@ export const KitchenConsole: React.FC = () => {
           </div>
         </div>
       </BottomSheet>
+
+      {/* TAB: FOOD & MEAL MANAGEMENT (Weekly Menus, Preferences, Subscriptions, Participation) */}
+      {activeTab === "meals" && (
+        <div className="space-y-4">
+          {(() => {
+            const summary = mealService.getDailyMealSummary(mealDate);
+            const activeStudents = studentService.getStudents().filter((s) => s.status === "Active");
+            return (
+              <>
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
+                  <Card className="p-3.5">
+                    <span className="text-muted-foreground block">Active Subscribers</span>
+                    <span className="text-xl font-bold">{summary.activeSubscribers}</span>
+                  </Card>
+                  <Card className="p-3.5">
+                    <span className="text-muted-foreground block">Veg / Non-Veg Split</span>
+                    <span className="text-xl font-bold">{summary.vegSubscribers} / {summary.nonVegSubscribers}</span>
+                  </Card>
+                  <Card className="p-3.5">
+                    <span className="text-muted-foreground block">Plates Served ({mealDate})</span>
+                    <span className="text-xl font-bold text-emerald-600">{summary.platesServedToday}</span>
+                  </Card>
+                  <Card className="p-3.5">
+                    <span className="text-muted-foreground block">Est. Daily Meal Cost</span>
+                    <span className="text-xl font-bold">₹{summary.estimatedDailyCost.toLocaleString()}</span>
+                  </Card>
+                </div>
+
+                <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+                  <Card className="p-4 space-y-3">
+                    <h3 className="font-semibold text-sm">Weekly Menu Planner</h3>
+                    <div className="grid grid-cols-3 gap-2 text-xs">
+                      <select
+                        value={menuDay}
+                        onChange={(e) => setMenuDay(e.target.value as DayOfWeek)}
+                        className="h-9 rounded-lg border border-input bg-background px-2"
+                      >
+                        {["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"].map((d) => (
+                          <option key={d} value={d}>{d}</option>
+                        ))}
+                      </select>
+                      <select
+                        value={menuMealType}
+                        onChange={(e) => setMenuMealType(e.target.value as "Breakfast" | "Lunch" | "Dinner")}
+                        className="h-9 rounded-lg border border-input bg-background px-2"
+                      >
+                        <option value="Breakfast">Breakfast</option>
+                        <option value="Lunch">Lunch</option>
+                        <option value="Dinner">Dinner</option>
+                      </select>
+                      <Input
+                        type="number"
+                        min={0}
+                        placeholder="₹/plate"
+                        value={menuCost}
+                        onChange={(e) => setMenuCost(Number(e.target.value))}
+                        className="h-9 text-xs"
+                      />
+                    </div>
+                    <Input
+                      placeholder="Veg items (e.g., Idli, Sambar, Chutney)"
+                      value={menuVeg}
+                      onChange={(e) => setMenuVeg(e.target.value)}
+                      className="h-9 text-xs"
+                    />
+                    <Input
+                      placeholder="Non-Veg items (optional)"
+                      value={menuNonVeg}
+                      onChange={(e) => setMenuNonVeg(e.target.value)}
+                      className="h-9 text-xs"
+                    />
+                    <Button
+                      size="sm"
+                      onClick={() => {
+                        void mealService
+                          .saveMenuEntry({
+                            day: menuDay,
+                            mealType: menuMealType,
+                            vegItems: menuVeg,
+                            nonVegItems: menuNonVeg,
+                            servingTime: "Standard Timing",
+                            estimatedCostPerPlate: menuCost,
+                            actorName,
+                          })
+                          .then(() => {
+                            setWeeklyMenus(mealService.getWeeklyMenu());
+                            setMenuVeg("");
+                            setMenuNonVeg("");
+                            toast.success(`${menuDay} ${menuMealType} updated.`);
+                          })
+                          .catch((err) => toast.error(err instanceof Error ? err.message : "Failed"));
+                      }}
+                    >
+                      Save Menu Slot
+                    </Button>
+                    <div className="space-y-1.5 max-h-56 overflow-y-auto pt-2">
+                      {weeklyMenus.map((m) => (
+                        <div key={m.id} className="p-2.5 rounded-lg border border-border/60 text-xs">
+                          <div className="flex justify-between font-semibold">
+                            <span>{m.day} • {m.mealType}</span>
+                            <span>₹{m.estimatedCostPerPlate}/plate</span>
+                          </div>
+                          <div className="text-muted-foreground">Veg: {m.vegItems}</div>
+                          {m.nonVegItems && <div className="text-muted-foreground">Non-Veg: {m.nonVegItems}</div>}
+                        </div>
+                      ))}
+                    </div>
+                  </Card>
+
+                  <Card className="p-4 space-y-3">
+                    <div className="flex items-center justify-between gap-2">
+                      <h3 className="font-semibold text-sm">Subscriptions & Participation</h3>
+                      <Input
+                        type="date"
+                        value={mealDate}
+                        onChange={(e) => setMealDate(e.target.value)}
+                        className="h-8 w-36 text-xs"
+                      />
+                    </div>
+                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs">
+                      <select
+                        value={subStudentId}
+                        onChange={(e) => setSubStudentId(e.target.value)}
+                        className="h-9 rounded-lg border border-input bg-background px-2 col-span-2"
+                      >
+                        <option value="">Select Resident...</option>
+                        {activeStudents.map((s) => (
+                          <option key={s.id} value={s.id}>{s.name}</option>
+                        ))}
+                      </select>
+                      <select
+                        value={subPref}
+                        onChange={(e) => setSubPref(e.target.value as DietaryPreference)}
+                        className="h-9 rounded-lg border border-input bg-background px-2"
+                      >
+                        <option value="Veg">Veg</option>
+                        <option value="Non-Veg">Non-Veg</option>
+                        <option value="Jain">Jain</option>
+                        <option value="Vegan">Vegan</option>
+                      </select>
+                      <Input
+                        type="number"
+                        value={subFee}
+                        onChange={(e) => setSubFee(Number(e.target.value))}
+                        className="h-9 text-xs"
+                        placeholder="Monthly Fee"
+                      />
+                    </div>
+                    <div className="flex gap-2">
+                      <Input
+                        value={subPlan}
+                        onChange={(e) => setSubPlan(e.target.value)}
+                        placeholder="Plan Name"
+                        className="h-9 text-xs"
+                      />
+                      <Button
+                        size="sm"
+                        onClick={() => {
+                          if (!subStudentId) return;
+                          void mealService
+                            .upsertSubscription({
+                              studentId: subStudentId,
+                              planName: subPlan,
+                              dietaryPreference: subPref,
+                              monthlyFee: subFee,
+                              breakfastEnabled: true,
+                              lunchEnabled: true,
+                              dinnerEnabled: true,
+                              active: true,
+                              actorName,
+                            })
+                            .then(() => {
+                              setMealSubs(mealService.getSubscriptions());
+                              toast.success("Meal subscription saved.");
+                            });
+                        }}
+                      >
+                        Save Plan
+                      </Button>
+                    </div>
+                    <div className="space-y-1.5 max-h-56 overflow-y-auto pt-1">
+                      {mealSubs.map((sub) => (
+                        <div key={sub.id} className="p-2.5 rounded-lg border border-border/60 text-xs flex flex-wrap items-center justify-between gap-2">
+                          <div>
+                            <span className="font-semibold">{sub.studentName}</span>{" "}
+                            <span className="text-muted-foreground">({sub.dietaryPreference} · ₹{sub.monthlyFee}/mo)</span>
+                          </div>
+                          <div className="flex gap-1">
+                            {(["Breakfast", "Lunch", "Dinner"] as const).map((mt) => (
+                              <Button
+                                key={mt}
+                                size="sm"
+                                variant="outline"
+                                className="h-7 text-[10px] px-2"
+                                onClick={() =>
+                                  void mealService
+                                    .recordMealParticipation({
+                                      dateStr: mealDate,
+                                      mealType: mt,
+                                      studentId: sub.studentId,
+                                      participated: true,
+                                      recordedBy: actorName,
+                                    })
+                                    .then(() => {
+                                      setMealSubs([...mealService.getSubscriptions()]);
+                                      toast.success(`Logged ${mt} for ${sub.studentName}.`);
+                                    })
+                                }
+                              >
+                                + {mt.slice(0, 1)}
+                              </Button>
+                            ))}
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  </Card>
+                </div>
+              </>
+            );
+          })()}
+        </div>
+      )}
 
     </div>
   );

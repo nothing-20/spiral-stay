@@ -18,13 +18,24 @@ service firebase.storage {
 
     function isActiveMember(hostelId) {
       return hasProfile()
-        && userDoc().hostelId == hostelId
-        && (!('status' in userDoc()) || userDoc().status == 'active');
+        && (!('status' in userDoc()) || userDoc().status == 'active')
+        && (
+          userDoc().hostelId == hostelId
+          || ('assignedPropertyIds' in userDoc() && hostelId in userDoc().assignedPropertyIds)
+        );
+    }
+
+    function isStaffOrManager(hostelId) {
+      return isActiveMember(hostelId)
+        && userDoc().role in [
+          'owner', 'org_owner', 'org_admin', 'property_manager',
+          'accountant', 'receptionist', 'staff', 'operations', 'kitchen', 'waiter', 'super_admin'
+        ];
     }
 
     function isOwner(hostelId) {
       return isActiveMember(hostelId)
-        && (userDoc().role == 'owner' || userDoc().role == 'super_admin');
+        && (userDoc().role in ['owner', 'org_owner', 'org_admin', 'super_admin']);
     }
 
     function isAllowedFile() {
@@ -35,10 +46,32 @@ service firebase.storage {
         );
     }
 
-    // Multi-tenant isolated hostel file storage
+    // DPDP privacy-isolated resident KYC/documents:
+    // Staff/managers can read resident KYC files for verification; tenants may ONLY read their own folder.
+    match /hostels/{hostelId}/documents/Student/{studentId}/{fileName} {
+      allow read: if isStaffOrManager(hostelId)
+        || (
+          isActiveMember(hostelId)
+          && userDoc().role in ['tenant', 'customer']
+          && 'linkedStudentId' in userDoc()
+          && userDoc().linkedStudentId == studentId
+        );
+      allow create, update: if (
+        isStaffOrManager(hostelId)
+        || (
+          isActiveMember(hostelId)
+          && userDoc().role in ['tenant', 'customer']
+          && 'linkedStudentId' in userDoc()
+          && userDoc().linkedStudentId == studentId
+        )
+      ) && isAllowedFile();
+      allow delete: if isOwner(hostelId);
+    }
+
+    // Remaining hostel assets (expense bills, maintenance photos, staff documents) strictly for staff/managers
     match /hostels/{hostelId}/{allPaths=**} {
-      allow read: if isActiveMember(hostelId);
-      allow create, update: if isActiveMember(hostelId) && isAllowedFile();
+      allow read: if isStaffOrManager(hostelId);
+      allow create, update: if isStaffOrManager(hostelId) && isAllowedFile();
       allow delete: if isOwner(hostelId);
     }
 

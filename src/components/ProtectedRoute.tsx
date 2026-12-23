@@ -1,7 +1,7 @@
 import React from "react";
 import { Navigate, Outlet } from "react-router-dom";
 import { useAuth } from "../hooks/useAuth";
-import { UserRole } from "../types/user";
+import { normalizeCanonicalRole, UserRole } from "../types/user";
 import { getDashboardRoute } from "../utils/navigation";
 import { Loader2, AlertCircle } from "lucide-react";
 import { Button } from "./ui/Button";
@@ -39,20 +39,24 @@ export const ProtectedRoute: React.FC<ProtectedRouteProps> = ({ allowedRoles }) 
     );
   }
 
-  // Redirect to login if user is not authenticated
   if (!isAuthenticated || !user) {
     return <Navigate to="/login" replace />;
   }
 
-  // Redirect to user's authorized dashboard if role is unauthorized for this route
-  if (allowedRoles && !allowedRoles.includes(user.role)) {
-    const authorizedRoute = getDashboardRoute(user.role);
-    if (window.location.pathname !== authorizedRoute) {
-      return <Navigate to={authorizedRoute} replace />;
+  if (allowedRoles) {
+    const userCanonical = normalizeCanonicalRole(user.role);
+    const isAllowed =
+      allowedRoles.includes(user.role) ||
+      allowedRoles.some((r) => normalizeCanonicalRole(r) === userCanonical);
+
+    if (!isAllowed) {
+      const authorizedRoute = getDashboardRoute(user.role);
+      if (window.location.pathname !== authorizedRoute) {
+        return <Navigate to={authorizedRoute} replace />;
+      }
+      return <Navigate to="/unauthorized" replace />;
     }
-    return <Navigate to="/unauthorized" replace />;
   }
 
-  // Render child routes
   return <Outlet />;
 };

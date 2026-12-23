@@ -22,6 +22,10 @@ import { AutomationConsole } from "../pages/AutomationConsole";
 import { AdmissionWizard } from "../pages/AdmissionWizard";
 import { DocumentConsole } from "../pages/DocumentConsole";
 import { DigitalTwin } from "../pages/DigitalTwin";
+import { VisitorConsole } from "../pages/VisitorConsole";
+import { AssetConsole } from "../pages/AssetConsole";
+import { AnnouncementsConsole } from "../pages/AnnouncementsConsole";
+import { VoiceAiComingSoon } from "../pages/VoiceAiComingSoon";
 import { NotFoundPage, UnauthorizedPage } from "../pages/ErrorPage";
 import { ProtectedRoute } from "../components/ProtectedRoute";
 import { useAuth } from "../hooks/useAuth";
@@ -81,9 +85,9 @@ export const router = createBrowserRouter([
       {
         element: <DashboardLayout />,
         children: [
-          // Owner-Only Restricted Segment (System Admin, Settings, Events, Automations, Executive Command)
+          // Owner-Only & Org Admin Restricted Segment
           {
-            element: <ProtectedRoute allowedRoles={["owner", "super_admin"]} />,
+            element: <ProtectedRoute allowedRoles={["owner", "org_owner", "org_admin", "super_admin"]} />,
             children: [
               {
                 path: "owner",
@@ -98,8 +102,8 @@ export const router = createBrowserRouter([
                 element: <AutomationConsole />,
               },
               {
-                path: "owner/reports",
-                element: <ReportsConsole />,
+                path: "voice-ai",
+                element: <VoiceAiComingSoon />,
               },
               {
                 path: "settings",
@@ -108,9 +112,36 @@ export const router = createBrowserRouter([
             ],
           },
 
-          // Operations & Owner Shared Segment (Daily Ops, Residents, Admissions, Property, Finance)
+          // Reports Segment (Owner, Org Admin, Accountant)
           {
-            element: <ProtectedRoute allowedRoles={["operations", "owner", "super_admin"]} />,
+            element: <ProtectedRoute allowedRoles={["owner", "org_owner", "org_admin", "accountant", "super_admin"]} />,
+            children: [
+              {
+                path: "owner/reports",
+                element: <ReportsConsole />,
+              },
+            ],
+          },
+
+          // Operations, Manager, Accountant, Receptionist & Staff Shared Segment
+          {
+            element: (
+              <ProtectedRoute
+                allowedRoles={[
+                  "operations",
+                  "property_manager",
+                  "accountant",
+                  "receptionist",
+                  "staff",
+                  "kitchen",
+                  "waiter",
+                  "owner",
+                  "org_owner",
+                  "org_admin",
+                  "super_admin",
+                ]}
+              />
+            ),
             children: [
               {
                 path: "operations",
@@ -171,6 +202,18 @@ export const router = createBrowserRouter([
               {
                 path: "operations/tasks",
                 element: <OperationsDashboard />,
+              },
+              {
+                path: "operations/visitors",
+                element: <VisitorConsole />,
+              },
+              {
+                path: "owner/assets",
+                element: <AssetConsole />,
+              },
+              {
+                path: "operations/notifications",
+                element: <AnnouncementsConsole />,
               },
             ],
           },

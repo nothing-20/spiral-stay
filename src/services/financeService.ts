@@ -1,6 +1,7 @@
 import { doc, runTransaction, serverTimestamp } from "firebase/firestore";
 import { db } from "../firebase/config";
-import { HostelExpense, StudentLedger, Transaction, TransactionType } from "../types/finance";
+import { HostelExpense, RecurringExpenseSchedule, StudentLedger, Transaction, TransactionType } from "../types/finance";
+import { normalizeCanonicalRole, UserRole } from "../types/user";
 import { studentService } from "./studentService";
 import { eventBus } from "./eventBus";
 import { HostelEventType } from "../types/event";
@@ -646,6 +647,13 @@ export const financeService = {
     notes?: string;
     expenseDate?: string;
     recordedBy: string;
+    actorRole?: UserRole | string;
+    attachmentUrl?: string;
+    attachmentPath?: string;
+    paymentStatus?: "Paid" | "Unpaid";
+    recurringScheduleId?: string;
+    periodKey?: string;
+    deterministicId?: string;
   }): Promise<HostelExpense> => {
     const cleanTitle = input.title.trim();
     if (!cleanTitle) {
@@ -655,9 +663,23 @@ export const financeService = {
       throw new Error("Expense amount must be a positive finite number.");
     }
 
+    const canonRole = input.actorRole ? normalizeCanonicalRole(input.actorRole) : "org_owner";
+    const isFinanceApprover =
+      canonRole === "super_admin" ||
+      canonRole === "org_owner" ||
+      canonRole === "org_admin" ||
+      canonRole === "accountant";
+    const approvalStatus = isFinanceApprover ? "Approved" : "PendingApproval";
+
+    const current = financeService.getExpenses();
+    if (input.deterministicId) {
+      const existing = current.find((e) => e.id === input.deterministicId);
+      if (existing) return existing;
+    }
+
     const now = new Date().toISOString();
     const expense: HostelExpense = {
-      id: `EXP-${Math.floor(Math.random() * 90000) + 10000}`,
+      id: input.deterministicId || `EXP-${Math.floor(Math.random() * 90000) + 10000}`,
       title: cleanTitle,
       category: input.category.trim() || "Miscellaneous",
       amount: input.amount,
@@ -667,10 +689,16 @@ export const financeService = {
       expenseDate: input.expenseDate || now.split("T")[0],
       recordedBy: input.recordedBy || "Operator",
       recordedByUid: cloudSyncService.getActorUid() || undefined,
+      attachmentUrl: input.attachmentUrl,
+      attachmentPath: input.attachmentPath,
+      approvalStatus,
+      paymentStatus: input.paymentStatus || (isFinanceApprover ? "Paid" : "Unpaid"),
+      ...(isFinanceApprover ? { approvedBy: input.recordedBy, approvedAt: now } : {}),
+      recurringScheduleId: input.recurringScheduleId,
+      periodKey: input.periodKey,
       createdAt: now,
     };
 
-    const current = financeService.getExpenses();
     localStorage.setItem(EXPENSES_KEY, JSON.stringify([expense, ...current]));
     await cloudSyncService.persistDoc("expenses", expense.id, { ...expense });
 
@@ -678,7 +706,7 @@ export const financeService = {
       action: "ExpenseRecorded",
       module: "finance",
       entityId: expense.id,
-      summary: `Recorded ₹${expense.amount.toLocaleString()} expense (${expense.category}): ${expense.title}.`,
+      summary: `Recorded ₹${expense.amount.toLocaleString()} expense (${expense.category}): ${expense.title} [${approvalStatus}].`,
       actorName: expense.recordedBy,
     });
 
@@ -692,6 +720,189 @@ export const financeService = {
     });
 
     return expense;
+  },
+
+  approveExpense: async (
+    expenseId: string,
+    decision: "Approved" | "Rejected",
+    actorName: string,
+    actorRole: UserRole | string,
+    rejectionReason?: string
+  ): Promise<HostelExpense> => {
+    const canon = normalizeCanonicalRole(actorRole);
+    if (!["super_admin", "org_owner", "org_admin", "accountant"].includes(canon)) {
+      throw new Error("Only Owner, Org Admin, or Accountant can approve or reject expenses.");
+    }
+    const current = financeService.getExpenses();
+    const target = current.find((e) => e.id === expenseId);
+    if (!target) throw new Error("Expense record not found.");
+
+    const now = new Date().toISOString();
+    const updated: HostelExpense = {
+      ...target,
+      approvalStatus: decision,
+      paymentStatus: decision === "Approved" ? "Paid" : "Unpaid",
+      approvedBy: actorName,
+      approvedAt: now,
+      ...(decision === "Rejected" && rejectionReason ? { rejectionReason: rejectionReason.trim() } : {}),
+    };
+    localStorage.setItem(
+      EXPENSES_KEY,
+      JSON.stringify(current.map((e) => (e.id === expenseId ? updated : e)))
+    );
+    await cloudSyncService.persistDoc("expenses", updated.id, { ...updated });
+
+    auditService.recordAudit({
+      action: "ExpenseApproved",
+      module: "finance",
+      entityId: updated.id,
+      summary: `${decision} expense '${updated.title}' (₹${updated.amount.toLocaleString()}).`,
+      actorName,
+    });
+    await eventBus.publish({
+      eventType: "ExpenseApproved",
+      user: actorName,
+      module: "finance",
+      entityId: updated.id,
+      payloadSummary: `${decision} ₹${updated.amount.toLocaleString()} (${updated.title}).`,
+      payload: { expenseId: updated.id, decision },
+    });
+    return updated;
+  },
+
+  getRecurringExpenses: (): RecurringExpenseSchedule[] => {
+    try {
+      const raw = localStorage.getItem(COLLECTION_CACHE_MAP.recurringExpenses);
+      return raw ? (JSON.parse(raw) as RecurringExpenseSchedule[]) : [];
+    } catch {
+      return [];
+    }
+  },
+
+  addRecurringExpense: async (input: {
+    title: string;
+    category: string;
+    amount: number;
+    paymentMode: "Cash" | "UPI" | "Bank Transfer" | "Card";
+    vendorName?: string;
+    frequency: "Monthly" | "Quarterly" | "Yearly";
+    dayOfMonth: number;
+    notes?: string;
+    createdBy: string;
+    actorRole: UserRole | string;
+  }): Promise<RecurringExpenseSchedule> => {
+    const canon = normalizeCanonicalRole(input.actorRole);
+    if (!["super_admin", "org_owner", "org_admin", "accountant"].includes(canon)) {
+      throw new Error("Only Owner, Org Admin, or Accountant can manage recurring expense schedules.");
+    }
+    if (!input.title.trim() || !Number.isFinite(input.amount) || input.amount <= 0) {
+      throw new Error("Valid title and positive recurring amount are required.");
+    }
+    const now = new Date().toISOString();
+    const day = Math.max(1, Math.min(28, Math.round(input.dayOfMonth || 1)));
+    const nextDueDate = `${now.slice(0, 7)}-${String(day).padStart(2, "0")}`;
+    const schedule: RecurringExpenseSchedule = {
+      id: `RECEXP-${Date.now().toString(36).toUpperCase()}`,
+      hostelId: cloudSyncService.getActiveHostelId() || "H-101",
+      title: input.title.trim(),
+      category: input.category.trim() || "Utilities",
+      amount: input.amount,
+      paymentMode: input.paymentMode,
+      vendorName: input.vendorName?.trim() || undefined,
+      frequency: input.frequency,
+      dayOfMonth: day,
+      nextDueDate,
+      active: true,
+      notes: input.notes?.trim() || undefined,
+      createdBy: input.createdBy,
+      createdAt: now,
+      updatedAt: now,
+    };
+    const existing = financeService.getRecurringExpenses();
+    localStorage.setItem(
+      COLLECTION_CACHE_MAP.recurringExpenses,
+      JSON.stringify([schedule, ...existing])
+    );
+    await cloudSyncService.persistDoc("recurringExpenses", schedule.id, { ...schedule });
+    return schedule;
+  },
+
+  toggleRecurringExpense: async (scheduleId: string, active: boolean): Promise<void> => {
+    const existing = financeService.getRecurringExpenses();
+    const target = existing.find((s) => s.id === scheduleId);
+    if (!target) return;
+    const updated: RecurringExpenseSchedule = {
+      ...target,
+      active,
+      updatedAt: new Date().toISOString(),
+    };
+    localStorage.setItem(
+      COLLECTION_CACHE_MAP.recurringExpenses,
+      JSON.stringify(existing.map((s) => (s.id === scheduleId ? updated : s)))
+    );
+    await cloudSyncService.persistDoc("recurringExpenses", updated.id, { ...updated });
+  },
+
+  runRecurringExpensesForPeriod: async (
+    periodKey: string,
+    actorName: string,
+    actorRole: UserRole | string
+  ): Promise<{ posted: HostelExpense[]; skippedCount: number }> => {
+    const canon = normalizeCanonicalRole(actorRole);
+    if (!["super_admin", "org_owner", "org_admin", "accountant"].includes(canon)) {
+      throw new Error("Only Owner, Org Admin, or Accountant can execute recurring expense runs.");
+    }
+    const schedules = financeService.getRecurringExpenses().filter((s) => s.active);
+    const posted: HostelExpense[] = [];
+    let skippedCount = 0;
+
+    for (const s of schedules) {
+      const deterministicId = `EXP-${s.id}-${periodKey}`;
+      const existing = financeService.getExpenses().find((e) => e.id === deterministicId);
+      if (existing || s.lastRunPeriod === periodKey) {
+        skippedCount++;
+        continue;
+      }
+      const created = await financeService.addExpense({
+        title: `${s.title} (${periodKey})`,
+        category: s.category,
+        amount: s.amount,
+        paymentMode: s.paymentMode,
+        vendorName: s.vendorName,
+        notes: s.notes || `Auto-generated from recurring schedule ${s.id}`,
+        expenseDate: `${periodKey}-${String(s.dayOfMonth).padStart(2, "0")}`,
+        recordedBy: actorName,
+        actorRole,
+        recurringScheduleId: s.id,
+        periodKey,
+        deterministicId,
+      });
+      posted.push(created);
+
+      const allSchedules = financeService.getRecurringExpenses();
+      const updatedSchedule: RecurringExpenseSchedule = {
+        ...s,
+        lastRunPeriod: periodKey,
+        updatedAt: new Date().toISOString(),
+      };
+      localStorage.setItem(
+        COLLECTION_CACHE_MAP.recurringExpenses,
+        JSON.stringify(allSchedules.map((item) => (item.id === s.id ? updatedSchedule : item)))
+      );
+      await cloudSyncService.persistDoc("recurringExpenses", updatedSchedule.id, { ...updatedSchedule });
+    }
+
+    if (posted.length > 0) {
+      auditService.recordAudit({
+        action: "RecurringExpenseRun",
+        module: "finance",
+        entityId: `RUN-${periodKey}`,
+        summary: `Generated ${posted.length} recurring expense(s) for ${periodKey} (${skippedCount} skipped).`,
+        actorName,
+      });
+    }
+
+    return { posted, skippedCount };
   },
 
   deleteExpense: async (expenseId: string, operator = "Owner"): Promise<void> => {

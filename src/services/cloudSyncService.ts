@@ -57,6 +57,21 @@ export const COLLECTION_CACHE_MAP = {
   paymentReminders: "hostelos_db_payment_reminders",
   paymentCommitments: "hostelos_db_payment_commitments",
   gatewaySettlements: "hostelos_db_gateway_settlements",
+  bedReservations: "hostelos_db_bed_reservations",
+  roomOccupancyHistory: "hostelos_db_room_occupancy_history",
+  visitors: "hostelos_db_visitors",
+  mealMenus: "hostelos_db_meal_menus",
+  mealSubscriptions: "hostelos_db_meal_subscriptions",
+  mealParticipation: "hostelos_db_meal_participation",
+  facilityAssets: "hostelos_db_facility_assets",
+  assetMovements: "hostelos_db_asset_movements",
+  recurringExpenses: "hostelos_db_recurring_expenses",
+  staffAttendance: "hostelos_db_staff_attendance",
+  staffLeaves: "hostelos_db_staff_leaves",
+  salaryStructures: "hostelos_db_salary_structures",
+  payrollRecords: "hostelos_db_payroll_records",
+  inAppNotifications: "hostelos_db_notifications",
+  announcements: "hostelos_db_announcements",
 } as const;
 
 export type SyncedCollectionName = keyof typeof COLLECTION_CACHE_MAP;
@@ -110,6 +125,21 @@ const NOTIFY_MAP: Partial<Record<SyncedCollectionName | SingletonName, string[]>
   paymentCommitments: ["hostelos_payments_updated"],
   gatewaySettlements: ["hostelos_payments_updated"],
   paymentSettings: ["hostelos_payments_updated", "hostelos_settings_updated"],
+  bedReservations: ["hostelos_event_published"],
+  roomOccupancyHistory: ["hostelos_event_published"],
+  visitors: ["hostelos_event_published"],
+  mealMenus: ["hostelos_event_published"],
+  mealSubscriptions: ["hostelos_event_published"],
+  mealParticipation: ["hostelos_event_published"],
+  facilityAssets: ["hostelos_event_published"],
+  assetMovements: ["hostelos_event_published"],
+  recurringExpenses: ["hostelos_event_published"],
+  staffAttendance: ["hostelos_event_published"],
+  staffLeaves: ["hostelos_event_published"],
+  salaryStructures: ["hostelos_event_published"],
+  payrollRecords: ["hostelos_event_published"],
+  inAppNotifications: ["hostelos_notifications_updated"],
+  announcements: ["hostelos_notifications_updated", "hostelos_event_published"],
 };
 
 let activeHostelId: string | null = null;

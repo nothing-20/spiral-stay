@@ -115,6 +115,50 @@ export const storageService = {
     };
   },
 
+  async uploadExpenseAttachment(
+    expenseId: string,
+    file: File
+  ): Promise<UploadedFileMetadata> {
+    if (file.size > MAX_UPLOAD_BYTES) {
+      throw new Error("Expense receipt exceeds 10 MB maximum limit.");
+    }
+    const mimeType = file.type || "application/octet-stream";
+    const fileSize = formatBytes(file.size);
+    const hostelId = cloudSyncService.getActiveHostelId();
+
+    if (isFirebaseConfigured && storage && hostelId) {
+      const safeName = sanitizeFileName(file.name);
+      const storagePath = `hostels/${hostelId}/expenses/${sanitizeFileName(expenseId)}/${Date.now()}_${safeName}`;
+      const fileRef = ref(storage, storagePath);
+      await uploadBytes(fileRef, file, { contentType: mimeType });
+      const downloadURL = await getDownloadURL(fileRef);
+      return {
+        fileName: file.name,
+        fileSize,
+        mimeType,
+        downloadURL,
+        storagePath,
+      };
+    }
+
+    let downloadURL: string | undefined;
+    if (typeof FileReader !== "undefined" && file.size <= 2 * 1024 * 1024) {
+      downloadURL = await new Promise<string | undefined>((resolve) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(typeof reader.result === "string" ? reader.result : undefined);
+        reader.onerror = () => resolve(undefined);
+        reader.readAsDataURL(file);
+      });
+    }
+
+    return {
+      fileName: file.name,
+      fileSize,
+      mimeType,
+      downloadURL,
+    };
+  },
+
   async uploadResidentPhoto(studentId: string, dataUrl: string): Promise<string> {
     const hostelId = cloudSyncService.getActiveHostelId();
     if (!isFirebaseConfigured || !storage || !hostelId || !dataUrl.startsWith("data:image/")) {

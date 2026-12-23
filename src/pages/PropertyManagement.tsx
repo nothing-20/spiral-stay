@@ -1,5 +1,7 @@
 import React, { useState } from "react";
 import { usePropertyData } from "../hooks/usePropertyData";
+import { useAuth } from "../hooks/useAuth";
+import { organisationService } from "../services/organisationService";
 import { propertyService } from "../services/propertyService";
 import { configService } from "../services/configService";
 import { useToast } from "../hooks/useToast";
@@ -31,9 +33,18 @@ import {
   Bath,
   Grid
 } from "lucide-react";
-import { BedStatus, Building as BuildingModel, Floor, Room, Bed as BedModel } from "../types/property";
+import {
+  BedStatus,
+  Building as BuildingModel,
+  Floor,
+  Room,
+  Bed as BedModel,
+  PropertyCategory,
+  PropertyGenderPolicy,
+} from "../types/property";
 
 export const PropertyManagement: React.FC = () => {
+  const { user, updateUser } = useAuth();
   const toast = useToast();
   const dialog = useDialog();
   
@@ -71,6 +82,8 @@ export const PropertyManagement: React.FC = () => {
   const [activeModal, setActiveModal] = useState<
     | null
     | "hostel-edit"
+    | "property-add"
+    | "bed-reserve"
     | "building-add" | "building-edit"
     | "floor-add" | "floor-edit"
     | "room-add" | "room-edit"
@@ -79,6 +92,24 @@ export const PropertyManagement: React.FC = () => {
 
   // Modal Context Forms data
   const [hostelForm, setHostelForm] = useState({ id: "", name: "", address: "", contact: "", gst: "", owner: "", timezone: "", description: "" });
+  const [newPropertyForm, setNewPropertyForm] = useState({
+    name: "",
+    address: "",
+    city: "",
+    contact: "",
+    propertyCategory: "Co-Living" as PropertyCategory,
+    genderPolicy: "coed" as PropertyGenderPolicy,
+  });
+  const [reserveForm, setReserveForm] = useState(() => ({
+    roomId: "",
+    bedId: "",
+    prospectName: "",
+    prospectPhone: "",
+    prospectGender: "Male" as "Male" | "Female" | "Other",
+    checkInDate: new Date(Date.now() + 2 * 86400000).toISOString().split("T")[0],
+    advanceAmount: 2000,
+    notes: "",
+  }));
   const [buildingForm, setBuildingForm] = useState({ id: "", hostelId: "H-101", name: "", code: "", floorsCount: 2, status: "active" as "active" | "inactive" });
   const [floorForm, setFloorForm] = useState({ id: "", buildingId: "", floorNumber: 1, name: "", status: "active" as "active" | "inactive" });
   const [roomForm, setRoomForm] = useState({ id: "", floorId: "", roomNumber: "", roomType: "Double Sharing", capacity: 2, rent: 8000, attachedBathroom: true, ac: false, status: "active" as "active" | "inactive" | "maintenance" });
@@ -328,6 +359,61 @@ export const PropertyManagement: React.FC = () => {
 
   const activeRoom = rooms.find((r) => r.id === activeRoomId);
   const activeRoomBeds = beds.filter((b) => b.roomId === activeRoomId);
+  const activeRoomHistory = activeRoom ? propertyService.getRoomOccupancyHistory(activeRoom.id) : [];
+  const activeReservations = propertyService.getReservations().filter((r) => r.status === "Active");
+
+  const handleCreateOrgProperty = async () => {
+    try {
+      const org = organisationService.getActiveOrganisation(user);
+      const created = await organisationService.createProperty(
+        {
+          organisationId: org.id,
+          name: newPropertyForm.name,
+          address: newPropertyForm.address,
+          city: newPropertyForm.city,
+          contact: newPropertyForm.contact,
+          propertyCategory: newPropertyForm.propertyCategory,
+          genderPolicy: newPropertyForm.genderPolicy,
+        },
+        user?.displayName || user?.email || "Owner",
+        user?.uid || "local-owner"
+      );
+      if (user) {
+        organisationService.switchActiveProperty(created.id, user, updateUser);
+      }
+      toast.success(`Property '${created.name}' added to ${org.name}.`);
+      setActiveModal(null);
+      setNewPropertyForm({
+        name: "",
+        address: "",
+        city: "",
+        contact: "",
+        propertyCategory: "Co-Living",
+        genderPolicy: "coed",
+      });
+      reload();
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Failed to create property.");
+    }
+  };
+
+  const handleReserveSubmit = () => {
+    if (!reserveForm.prospectName.trim() || !reserveForm.prospectPhone.trim()) {
+      toast.warning("Prospect name and phone are required.");
+      return;
+    }
+    try {
+      propertyService.reserveBed({
+        ...reserveForm,
+        actorName: user?.displayName || user?.email || "Operator",
+      });
+      toast.success(`Bed reserved for ${reserveForm.prospectName}.`);
+      setActiveModal(null);
+      reload();
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Reservation failed.");
+    }
+  };
 
   return (
     <div className="space-y-8">
@@ -341,7 +427,13 @@ export const PropertyManagement: React.FC = () => {
             Establish property trees, manage room capacities, and change bed allocations.
           </p>
         </div>
-        <div className="flex items-center space-x-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <HasPermission permission="manage:organisation">
+            <Button size="sm" variant="outline" className="space-x-1.5" onClick={() => setActiveModal("property-add")}>
+              <Building2 className="h-4 w-4" />
+              <span>New Property</span>
+            </Button>
+          </HasPermission>
           <HasPermission role="owner">
             <Button size="sm" variant="outline" className="space-x-1.5" onClick={handleEditHostel}>
               <Settings className="h-4 w-4" />
@@ -872,42 +964,109 @@ export const PropertyManagement: React.FC = () => {
                   )}
                 </div>
                 <div className="divide-y divide-border/40 border border-border/60 rounded-xl bg-card overflow-hidden">
-                  {activeRoomBeds.map((bed) => (
-                    <div key={bed.id} className="flex items-center justify-between p-3 text-xs">
-                      <span className="font-semibold">{bed.bedNumber}</span>
-                      <div className="flex items-center space-x-2">
-                        <span className={`px-2 py-0.5 rounded text-[9px] font-bold uppercase tracking-wider ${
-                          bed.status === "Available"
-                            ? "bg-emerald-50 text-emerald-700 dark:bg-emerald-950/20 dark:text-emerald-400"
-                            : "bg-neutral-100 text-neutral-600 dark:bg-neutral-800 dark:text-neutral-400"
-                        }`}>
-                          {bed.status}
-                        </span>
-                        <Button 
-                          variant="ghost" 
-                          size="sm" 
-                          className="h-6 text-[10px] border border-border/50" 
-                          onClick={() => toggleBedStatus(bed)}
-                        >
-                          Change
-                        </Button>
-                        {bed.status !== "Occupied" && (
-                          <HasPermission role="owner">
+                  {activeRoomBeds.map((bed) => {
+                    const activeRes = activeReservations.find((r) => r.bedId === bed.id);
+                    return (
+                      <div key={bed.id} className="flex items-center justify-between p-3 text-xs gap-2">
+                        <div>
+                          <span className="font-semibold block">{bed.bedNumber}</span>
+                          {activeRes && (
+                            <span className="text-[10px] text-amber-600 block">
+                              Hold: {activeRes.prospectName} (Check-in {activeRes.checkInDate})
+                            </span>
+                          )}
+                        </div>
+                        <div className="flex items-center space-x-1.5 flex-wrap justify-end">
+                          <span className={`px-2 py-0.5 rounded text-[9px] font-bold uppercase tracking-wider ${
+                            bed.status === "Available"
+                              ? "bg-emerald-50 text-emerald-700 dark:bg-emerald-950/20 dark:text-emerald-400"
+                              : "bg-neutral-100 text-neutral-600 dark:bg-neutral-800 dark:text-neutral-400"
+                          }`}>
+                            {bed.status}
+                          </span>
+                          {bed.status === "Available" && (
                             <Button
-                              variant="ghost"
-                              size="icon"
-                              className="h-6 w-6 text-destructive hover:text-destructive"
-                              onClick={() => void handleDeleteBedFromRoom(bed)}
-                              title="Remove Vacant Bed"
+                              variant="outline"
+                              size="sm"
+                              className="h-6 text-[10px]"
+                              onClick={() => {
+                                setReserveForm((prev) => ({
+                                  ...prev,
+                                  roomId: activeRoom.id,
+                                  bedId: bed.id,
+                                }));
+                                setActiveModal("bed-reserve");
+                              }}
                             >
-                              <Trash2 className="h-3 w-3" />
+                              Reserve
                             </Button>
-                          </HasPermission>
-                        )}
+                          )}
+                          {activeRes && (
+                            <Button
+                              variant="outline"
+                              size="sm"
+                              className="h-6 text-[10px] text-amber-700"
+                              onClick={() => {
+                                propertyService.cancelReservation(
+                                  activeRes.id,
+                                  user?.displayName || "Operator"
+                                );
+                                toast.success("Reservation released.");
+                                reload();
+                              }}
+                            >
+                              Release
+                            </Button>
+                          )}
+                          <Button
+                            variant="ghost"
+                            size="sm"
+                            className="h-6 text-[10px] border border-border/50"
+                            onClick={() => toggleBedStatus(bed)}
+                          >
+                            Change
+                          </Button>
+                          {bed.status !== "Occupied" && (
+                            <HasPermission role="owner">
+                              <Button
+                                variant="ghost"
+                                size="icon"
+                                className="h-6 w-6 text-destructive hover:text-destructive"
+                                onClick={() => void handleDeleteBedFromRoom(bed)}
+                                title="Remove Vacant Bed"
+                              >
+                                <Trash2 className="h-3 w-3" />
+                              </Button>
+                            </HasPermission>
+                          )}
+                        </div>
                       </div>
-                    </div>
-                  ))}
+                    );
+                  })}
                 </div>
+              </div>
+
+              {/* Room Occupancy History */}
+              <div>
+                <h4 className="font-display font-bold text-xs uppercase tracking-wider text-muted-foreground mb-2">
+                  Occupancy History ({activeRoomHistory.length})
+                </h4>
+                {activeRoomHistory.length === 0 ? (
+                  <p className="text-xs text-muted-foreground">No historical allocations recorded yet for this room.</p>
+                ) : (
+                  <div className="space-y-1.5 max-h-40 overflow-y-auto">
+                    {activeRoomHistory.slice(0, 10).map((entry) => (
+                      <div key={entry.id} className="p-2 rounded-lg bg-muted/40 border border-border/40 text-[11px] flex justify-between gap-2">
+                        <span>
+                          <strong>{entry.action}</strong> — {entry.studentName || entry.bedId}
+                        </span>
+                        <span className="text-muted-foreground shrink-0">
+                          {entry.timestamp.split("T")[0]}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                )}
               </div>
             </div>
 
@@ -934,6 +1093,156 @@ export const PropertyManagement: React.FC = () => {
       </Sheet>
 
       {/* CRUD DIALOGS SECTION */}
+
+      {/* New Property Registration Dialog */}
+      <Dialog isOpen={activeModal === "property-add"} onClose={() => setActiveModal(null)}>
+        <DialogHeader>
+          <DialogTitle>Register New Property</DialogTitle>
+          <DialogDescription>Add another hostel or PG branch under your Organisation.</DialogDescription>
+        </DialogHeader>
+        <div className="space-y-4 pt-2">
+          <div className="space-y-1.5">
+            <Label htmlFor="prop-name">Property Name</Label>
+            <Input
+              id="prop-name"
+              placeholder="Spiral Stay Women's PG — Indiranagar"
+              value={newPropertyForm.name}
+              onChange={(e) => setNewPropertyForm((p) => ({ ...p, name: e.target.value }))}
+            />
+          </div>
+          <div className="space-y-1.5">
+            <Label htmlFor="prop-address">Full Address</Label>
+            <Input
+              id="prop-address"
+              placeholder="100 Feet Road, Indiranagar, Bengaluru"
+              value={newPropertyForm.address}
+              onChange={(e) => setNewPropertyForm((p) => ({ ...p, address: e.target.value }))}
+            />
+          </div>
+          <div className="grid grid-cols-2 gap-3">
+            <div className="space-y-1.5">
+              <Label htmlFor="prop-cat">Category</Label>
+              <select
+                id="prop-cat"
+                value={newPropertyForm.propertyCategory}
+                onChange={(e) => setNewPropertyForm((p) => ({ ...p, propertyCategory: e.target.value as PropertyCategory }))}
+                className="flex h-9 w-full rounded-md border border-input bg-transparent px-3 py-1 text-sm"
+              >
+                <option value="Co-Living">Co-Living</option>
+                <option value="Men PG">Men PG</option>
+                <option value="Women PG">Women PG</option>
+                <option value="Student Hostel">Student Hostel</option>
+                <option value="Corporate Residency">Corporate Residency</option>
+              </select>
+            </div>
+            <div className="space-y-1.5">
+              <Label htmlFor="prop-gender">Gender Policy</Label>
+              <select
+                id="prop-gender"
+                value={newPropertyForm.genderPolicy}
+                onChange={(e) => setNewPropertyForm((p) => ({ ...p, genderPolicy: e.target.value as PropertyGenderPolicy }))}
+                className="flex h-9 w-full rounded-md border border-input bg-transparent px-3 py-1 text-sm"
+              >
+                <option value="coed">Co-Ed</option>
+                <option value="male">Men Only</option>
+                <option value="female">Women Only</option>
+              </select>
+            </div>
+          </div>
+          <div className="grid grid-cols-2 gap-3">
+            <div className="space-y-1.5">
+              <Label htmlFor="prop-city">City</Label>
+              <Input
+                id="prop-city"
+                placeholder="Bengaluru"
+                value={newPropertyForm.city}
+                onChange={(e) => setNewPropertyForm((p) => ({ ...p, city: e.target.value }))}
+              />
+            </div>
+            <div className="space-y-1.5">
+              <Label htmlFor="prop-contact">Manager Contact</Label>
+              <Input
+                id="prop-contact"
+                placeholder="+91 98765 00001"
+                value={newPropertyForm.contact}
+                onChange={(e) => setNewPropertyForm((p) => ({ ...p, contact: e.target.value }))}
+              />
+            </div>
+          </div>
+        </div>
+        <DialogFooter>
+          <Button variant="outline" size="sm" onClick={() => setActiveModal(null)}>Cancel</Button>
+          <Button size="sm" onClick={() => void handleCreateOrgProperty()}>Create Property</Button>
+        </DialogFooter>
+      </Dialog>
+
+      {/* Bed Reservation Dialog */}
+      <Dialog isOpen={activeModal === "bed-reserve"} onClose={() => setActiveModal(null)}>
+        <DialogHeader>
+          <DialogTitle>Reserve Bed Hold</DialogTitle>
+          <DialogDescription>Hold this bed cleanly before resident admission.</DialogDescription>
+        </DialogHeader>
+        <div className="space-y-4 pt-2">
+          <div className="space-y-1.5">
+            <Label htmlFor="res-name">Prospect Name</Label>
+            <Input
+              id="res-name"
+              placeholder="Karthik Rao"
+              value={reserveForm.prospectName}
+              onChange={(e) => setReserveForm((p) => ({ ...p, prospectName: e.target.value }))}
+            />
+          </div>
+          <div className="grid grid-cols-2 gap-3">
+            <div className="space-y-1.5">
+              <Label htmlFor="res-phone">Phone</Label>
+              <Input
+                id="res-phone"
+                placeholder="+91 98765 12345"
+                value={reserveForm.prospectPhone}
+                onChange={(e) => setReserveForm((p) => ({ ...p, prospectPhone: e.target.value }))}
+              />
+            </div>
+            <div className="space-y-1.5">
+              <Label htmlFor="res-gender">Gender</Label>
+              <select
+                id="res-gender"
+                value={reserveForm.prospectGender}
+                onChange={(e) => setReserveForm((p) => ({ ...p, prospectGender: e.target.value as "Male" | "Female" | "Other" }))}
+                className="flex h-9 w-full rounded-md border border-input bg-transparent px-3 py-1 text-sm"
+              >
+                <option value="Male">Male</option>
+                <option value="Female">Female</option>
+                <option value="Other">Other</option>
+              </select>
+            </div>
+          </div>
+          <div className="grid grid-cols-2 gap-3">
+            <div className="space-y-1.5">
+              <Label htmlFor="res-checkin">Planned Check-in</Label>
+              <Input
+                id="res-checkin"
+                type="date"
+                value={reserveForm.checkInDate}
+                onChange={(e) => setReserveForm((p) => ({ ...p, checkInDate: e.target.value }))}
+              />
+            </div>
+            <div className="space-y-1.5">
+              <Label htmlFor="res-adv">Booking Advance (₹)</Label>
+              <Input
+                id="res-adv"
+                type="number"
+                min={0}
+                value={reserveForm.advanceAmount}
+                onChange={(e) => setReserveForm((p) => ({ ...p, advanceAmount: Number(e.target.value) }))}
+              />
+            </div>
+          </div>
+        </div>
+        <DialogFooter>
+          <Button variant="outline" size="sm" onClick={() => setActiveModal(null)}>Cancel</Button>
+          <Button size="sm" onClick={handleReserveSubmit}>Confirm Reservation</Button>
+        </DialogFooter>
+      </Dialog>
 
       {/* Hostel Meta Edit Dialog */}
       <Dialog isOpen={activeModal === "hostel-edit"} onClose={() => setActiveModal(null)}>
