@@ -66,7 +66,7 @@ function resetAndSeedBasicProperty() {
 }
 
 test("Phase A: All 8 commercial SaaS roles enforce distinct permissions and home routes", () => {
-  assert.equal(getDashboardRoute("super_admin"), "/dashboard/owner");
+  assert.equal(getDashboardRoute("super_admin"), "/super-admin");
   assert.equal(getDashboardRoute("org_owner"), "/dashboard/owner");
   assert.equal(getDashboardRoute("org_admin"), "/dashboard/owner");
   assert.equal(getDashboardRoute("property_manager"), "/dashboard/operations");

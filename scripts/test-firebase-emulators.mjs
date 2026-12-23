@@ -1677,6 +1677,97 @@ async function run() {
   assert.ok(auditSnap.size >= 0);
 
   console.log("✔ Phase D invite IDOR prevention, role matrix protection & bounded queries verified");
+
+  // =========================================================================
+  // 7J. PHASE E SAAS GOVERNANCE, PLANS, SUBSCRIPTIONS, TICKETS & SUPER ADMIN BOUNDARIES
+  // =========================================================================
+  console.log("7J. Verifying Phase E Super Admin separation, SaaS billing protection & support isolation...");
+
+  // Owner CANNOT self-promote or create a super_admin user profile
+  await expectDenied(
+    "owner cannot write super_admin into users/{uid}",
+    updateDoc(doc(ownerA.db, "users", ownerAUid), { role: "super_admin" })
+  );
+  await expectDenied(
+    "owner cannot assign super_admin via staff update",
+    updateDoc(doc(ownerA.db, "users", opsAUid), { role: "super_admin" })
+  );
+
+  // Organization users CANNOT modify platformPlans, platformConfig, platformAuditLogs, or saasWebhookEvents
+  await expectDenied(
+    "owner cannot mutate platformPlans",
+    setDoc(doc(ownerA.db, "platformPlans", "PLAN-SPOOF"), {
+      id: "PLAN-SPOOF",
+      name: "Free Enterprise",
+      monthlyPrice: 0,
+    })
+  );
+  await expectDenied(
+    "owner cannot read or write platformConfig",
+    getDoc(doc(ownerA.db, "platformConfig", "main"))
+  );
+  await expectDenied(
+    "owner cannot read platformAuditLogs",
+    getDoc(doc(ownerA.db, "platformAuditLogs", "PAUD-1"))
+  );
+  await expectDenied(
+    "owner cannot write saasInvoices directly",
+    setDoc(doc(ownerA.db, "saasInvoices", "SINV-SPOOF"), {
+      id: "SINV-SPOOF",
+      organisationId: "ORG-EMU-A",
+      status: "Paid",
+      amount: 0,
+    })
+  );
+
+  // Owner provisions ORG-EMU-A trial subscription, CANNOT self-activate to 'active'
+  const orgEmuId = `ORG-EMU-${Date.now()}`;
+  await setDoc(doc(ownerA.db, "organisations", orgEmuId), {
+    id: orgEmuId,
+    name: "Emu SaaS Org",
+    ownerUid: ownerAUid,
+  });
+  await updateDoc(doc(ownerA.db, "users", ownerAUid), {
+    role: "owner",
+    hostelId: hostelA,
+    uid: ownerAUid,
+  });
+  await setDoc(doc(ownerA.db, "orgSubscriptions", orgEmuId), {
+    id: orgEmuId,
+    organisationId: orgEmuId,
+    ownerUid: ownerAUid,
+    planId: "PLAN-STARTER",
+    status: "trialing",
+    updatedAt: now,
+  });
+  await expectDenied(
+    "owner cannot self-activate orgSubscription status='active'",
+    updateDoc(doc(ownerA.db, "orgSubscriptions", orgEmuId), { status: "active" })
+  );
+  await expectDenied(
+    "owner cannot forge direct 'active' subscription on create",
+    setDoc(doc(ownerA.db, "orgSubscriptions", `${orgEmuId}-FORGE`), {
+      id: `${orgEmuId}-FORGE`,
+      organisationId: `${orgEmuId}-FORGE`,
+      ownerUid: ownerAUid,
+      status: "active",
+    })
+  );
+
+  // OwnerB CANNOT access OwnerA's supportTickets, and org users cannot access internalNotes
+  await expectDenied(
+    "org user cannot write supportTicket internalNotes subcollection",
+    setDoc(doc(ownerA.db, "supportTickets", "TKT-EMU-1", "internalNotes", "NOTE-1"), {
+      id: "NOTE-1",
+      body: "Unauthorized internal note",
+    })
+  );
+  await expectDenied(
+    "cross-org read on supportTickets denied",
+    getDoc(doc(ownerB.db, "supportTickets", "TKT-EMU-1"))
+  );
+
+  console.log("✔ Phase E SaaS governance, billing immutability & support isolation verified");
   console.log("=== ALL FIREBASE EMULATOR SECURITY & SYNC CHECKS PASSED ===");
   process.exit(0);
 }

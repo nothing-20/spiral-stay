@@ -8,7 +8,7 @@ import { isFirebaseConfigured } from "../src/firebase/config";
 
 test("getDashboardRoute resolves role dashboards accurately", () => {
   assert.equal(getDashboardRoute("owner"), "/dashboard/owner");
-  assert.equal(getDashboardRoute("super_admin"), "/dashboard/owner");
+  assert.equal(getDashboardRoute("super_admin"), "/super-admin");
   assert.equal(getDashboardRoute("operations"), "/dashboard/operations");
   assert.equal(getDashboardRoute("kitchen"), "/dashboard/operations/kitchen");
   assert.equal(getDashboardRoute(null), "/login");
