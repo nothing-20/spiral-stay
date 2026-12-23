@@ -19,6 +19,7 @@ import { Button } from "../components/ui/Button";
 import { BottomSheet } from "../components/ui/BottomSheet";
 import { Input } from "../components/ui/Input";
 import { Label } from "../components/ui/Label";
+import { OnboardingChecklistBanner } from "../components/OnboardingChecklistBanner";
 import { 
   Building2, 
   IndianRupee, 
@@ -386,6 +387,8 @@ export const OwnerDashboard: React.FC = () => {
         )}
 
         {/* 4 CORE KPI MICRO CARDS */}
+
+        {/* 4 CORE KPI MICRO CARDS */}
         <div className="grid grid-cols-2 gap-2.5 sm:gap-4 mt-4 relative z-10">
           
           {/* KPI 1: Occupancy */}
@@ -461,7 +464,10 @@ export const OwnerDashboard: React.FC = () => {
         </div>
       </div>
 
-      {/* 2. FAST ACTION SPEED DIAL BAR (1-THUMB ACCESS) */}
+      {/* 2. SAAS LAUNCH CHECKLIST */}
+      <OnboardingChecklistBanner organisationId={user?.organisationId} />
+
+      {/* 3. FAST ACTION SPEED DIAL BAR (1-THUMB ACCESS) */}
       <div className="flex items-center space-x-2 overflow-x-auto pb-1 scrollbar-none select-none">
         <Button
           size="sm"

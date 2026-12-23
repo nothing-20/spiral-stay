@@ -4,6 +4,7 @@ import { Organisation, Hostel, PropertyCategory, PropertyGenderPolicy } from "..
 import { UserProfile, normalizeCanonicalRole } from "../types/user";
 import { auditService } from "./auditService";
 import { cloudSyncService, COLLECTION_CACHE_MAP, stripUndefinedDeep } from "./cloudSyncService";
+import { entitlementService } from "./entitlementService";
 import { propertyService } from "./propertyService";
 
 const ORG_KEY = "hostelos_db_organisations";
@@ -137,6 +138,7 @@ export const organisationService = {
     actorName = "Owner",
     actorUid = "local-owner"
   ): Promise<Hostel> {
+    entitlementService.assertPropertyQuota(input.organisationId, 1);
     const cleanName = input.name.trim();
     if (cleanName.length < 3) {
       throw new Error("Property name must be at least 3 characters.");

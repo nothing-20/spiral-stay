@@ -29,6 +29,13 @@ export interface MockAccountRecord {
 
 const DEFAULT_MOCK_ACCOUNTS: MockAccountRecord[] = [
   {
+    uid: 'mock-uid-super-admin',
+    email: 'superadmin@hostelos.com',
+    role: 'super_admin',
+    displayName: 'Platform Super Admin',
+    createdAt: '2026-07-01T09:00:00Z',
+  },
+  {
     uid: 'mock-uid-owner',
     email: 'owner@hostelos.com',
     role: 'org_owner',

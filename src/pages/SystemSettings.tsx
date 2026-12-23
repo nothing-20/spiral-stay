@@ -11,6 +11,10 @@ import {
   roleMatrixService,
   SYSTEM_PROTECTED_PERMISSIONS,
 } from "../services/roleMatrixService";
+import { saasPlanService } from "../services/saasPlanService";
+import { saasSubscriptionService } from "../services/saasSubscriptionService";
+import { entitlementService } from "../services/entitlementService";
+import { organisationService } from "../services/organisationService";
 import { Permission } from "../constants/permissions";
 import { CanonicalSaasRole, normalizeCanonicalRole } from "../types/user";
 import { useToast } from "../hooks/useToast";
@@ -827,8 +831,132 @@ export const SystemSettings: React.FC = () => {
             </div>
           )}
 
-          {/* TAB 3: BILLING & RENT */}
+          {/* TAB 3: BILLING, SAAS SUBSCRIPTION & RENT */}
           {activeTab === "billing" && (
+            <div className="space-y-6">
+              {(() => {
+                const org = organisationService.getActiveOrganisation(currentUser);
+                const ent = entitlementService.evaluateOrganisation(org.id);
+                const saasSub = saasSubscriptionService.getOrgSubscription(org.id);
+                const saasPlans = saasPlanService.getPlans().filter((p) => p.isAvailable);
+                const saasInvoices = saasSubscriptionService.getInvoices(org.id);
+
+                return (
+                  <Card className="border-border/60">
+                    <CardHeader className="pb-3">
+                      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                        <div>
+                          <CardTitle>SaaS Subscription, Plan Limits & Billing</CardTitle>
+                          <CardDescription>
+                            Plan: <strong>{ent.plan.name}</strong> ({ent.subscriptionStatus}) · Usage: {ent.currentProperties}/{ent.maxProperties} properties, {ent.currentStaff}/{ent.maxStaff} staff, {ent.currentUsers}/{ent.maxUsers} total users
+                          </CardDescription>
+                        </div>
+                        {saasSub && (
+                          <div className="flex items-center gap-2">
+                            {saasSub.status === "cancelled" ? (
+                              <Button
+                                size="sm"
+                                variant="outline"
+                                onClick={async () => {
+                                  await saasSubscriptionService.reactivateSubscription(org.id, actorName);
+                                  setMatrixTick((t) => t + 1);
+                                  toast.success("Subscription reactivated.");
+                                }}
+                              >
+                                Reactivate Plan
+                              </Button>
+                            ) : (
+                              <Button
+                                size="sm"
+                                variant="outline"
+                                onClick={async () => {
+                                  await saasSubscriptionService.cancelSubscription(org.id, actorName);
+                                  setMatrixTick((t) => t + 1);
+                                  toast.info("Subscription scheduled for cancellation at period end.");
+                                }}
+                              >
+                                Cancel Renewal
+                              </Button>
+                            )}
+                          </div>
+                        )}
+                      </div>
+                    </CardHeader>
+                    <CardContent className="space-y-4 text-xs">
+                      <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                        {saasPlans.map((p) => {
+                          const isCurrent = ent.plan.id === p.id;
+                          return (
+                            <div
+                              key={p.id}
+                              className={`p-3 rounded-xl border space-y-2 ${
+                                isCurrent ? "border-primary bg-primary/5" : "border-border"
+                              }`}
+                            >
+                              <div className="flex justify-between items-center font-bold">
+                                <span>{p.name}</span>
+                                <span className="font-mono">
+                                  {p.monthlyPrice > 0 ? `₹${p.monthlyPrice}/mo` : `${p.trialDays}d Trial`}
+                                </span>
+                              </div>
+                              <div className="text-[11px] text-muted-foreground">
+                                {p.maxProperties} props · {p.maxStaff} staff · {p.maxUsers} users
+                              </div>
+                              <Button
+                                size="sm"
+                                variant={isCurrent ? "outline" : "default"}
+                                disabled={isCurrent || !saasSub}
+                                className="w-full h-8 text-[11px]"
+                                onClick={async () => {
+                                  try {
+                                    const res = await saasSubscriptionService.selectPlan(
+                                      org.id,
+                                      p.id,
+                                      "monthly",
+                                      actorName
+                                    );
+                                    setMatrixTick((t) => t + 1);
+                                    if (res.pendingInvoice) {
+                                      toast.info(
+                                        `Invoice ${res.pendingInvoice.invoiceNumber} (₹${res.pendingInvoice.amount}) created. Complete verified payment to activate.`
+                                      );
+                                    } else {
+                                      toast.success(`Switched plan to ${p.name}.`);
+                                    }
+                                  } catch (err) {
+                                    toast.error(err instanceof Error ? err.message : "Plan switch failed.");
+                                  }
+                                }}
+                              >
+                                {isCurrent ? "Current Plan" : saasSub ? "Switch / Request Upgrade" : "Legacy Default Active"}
+                              </Button>
+                            </div>
+                          );
+                        })}
+                      </div>
+
+                      {saasInvoices.length > 0 && (
+                        <div className="border-t border-border pt-3 space-y-1.5">
+                          <div className="font-bold text-[11px] uppercase text-muted-foreground">
+                            SaaS Subscription Invoices ({saasInvoices.length})
+                          </div>
+                          {saasInvoices.map((si) => (
+                            <div key={si.id} className="flex justify-between items-center p-2 rounded-lg bg-muted/30">
+                              <span>
+                                <strong className="font-mono">{si.invoiceNumber}</strong> · {si.planName} ({si.billingInterval})
+                              </span>
+                              <span className="font-mono font-bold">
+                                ₹{si.amount.toLocaleString()} · {si.status}
+                              </span>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                    </CardContent>
+                  </Card>
+                );
+              })()}
+
             <Card className="border-border/60">
               <CardHeader className="flex flex-row items-center justify-between pb-3">
                 <div>
@@ -879,6 +1007,7 @@ export const SystemSettings: React.FC = () => {
                 </Table>
               </CardContent>
             </Card>
+            </div>
           )}
 
           {/* TAB 4: MEAL ROSTER */}

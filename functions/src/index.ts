@@ -14,6 +14,11 @@ import {
   runScheduledRemindersForHostel,
 } from "./services/billingSchedulerService";
 import { runScheduledLateFeesForHostel } from "./services/lateFeeSchedulerService";
+import {
+  createSaasSubscriptionOrderServer,
+  processSaasWebhook,
+  runScheduledSaasRenewalsCheck,
+} from "./services/saasBillingService";
 
 initializeApp();
 const adminDb = getFirestore();
@@ -499,5 +504,68 @@ export const runScheduledLateFees = onSchedule(
         console.error(`[LATE FEE SCHEDULER] Hostel ${h.id} failed:`, err);
       }
     }
+  }
+);
+
+export const createSaasOrder = onCall(async (request) => {
+  const uid = request.auth?.uid;
+  if (!uid) throw new HttpsError("unauthenticated", "Authentication required.");
+  const data = (request.data || {}) as Record<string, unknown>;
+  const organisationId = String(data.organisationId || "");
+  const planId = String(data.planId || "");
+  const billingInterval = data.billingInterval === "annual" ? "annual" : "monthly";
+  const provider: PaymentGatewayProvider = data.provider === "cashfree" ? "cashfree" : "razorpay";
+
+  const userSnap = await adminDb.doc(`users/${uid}`).get();
+  if (!userSnap.exists) throw new HttpsError("permission-denied", "User profile missing.");
+  const user = userSnap.data() || {};
+  const isAdmin =
+    user.role === "super_admin" ||
+    (user.organisationId === organisationId && ["owner", "org_owner", "org_admin"].includes(String(user.role)));
+  if (!isAdmin) {
+    throw new HttpsError("permission-denied", "Only Organization Owner/Admin can initiate SaaS billing.");
+  }
+
+  return createSaasSubscriptionOrderServer(dbAdapter, {
+    organisationId,
+    planId,
+    billingInterval,
+    provider,
+    actorName: String(user.displayName || user.email || uid),
+  });
+});
+
+export const saasWebhookRazorpay = onRequest(async (req, res) => {
+  if (req.method !== "POST") {
+    res.status(405).json({ error: "Method not allowed" });
+    return;
+  }
+  const rawBody = req.rawBody ? req.rawBody.toString("utf8") : "";
+  const result = await processSaasWebhook(dbAdapter, {
+    provider: "razorpay",
+    rawBody,
+    headers: req.headers as Record<string, string | undefined>,
+  });
+  res.status(result.accepted ? 200 : 401).json(result);
+});
+
+export const saasWebhookCashfree = onRequest(async (req, res) => {
+  if (req.method !== "POST") {
+    res.status(405).json({ error: "Method not allowed" });
+    return;
+  }
+  const rawBody = req.rawBody ? req.rawBody.toString("utf8") : "";
+  const result = await processSaasWebhook(dbAdapter, {
+    provider: "cashfree",
+    rawBody,
+    headers: req.headers as Record<string, string | undefined>,
+  });
+  res.status(result.accepted ? 200 : 401).json(result);
+});
+
+export const runScheduledSaasRenewals = onSchedule(
+  { schedule: "0 3 * * *", timeZone: "Asia/Kolkata" },
+  async () => {
+    await runScheduledSaasRenewalsCheck(dbAdapter, new Date());
   }
 );

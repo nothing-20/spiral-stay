@@ -1,5 +1,5 @@
 import React, { useState } from "react";
-import { Link, useNavigate } from "react-router-dom";
+import { useSearchParams, Link, useNavigate } from "react-router-dom";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import * as zod from "zod";
@@ -14,13 +14,20 @@ import { UserProfile } from "../types/user";
 import { Mail, KeyRound, Building, User, ShieldAlert, Ticket } from "lucide-react";
 import { cn } from "../utils/cn";
 import { useAuth } from "../hooks/useAuth";
-import { REGISTRATION_LOCK_KEY, saveMockAccount } from "../app/AuthProvider";
+import { getMockAccounts, REGISTRATION_LOCK_KEY, saveMockAccount } from "../app/AuthProvider";
 import { getDashboardRoute } from "../utils/navigation";
+import { saasPlanService } from "../services/saasPlanService";
+import { saasSubscriptionService } from "../services/saasSubscriptionService";
+import { onboardingService } from "../services/onboardingService";
+import { organisationService } from "../services/organisationService";
 
 const registerSchema = zod.object({
   name: zod.string().min(2, "Full name must be at least 2 characters"),
   email: zod.string().min(1, "Email is required").email("Please enter a valid email address"),
   hostelName: zod.string().optional(),
+  orgPhone: zod.string().optional(),
+  propertyAddress: zod.string().optional(),
+  planId: zod.string().optional(),
   hostelId: zod.string().optional(),
   inviteCode: zod.string().optional(),
   password: zod.string().min(6, "Password must be at least 6 characters"),
@@ -31,9 +38,14 @@ type RegisterFormValues = zod.infer<typeof registerSchema>;
 
 export const Register: React.FC = () => {
   const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
   const { isMockMode, setSessionUser } = useAuth();
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
+
+  const availablePlans = saasPlanService.getVisibleWebsitePlans();
+  const defaultPlanId =
+    searchParams.get("plan") || saasPlanService.getDefaultTrialPlan().id;
 
   const {
     register,
@@ -47,6 +59,9 @@ export const Register: React.FC = () => {
       name: "",
       email: "",
       hostelName: "",
+      orgPhone: "",
+      propertyAddress: "",
+      planId: defaultPlanId,
       hostelId: "",
       inviteCode: "",
       password: "",
@@ -61,33 +76,90 @@ export const Register: React.FC = () => {
     setErrorMsg(null);
     try {
       const cleanEmail = data.email.trim().toLowerCase();
+      const cfg = saasPlanService.getPlatformConfig();
+      if (data.role === "owner" && !cfg.allowNewOrgSignups) {
+        setErrorMsg("New organization self-registrations are temporarily paused by Platform Administration.");
+        return;
+      }
 
       if (isMockMode || !auth || !db) {
         if (data.role === "owner" && (!data.hostelName || data.hostelName.trim().length < 3)) {
-          setErrorMsg("Hostel/PG name must be at least 3 characters.");
+          setErrorMsg("Organization / Hostel name must be at least 3 characters.");
           return;
         }
+        const existingAccount = getMockAccounts().find((a) => a.email.toLowerCase() === cleanEmail);
+        if (existingAccount) {
+          setErrorMsg("An account with this email already exists. Please sign in instead.");
+          return;
+        }
+        if (data.role === "owner" && onboardingService.isDuplicateOrganisationName(data.hostelName || "")) {
+          setErrorMsg("An organization with that name is already registered. Please choose a distinct name.");
+          return;
+        }
+
         const mockUid = `mock-uid-${Date.now()}`;
         const now = new Date().toISOString();
+        const orgName = (data.hostelName || "Spiral Stay Property").trim();
+
+        let targetHostelId = data.hostelId?.trim() || "H-101";
+        let targetOrgId: string | undefined;
+
+        if (data.role === "owner") {
+          const org = await organisationService.saveOrganisation(
+            {
+              name: orgName,
+              ownerUid: mockUid,
+              ownerName: data.name.trim(),
+              email: cleanEmail,
+              phone: data.orgPhone?.trim() || undefined,
+            },
+            data.name.trim(),
+            mockUid
+          );
+          targetOrgId = org.id;
+          const prop = await organisationService.createProperty(
+            {
+              organisationId: org.id,
+              name: orgName,
+              address: data.propertyAddress?.trim() || "Address pending",
+              contact: data.orgPhone?.trim() || "+91 00000 00000",
+            },
+            data.name.trim(),
+            mockUid
+          ).catch(() => null);
+          if (prop) {
+            targetHostelId = prop.id;
+          }
+          await saasSubscriptionService.provisionTrialSubscription({
+            organisationId: org.id,
+            organisationName: org.name,
+            ownerUid: mockUid,
+            ownerEmail: cleanEmail,
+            hostelId: targetHostelId,
+            planId: data.planId || defaultPlanId,
+          });
+        }
+
         const mockUser: UserProfile = {
           uid: mockUid,
           email: cleanEmail,
-          role: data.role,
-          displayName: data.name,
-          hostelId: data.hostelId?.trim() || "mock-hostel-1",
-          hostelName: data.hostelName?.trim() || "HostelOS Sandbox Residency",
+          role: data.role === "owner" ? "org_owner" : "operations",
+          displayName: data.name.trim(),
+          organisationId: targetOrgId,
+          hostelId: targetHostelId,
+          hostelName: orgName,
           status: "active",
           createdAt: now,
         };
         saveMockAccount({
           uid: mockUid,
           email: cleanEmail,
-          role: data.role,
-          displayName: data.name,
+          role: mockUser.role,
+          displayName: data.name.trim(),
           createdAt: now,
         });
         setSessionUser(mockUser);
-        navigate(getDashboardRoute(data.role), { replace: true });
+        navigate(getDashboardRoute(mockUser.role), { replace: true });
         return;
       }
 
@@ -125,12 +197,17 @@ export const Register: React.FC = () => {
             .slice(2, 6)
             .toUpperCase()}`;
 
+          const selectedPlan = saasPlanService.getPlan(data.planId || defaultPlanId) || saasPlanService.getDefaultTrialPlan();
+          const trialEndIso = new Date(Date.now() + Math.max(1, selectedPlan.trialDays) * 86400000).toISOString();
+
           const batch = writeBatch(db);
           batch.set(doc(db, "organisations", generatedOrgId), {
             id: generatedOrgId,
             name: cleanHostelName,
             ownerUid: firebaseUser.uid,
             ownerName: data.name.trim(),
+            email: cleanEmail,
+            phone: data.orgPhone?.trim() || undefined,
             defaultCurrency: "INR",
             defaultLanguage: "en",
             propertyIds: [generatedHostelId],
@@ -142,10 +219,31 @@ export const Register: React.FC = () => {
             id: generatedHostelId,
             organisationId: generatedOrgId,
             name: cleanHostelName,
+            address: data.propertyAddress?.trim() || "Address pending",
+            contact: data.orgPhone?.trim() || "",
             ownerUid: firebaseUser.uid,
             ownerEmail: cleanEmail,
             createdAt: now,
             updatedAt: now,
+          });
+          batch.set(doc(db, "orgSubscriptions", generatedOrgId), {
+            id: generatedOrgId,
+            organisationId: generatedOrgId,
+            organisationName: cleanHostelName,
+            ownerUid: firebaseUser.uid,
+            ownerEmail: cleanEmail,
+            hostelId: generatedHostelId,
+            planId: selectedPlan.id,
+            planName: selectedPlan.name,
+            billingInterval: "monthly",
+            status: "trialing",
+            trialEndsAt: trialEndIso,
+            currentPeriodStart: now,
+            currentPeriodEnd: trialEndIso,
+            cancelAtPeriodEnd: false,
+            failedPaymentAttempts: 0,
+            updatedAt: now,
+            updatedBy: data.name.trim(),
           });
 
           const ownerProfile: UserProfile = {
@@ -326,21 +424,47 @@ export const Register: React.FC = () => {
           </div>
 
           {selectedRole === "owner" ? (
-            <div className="space-y-1.5">
-              <Label htmlFor="hostelName">Hostel / PG Brand Name</Label>
-              <div className="relative">
-                <Building className="absolute left-3 top-2.5 h-4 w-4 text-muted-foreground/60" />
-                <Input
-                  id="hostelName"
-                  placeholder="HostelOS Premium Residency"
-                  className="pl-9"
-                  error={!!errors.hostelName}
-                  {...register("hostelName")}
-                />
+            <div className="space-y-3">
+              <div className="space-y-1.5">
+                <Label htmlFor="hostelName">Organization / Hostel Brand Name</Label>
+                <div className="relative">
+                  <Building className="absolute left-3 top-2.5 h-4 w-4 text-muted-foreground/60" />
+                  <Input
+                    id="hostelName"
+                    placeholder="Spiral Stay Residency"
+                    className="pl-9"
+                    error={!!errors.hostelName}
+                    {...register("hostelName")}
+                  />
+                </div>
+                {errors.hostelName && (
+                  <p className="text-xs text-destructive mt-1 font-medium">{errors.hostelName.message}</p>
+                )}
               </div>
-              {errors.hostelName && (
-                <p className="text-xs text-destructive mt-1 font-medium">{errors.hostelName.message}</p>
-              )}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div className="space-y-1.5">
+                  <Label htmlFor="orgPhone">Contact Phone</Label>
+                  <Input id="orgPhone" placeholder="+91 98..." {...register("orgPhone")} />
+                </div>
+                <div className="space-y-1.5">
+                  <Label htmlFor="propertyAddress">Property City / Address</Label>
+                  <Input id="propertyAddress" placeholder="Madhapur, Hyderabad" {...register("propertyAddress")} />
+                </div>
+              </div>
+              <div className="space-y-1.5">
+                <Label htmlFor="planId">Starting SaaS Plan (Free Trial)</Label>
+                <select
+                  id="planId"
+                  className="w-full h-10 px-3 rounded-lg border border-border bg-background text-xs font-medium"
+                  {...register("planId")}
+                >
+                  {availablePlans.map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {p.name} ({p.trialDays}d trial · up to {p.maxProperties} propert{p.maxProperties === 1 ? "y" : "ies"})
+                    </option>
+                  ))}
+                </select>
+              </div>
             </div>
           ) : (
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">

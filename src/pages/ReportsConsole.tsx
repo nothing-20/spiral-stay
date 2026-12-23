@@ -1,5 +1,7 @@
 import React, { useEffect, useMemo, useState } from "react";
 import { useAuth } from "../hooks/useAuth";
+import { useToast } from "../hooks/useToast";
+import { entitlementService } from "../services/entitlementService";
 import {
   computeOwnerAnalytics,
   DatePreset,
@@ -28,6 +30,7 @@ function todayIso(): string {
 
 export const ReportsConsole: React.FC = () => {
   const { user } = useAuth();
+  const toast = useToast();
   const [selectedPropertyId, setSelectedPropertyId] = useState<string>("ALL");
   const [fromDate, setFromDate] = useState<string>("2026-06-01");
   const [toDate, setToDate] = useState<string>(() => todayIso());
@@ -60,6 +63,12 @@ export const ReportsConsole: React.FC = () => {
   };
 
   const handleExportCsv = () => {
+    try {
+      entitlementService.assertFeature(user?.organisationId, "financial_exports", "Financial Exports");
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Upgrade plan to unlock financial exports.");
+      return;
+    }
     const propLabel =
       selectedPropertyId === "ALL"
         ? "All Authorized Properties"
@@ -98,6 +107,12 @@ export const ReportsConsole: React.FC = () => {
   };
 
   const handleExportPdf = () => {
+    try {
+      entitlementService.assertFeature(user?.organisationId, "financial_exports", "PDF Reports Export");
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Upgrade plan to unlock PDF exports.");
+      return;
+    }
     const propLabel =
       selectedPropertyId === "ALL"
         ? "All Authorized Properties"

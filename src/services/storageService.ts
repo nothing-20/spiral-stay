@@ -204,6 +204,27 @@ export const storageService = {
     };
   },
 
+  async uploadSupportAttachment(
+    hostelId: string,
+    ticketId: string,
+    file: File
+  ): Promise<UploadedFileMetadata> {
+    if (file.size > MAX_UPLOAD_BYTES) {
+      throw new Error("Attachment exceeds 10 MB maximum limit.");
+    }
+    const mimeType = file.type || "application/octet-stream";
+    const fileSize = formatBytes(file.size);
+    if (isFirebaseConfigured && storage && hostelId) {
+      const safeName = sanitizeFileName(file.name);
+      const storagePath = `hostels/${hostelId}/support/${sanitizeFileName(ticketId)}/${Date.now()}_${safeName}`;
+      const fileRef = ref(storage, storagePath);
+      await uploadBytes(fileRef, file, { contentType: mimeType });
+      const downloadURL = await getDownloadURL(fileRef);
+      return { fileName: file.name, fileSize, mimeType, downloadURL, storagePath };
+    }
+    return { fileName: file.name, fileSize, mimeType };
+  },
+
   async uploadResidentPhoto(studentId: string, dataUrl: string): Promise<string> {
     const hostelId = cloudSyncService.getActiveHostelId();
     if (!isFirebaseConfigured || !storage || !hostelId || !dataUrl.startsWith("data:image/")) {

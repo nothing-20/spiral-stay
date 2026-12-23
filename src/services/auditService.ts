@@ -41,6 +41,7 @@ export type AuditAction =
   | "ReminderDispatched"
   | "PaymentSettingsUpdated"
   | "OrganisationUpdated"
+  | "SaasSubscriptionActivated"
   | "PropertySwitched"
   | "BedReserved"
   | "ReservationCancelled"
