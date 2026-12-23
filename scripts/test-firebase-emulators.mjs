@@ -42,12 +42,12 @@ function makeClient(name) {
       apiKey: "demo-emulator-api-key",
       authDomain: `${PROJECT_ID}.firebaseapp.com`,
       projectId: PROJECT_ID,
-      storageBucket: `${PROJECT_ID}.appspot.com`,
+      storageBucket: `${PROJECT_ID}.firebasestorage.app`,
     },
     name
   );
   const auth = getAuth(app);
-  const db = getFirestore(app);
+  const db = getFirestore(app, "default");
   const storage = getStorage(app);
 
   connectAuthEmulator(auth, "http://127.0.0.1:9099", { disableWarnings: true });
@@ -1559,7 +1559,8 @@ async function run() {
     })
   );
 
-  // Storage: tenant CAN upload & read own bankProof PDF, DENIED reading another student's file
+  // Storage: tenant CAN upload & read own bankProof PDF, DENIED reading another student's file,
+  // DENIED writing another student's folder, DENIED staff paths, DENIED executable/HTML MIME types, and DENIED root paths
   const proofRef = ref(
     tenantA.storage,
     `hostels/${hostelA}/documents/Student/STU-TENANT-A/bankProof_BTR1.pdf`
@@ -1579,6 +1580,38 @@ async function run() {
   await expectDenied(
     "tenant read other resident storage file denied",
     getBytes(ref(tenantA.storage, `hostels/${hostelA}/documents/Student/STU-TENANT-OTHER/secret_kyc.pdf`))
+  );
+  await expectDenied(
+    "tenant write other resident storage folder denied",
+    uploadBytes(
+      ref(tenantA.storage, `hostels/${hostelA}/documents/Student/STU-TENANT-OTHER/tamper.pdf`),
+      new TextEncoder().encode("%PDF-1.4\n%%EOF"),
+      { contentType: "application/pdf" }
+    )
+  );
+  await expectDenied(
+    "tenant write to hostel expenses storage folder denied",
+    uploadBytes(
+      ref(tenantA.storage, `hostels/${hostelA}/expenses/bill.pdf`),
+      new TextEncoder().encode("%PDF-1.4\n%%EOF"),
+      { contentType: "application/pdf" }
+    )
+  );
+  await expectDenied(
+    "disallowed HTML contentType upload denied by storage rules",
+    uploadBytes(
+      ref(ownerA.storage, `hostels/${hostelA}/documents/xss.html`),
+      new TextEncoder().encode("<h1>bad</h1>"),
+      { contentType: "text/html" }
+    )
+  );
+  await expectDenied(
+    "unscoped root storage upload denied even for owner",
+    uploadBytes(
+      ref(ownerA.storage, `public/unscoped.pdf`),
+      new TextEncoder().encode("%PDF-1.4\n%%EOF"),
+      { contentType: "application/pdf" }
+    )
   );
 
   // Role Matrix rules: owner can update configurable roles; CANNOT touch super_admin / org_owner

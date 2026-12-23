@@ -5,14 +5,15 @@
 ### Frontend (`.env`, never commit)
 Configured via Vite `import.meta.env`:
 - `VITE_FIREBASE_API_KEY`
-- `VITE_FIREBASE_AUTH_DOMAIN`
-- `VITE_FIREBASE_PROJECT_ID`
-- `VITE_FIREBASE_STORAGE_BUCKET`
+- `VITE_FIREBASE_AUTH_DOMAIN` (`hostel-os1.firebaseapp.com`)
+- `VITE_FIREBASE_PROJECT_ID` (`hostel-os1`)
+- `VITE_FIREBASE_STORAGE_BUCKET` (`hostel-os1.firebasestorage.app`)
 - `VITE_FIREBASE_MESSAGING_SENDER_ID`
 - `VITE_FIREBASE_APP_ID`
-- `VITE_FIREBASE_MEASUREMENT_ID` (optional)
+- `VITE_FIRESTORE_DATABASE_ID` (`default` — defaults cleanly to `"default"` in code; never `(default)`)
+- `VITE_FIREBASE_APPCHECK_SITE_KEY` (reCAPTCHA Enterprise public site key)
 - `VITE_USE_FIREBASE_EMULATORS` (`"true"` only for local emulator testing)
-- `VITE_FUNCTIONS_BASE_URL` (Cloud Functions HTTPS base URL for public `/pay/:token` checkout)
+- `VITE_FUNCTIONS_BASE_URL` (`https://asia-south1-hostel-os1.cloudfunctions.net` for public `/pay/:token` checkout)
 
 ### Backend Cloud Functions Secrets (`functions/.env.example`)
 Must be provisioned in **Firebase Functions Secrets** (never placed in client `.env` or Firestore documents):
@@ -27,8 +28,12 @@ firebase functions:secrets:set REMINDER_WEBHOOK_URL
 firebase functions:secrets:set REMINDER_WEBHOOK_TOKEN
 ```
 Additional runtime environment vars in `functions`:
-- `CASHFREE_ENV=sandbox` (`production` only after owner sign-off)
-- `APP_BASE_URL=https://<your-domain>`
+- `FIRESTORE_DATABASE_ID=default` (defaults to `"default"` in `functions/src/index.ts`)
+- `GATEWAY_MODE=sandbox` (`live` only after sandbox verification and explicit owner sign-off)
+- `CASHFREE_ENV=sandbox` (`live` only after owner sign-off)
+- `ENFORCE_APP_CHECK=true` (when App Check is enabled in Console)
+- `ENFORCE_PUBLIC_APP_CHECK=false`
+- `APP_BASE_URL=https://hostel-os1.web.app` (or custom production domain)
 
 ---
 
@@ -114,7 +119,8 @@ firebase deploy --only hosting
 ---
 
 ## 6. External Credentials & Manual Steps Still Required for Live Go-Live (`hostel-os1`)
-1. Confirm `hostel-os1` existing Firestore named DB `"default"` vs `(default)` target + enable Blaze plan & Cloud Functions API.
-2. Setting `VITE_FIREBASE_*`, `VITE_FUNCTIONS_BASE_URL`, `VITE_FIREBASE_APPCHECK_SITE_KEY`, and `APP_BASE_URL` for `hostel-os1`.
-3. Provisioning Secret Manager values (`RAZORPAY_*`, `CASHFREE_*`, `REMINDER_WEBHOOK_*`) bound via `defineSecret()` in `functions/src/secrets.ts` — testing in **sandbox gateway mode (`GATEWAY_MODE=sandbox`)** on `hostel-os1` before switching to live gateway keys.
-4. Provisioning Cloud Storage lifecycle versioning + scheduled Firestore backups (`gs://hostel-os1-dr-backups`).
+1. Confirm GCP APIs (`cloudfunctions`, `run`, `cloudbuild`, `artifactregistry`, `cloudscheduler`, `firebaseappcheck`), Firestore Delete Protection + PITR on database `default`, and Object Versioning on `gs://hostel-os1.firebasestorage.app`.
+2. Preserve existing Firebase Auth user + verify Email/Password & Authorized Domains; provision dedicated `super_admin` UID manually in `default` Firestore DB.
+3. Setting `VITE_FIREBASE_*`, `VITE_FIRESTORE_DATABASE_ID=default`, `VITE_FUNCTIONS_BASE_URL`, `VITE_FIREBASE_APPCHECK_SITE_KEY`, and `APP_BASE_URL` for `hostel-os1`.
+4. Provisioning Secret Manager values (`RAZORPAY_*`, `CASHFREE_*`, `REMINDER_WEBHOOK_*`) bound via `defineSecret()` in `functions/src/secrets.ts` — testing in **sandbox gateway mode (`GATEWAY_MODE=sandbox`)** on `hostel-os1` before switching to live gateway keys.
+5. Provisioning scheduled Firestore backups (`gcloud firestore export ... --database=default` to `gs://hostel-os1-dr-backups`).

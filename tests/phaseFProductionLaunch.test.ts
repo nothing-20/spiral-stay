@@ -399,6 +399,19 @@ test("Phase F — Firebase Hosting, headers, SW cache policy, and env templates 
   };
 
   assert.equal(firebaseJson.hosting?.public, "dist");
+  const firestoreBlock = (firebaseJson as { firestore?: { database?: string } }).firestore;
+  assert.equal(firestoreBlock?.database, "default");
+
+  const storageRulesSrc = readFileSync(join(root, "storage.rules"), "utf8");
+  assert.match(storageRulesSrc, /\/databases\/default\/documents\/users\//);
+  assert.ok(!storageRulesSrc.includes("/databases/(default)/"), "Storage rules must reference named DB 'default', not '(default)'");
+
+  const fbConfigSrc = readFileSync(join(root, "src/firebase/config.ts"), "utf8");
+  assert.match(fbConfigSrc, /VITE_FIRESTORE_DATABASE_ID\)\s*\|\|\s*'default'/);
+
+  const fnIndexSrcForDb = readFileSync(join(root, "functions/src/index.ts"), "utf8");
+  assert.match(fnIndexSrcForDb, /FIRESTORE_DATABASE_ID\?\.trim\(\)\s*\|\|\s*"default"/);
+  assert.match(fnIndexSrcForDb, /getFirestore\(firestoreDatabaseId\)/);
   assert.ok(
     firebaseJson.hosting?.rewrites?.some((r) => r.source === "**" && r.destination === "/index.html"),
     "Hosting must include SPA rewrite fallback to /index.html"

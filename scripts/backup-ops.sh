@@ -12,8 +12,8 @@ FIRESTORE_DEST="${BACKUP_BUCKET}/firestore/${STAMP}"
 STORAGE_SRC="gs://${PROJECT_ID}.firebasestorage.app"
 STORAGE_DEST="${BACKUP_BUCKET}/storage/latest"
 
-echo "[1/3] Exporting Firestore collections to ${FIRESTORE_DEST}..."
-gcloud firestore export "${FIRESTORE_DEST}" --project="${PROJECT_ID}"
+echo "[1/3] Exporting Firestore database (${FIRESTORE_DATABASE_ID:-default}) to ${FIRESTORE_DEST}..."
+gcloud firestore export "${FIRESTORE_DEST}" --database="${FIRESTORE_DATABASE_ID:-default}" --project="${PROJECT_ID}"
 
 echo "[2/3] Syncing Firebase Storage documents to ${STORAGE_DEST}..."
 gcloud storage rsync -r "${STORAGE_SRC}" "${STORAGE_DEST}" --project="${PROJECT_ID}"
