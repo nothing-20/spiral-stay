@@ -1,4 +1,5 @@
 import { initializeApp } from "firebase-admin/app";
+import { getAppCheck } from "firebase-admin/app-check";
 import { getAuth } from "firebase-admin/auth";
 import { getFirestore, type Firestore } from "firebase-admin/firestore";
 import { setGlobalOptions } from "firebase-functions/v2";
@@ -9,6 +10,13 @@ import type { PaymentGatewayProvider } from "./gateways/types";
 import { getGatewayAdapter, resolveServerGatewayCredentials } from "./gateways/gatewayRegistry";
 import type { DocSnapshotLike, FirestoreLike, TransactionLike } from "./services/firestoreTypes";
 import { createPaymentOrderServer } from "./services/paymentOrderService";
+import {
+  enforceRateLimitWithStore,
+  getPublicPaymentPageServer,
+  isValidPaymentToken,
+  resolveClientIp,
+  verifyOptionalPublicAppCheck,
+} from "./services/publicPaymentPageService";
 import { processGatewayWebhook } from "./services/webhookProcessor";
 import {
   formatPeriodKey,
@@ -27,6 +35,7 @@ setGlobalOptions({ region: "asia-south1", maxInstances: 20 });
 const adminDb = getFirestore();
 const adminAuth = getAuth();
 const ENFORCE_APP_CHECK = process.env.ENFORCE_APP_CHECK === "true";
+const ENFORCE_PUBLIC_APP_CHECK = process.env.ENFORCE_PUBLIC_APP_CHECK === "true";
 
 const SENSITIVE_KEY_RE = /(secret|token|key|signature|password|aadhaar|phone|email)/i;
 function logStructured(
@@ -124,26 +133,7 @@ async function enforcePublicRateLimit(
   maxRequests: number,
   windowMs: number
 ): Promise<boolean> {
-  const safeKey = bucketKey.replace(/[^a-zA-Z0-9_-]/g, "_").slice(0, 80);
-  const limitRef = dbAdapter.doc(`rateLimits/${safeKey}`);
-  const nowMs = Date.now();
-
-  return dbAdapter.runTransaction(async (tx) => {
-    const snap = await tx.get(limitRef);
-    const data = snap.data() || {};
-    const windowStart = Number(data.windowStart || 0);
-    const count = Number(data.count || 0);
-
-    if (!snap.exists || nowMs - windowStart >= windowMs) {
-      tx.set(limitRef, { windowStart: nowMs, count: 1 });
-      return true;
-    }
-    if (count >= maxRequests) {
-      return false;
-    }
-    tx.set(limitRef, { windowStart, count: count + 1 });
-    return true;
-  });
+  return enforceRateLimitWithStore(dbAdapter, bucketKey, maxRequests, windowMs);
 }
 
 async function requireHostelRole(uid: string | undefined, hostelId: string, ownerOnly = false) {
@@ -190,64 +180,34 @@ export const getPublicPaymentPage = onRequest({ cors: ALLOWED_CORS_ORIGINS }, as
     return;
   }
   try {
-    const clientIp = String(req.headers["x-forwarded-for"] || req.ip || "anon").split(",")[0].trim();
-    const allowed = await enforcePublicRateLimit(`pub_get_${clientIp}`, 60, 60_000);
+    const clientIp = resolveClientIp(req.ip, req.headers["x-forwarded-for"]);
+    const allowed = await enforcePublicRateLimit(`pub_get_ip_${clientIp}`, 60, 60_000);
     if (!allowed) {
       res.status(429).json({ error: "Too many requests. Please wait a moment and try again." });
       return;
     }
 
-    const token = String(req.query.token || "").trim();
-    if (!token || token.length < 24 || token.length > 96) {
-      res.status(400).json({ error: "Invalid payment token." });
-      return;
-    }
-    const snap = await adminDb.doc(`publicPaymentLinks/${token}`).get();
-    if (!snap.exists) {
-      res.status(404).json({ error: "Payment link not found." });
-      return;
-    }
-    const view = snap.data() || {};
-    const expired =
-      view.status === "Expired" ||
-      (view.status === "Active" &&
-        typeof view.expiresAt === "string" &&
-        Date.parse(view.expiresAt) <= Date.now());
-    const effectiveStatus = view.status === "Revoked" ? "Revoked" : expired ? "Expired" : view.status;
-
-    if (effectiveStatus === "Revoked" || effectiveStatus === "Expired") {
-      res.status(410).json({
-        token: view.token,
-        hostelName: view.hostelName,
-        invoiceNumber: view.invoiceNumber,
-        billingPeriod: view.billingPeriod,
-        displayResidentName: view.displayResidentName,
-        status: effectiveStatus,
-        expiresAt: view.expiresAt,
-      });
+    const appCheckOk = await verifyOptionalPublicAppCheck(
+      typeof req.headers["x-firebase-appcheck"] === "string"
+        ? req.headers["x-firebase-appcheck"]
+        : undefined,
+      ENFORCE_PUBLIC_APP_CHECK,
+      async (t) => {
+        await getAppCheck().verifyToken(t);
+      }
+    );
+    if (!appCheckOk) {
+      res.status(401).json({ error: "Valid App Check verification is required." });
       return;
     }
 
-    // Never expose raw student PII on public link responses
-    res.status(200).json({
-      token: view.token,
-      hostelName: view.hostelName,
-      invoiceNumber: view.invoiceNumber,
-      billingPeriod: view.billingPeriod,
-      displayResidentName: view.displayResidentName,
-      roomNumber: view.roomNumber,
-      amount: view.amount,
-      currency: view.currency || "INR",
-      dueDate: view.dueDate,
-      status: effectiveStatus,
-      expiresAt: view.expiresAt,
-      directUpiHandle: view.directUpiHandle,
-      directUpiPayeeName: view.directUpiPayeeName,
-      paidAt: view.paidAt,
-      receiptNumber: view.receiptNumber,
-    });
+    const result = await getPublicPaymentPageServer(dbAdapter, req.query.token);
+    res.status(result.statusCode).json(result.body);
   } catch (err) {
-    res.status(500).json({ error: err instanceof Error ? err.message : "Server error" });
+    logStructured("error", "public-payment-page", "Error loading public payment page", {
+      reason: err instanceof Error ? err.message : "unknown",
+    });
+    res.status(500).json({ error: "Unable to load payment link." });
   }
 });
 
@@ -259,11 +219,37 @@ export const createGatewayPaymentOrder = onRequest({ cors: ALLOWED_CORS_ORIGINS 
   try {
     const body = (req.body || {}) as Record<string, unknown>;
     const token = typeof body.paymentLinkToken === "string" ? body.paymentLinkToken.trim() : undefined;
-    const clientIp = String(req.headers["x-forwarded-for"] || req.ip || "anon").split(",")[0].trim();
+    if (token !== undefined && !isValidPaymentToken(token)) {
+      res.status(400).json({ error: "Invalid payment link token." });
+      return;
+    }
 
-    const allowed = await enforcePublicRateLimit(`ord_${token || clientIp}`, 15, 60_000);
-    if (!allowed) {
-      res.status(429).json({ error: "Rate limit exceeded for order creation. Please retry shortly." });
+    const clientIp = resolveClientIp(req.ip, req.headers["x-forwarded-for"]);
+    // Dual rate-limit prevents attackers from bypassing per-token limits by guessing arbitrary tokens from one IP
+    const ipAllowed = await enforcePublicRateLimit(`ord_ip_${clientIp}`, 25, 60_000);
+    if (!ipAllowed) {
+      res.status(429).json({ error: "Rate limit exceeded for IP address. Please retry shortly." });
+      return;
+    }
+    if (token) {
+      const tokenAllowed = await enforcePublicRateLimit(`ord_tok_${token}`, 15, 60_000);
+      if (!tokenAllowed) {
+        res.status(429).json({ error: "Rate limit exceeded for payment link. Please retry shortly." });
+        return;
+      }
+    }
+
+    const appCheckOk = await verifyOptionalPublicAppCheck(
+      typeof req.headers["x-firebase-appcheck"] === "string"
+        ? req.headers["x-firebase-appcheck"]
+        : undefined,
+      ENFORCE_PUBLIC_APP_CHECK,
+      async (t) => {
+        await getAppCheck().verifyToken(t);
+      }
+    );
+    if (!appCheckOk) {
+      res.status(401).json({ error: "Valid App Check verification is required." });
       return;
     }
 

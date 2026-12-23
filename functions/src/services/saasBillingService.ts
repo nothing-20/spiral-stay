@@ -183,21 +183,101 @@ export async function processSaasWebhook(
       return { accepted: false, duplicate: false, status: "rejected", reason: "SaaS invoice missing." };
     }
     const inv = invSnap.data() || {};
-    if (inv.gatewayOrderId && event.gatewayOrderId !== String(inv.gatewayOrderId)) {
+    const expectedOrderId =
+      typeof inv.gatewayOrderId === "string" ? inv.gatewayOrderId.trim() : "";
+    if (!expectedOrderId) {
       return {
         accepted: false,
         duplicate: false,
         status: "rejected",
-        reason: `Gateway order mismatch (expected ${inv.gatewayOrderId}, got ${event.gatewayOrderId}).`,
+        reason: "SaaS invoice missing bound gatewayOrderId.",
       };
     }
-    const orgId = String(inv.organisationId || "");
+    if (event.gatewayOrderId !== expectedOrderId) {
+      return {
+        accepted: false,
+        duplicate: false,
+        status: "rejected",
+        reason: `Gateway order mismatch (expected ${expectedOrderId}, got ${event.gatewayOrderId}).`,
+      };
+    }
+    if (inv.gatewayProvider && String(inv.gatewayProvider) !== params.provider) {
+      return {
+        accepted: false,
+        duplicate: false,
+        status: "rejected",
+        reason: `Gateway provider mismatch (expected ${inv.gatewayProvider}, got ${params.provider}).`,
+      };
+    }
+    if (inv.status === "Cancelled" || inv.status === "Refunded") {
+      return {
+        accepted: false,
+        duplicate: false,
+        status: "rejected",
+        reason: `SaaS invoice status '${inv.status}' cannot be credited.`,
+      };
+    }
+
+    const orgId = typeof inv.organisationId === "string" ? inv.organisationId.trim() : "";
+    if (!orgId) {
+      return {
+        accepted: false,
+        duplicate: false,
+        status: "rejected",
+        reason: "SaaS invoice missing organisationId.",
+      };
+    }
+    if (inv.subscriptionId && String(inv.subscriptionId).trim() !== orgId) {
+      return {
+        accepted: false,
+        duplicate: false,
+        status: "rejected",
+        reason: "SaaS invoice subscription binding mismatch.",
+      };
+    }
+    if (notes.organisationId && String(notes.organisationId).trim() !== orgId) {
+      return {
+        accepted: false,
+        duplicate: false,
+        status: "rejected",
+        reason: "Webhook organisation ownership mismatch.",
+      };
+    }
+
     const subRef = db.doc(`orgSubscriptions/${orgId}`);
-    const subSnap = await tx.get(subRef);
+    const orgRef = db.doc(`organisations/${orgId}`);
+    const [subSnap, orgSnap] = await Promise.all([tx.get(subRef), tx.get(orgRef)]);
     if (!subSnap.exists) {
       return { accepted: false, duplicate: false, status: "rejected", reason: "Subscription missing." };
     }
     const sub = subSnap.data() || {};
+    if (sub.organisationId && String(sub.organisationId).trim() !== orgId) {
+      return {
+        accepted: false,
+        duplicate: false,
+        status: "rejected",
+        reason: "Subscription organisation ownership mismatch.",
+      };
+    }
+    if (inv.ownerUid && sub.ownerUid && String(inv.ownerUid) !== String(sub.ownerUid)) {
+      return {
+        accepted: false,
+        duplicate: false,
+        status: "rejected",
+        reason: "Subscription owner UID mismatch.",
+      };
+    }
+    if (orgSnap.exists) {
+      const orgData = orgSnap.data() || {};
+      if (orgData.ownerUid && sub.ownerUid && String(orgData.ownerUid) !== String(sub.ownerUid)) {
+        return {
+          accepted: false,
+          duplicate: false,
+          status: "rejected",
+          reason: "Organization owner verification failed.",
+        };
+      }
+    }
 
     if (event.currency !== "INR" || Math.abs(event.amount - Number(inv.amount || 0)) > 0.01) {
       return {
