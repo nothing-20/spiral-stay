@@ -4,7 +4,7 @@ import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import * as zod from "zod";
 import { createUserWithEmailAndPassword, deleteUser, updateProfile } from "firebase/auth";
-import { auth, db } from "../firebase/config";
+import { auth, db, isProductionRuntime } from "../firebase/config";
 import { doc, getDoc, writeBatch } from "firebase/firestore";
 import { Button } from "../components/ui/Button";
 import { Input } from "../components/ui/Input";
@@ -82,7 +82,14 @@ export const Register: React.FC = () => {
         return;
       }
 
-      if (isMockMode || !auth || !db) {
+      if (isProductionRuntime && (!auth || !db)) {
+        setErrorMsg(
+          "Production configuration error: Firebase environment variables are missing and Sandbox Mock Mode is disabled."
+        );
+        return;
+      }
+
+      if (isMockMode && !isProductionRuntime && (!auth || !db)) {
         if (data.role === "owner" && (!data.hostelName || data.hostelName.trim().length < 3)) {
           setErrorMsg("Organization / Hostel name must be at least 3 characters.");
           return;
@@ -173,6 +180,13 @@ export const Register: React.FC = () => {
       }
       if (data.role === "operations" && (!cleanHostelId || !cleanInviteCode)) {
         setErrorMsg("Operations staff registration requires a Hostel ID and Invite Code issued by the property owner.");
+        return;
+      }
+
+      if (!auth || !db) {
+        setErrorMsg(
+          "Firebase authentication is unavailable. Please verify production environment variables."
+        );
         return;
       }
 
@@ -492,7 +506,7 @@ export const Register: React.FC = () => {
                   />
                 </div>
               </div>
-              {isMockMode && (
+              {isMockMode && !isProductionRuntime && (
                 <p className="sm:col-span-2 text-[11px] text-muted-foreground">
                   Sandbox mode: invite code is optional locally. In live Firebase mode, obtain both from your property owner.
                 </p>

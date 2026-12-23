@@ -1,5 +1,5 @@
 import { collection, doc, getDocs, query, setDoc, updateDoc, where } from "firebase/firestore";
-import { db, isFirebaseConfigured } from "../firebase/config";
+import { db, isFirebaseConfigured, isProductionRuntime } from "../firebase/config";
 import { StaffInvite, StaffProfileRecord, UserProfile, UserRole, normalizeCanonicalRole } from "../types/user";
 import {
   AttendanceStatus,
@@ -134,6 +134,7 @@ export const staffService = {
 
   async listStaffMembers(hostelId: string): Promise<UserProfile[]> {
     if (!isFirebaseConfigured || !db) {
+      if (isProductionRuntime) return [];
       try {
         const raw = localStorage.getItem("hostelos_mock_accounts");
         const all = raw ? (JSON.parse(raw) as UserProfile[]) : [];
@@ -162,7 +163,7 @@ export const staffService = {
   ): Promise<void> {
     if (isFirebaseConfigured && db) {
       await updateDoc(doc(db, "users", targetUid), updates);
-    } else {
+    } else if (!isProductionRuntime) {
       try {
         const raw = localStorage.getItem("hostelos_mock_accounts");
         if (raw) {

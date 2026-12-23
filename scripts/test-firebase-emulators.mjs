@@ -1767,7 +1767,33 @@ async function run() {
     getDoc(doc(ownerB.db, "supportTickets", "TKT-EMU-1"))
   );
 
-  console.log("✔ Phase E SaaS governance, billing immutability & support isolation verified");
+  // Phase F security regressions: invite role boundary, orgSubscriptions failedPaymentAttempts lock, supportTicket internalNotes injection
+  await expectDenied(
+    "owner cannot issue invite with role='super_admin'",
+    setDoc(doc(ownerA.db, "hostels", hostelA, "invites", "INV-FORGE-SA"), {
+      id: "INV-FORGE-SA",
+      hostelId: hostelA,
+      role: "super_admin",
+      status: "active",
+    })
+  );
+  await expectDenied(
+    "owner cannot create orgSubscription without parent organisation doc",
+    setDoc(doc(ownerA.db, "orgSubscriptions", "ORG-UNOWNED-FAKE"), {
+      id: "ORG-UNOWNED-FAKE",
+      organisationId: "ORG-UNOWNED-FAKE",
+      ownerUid: ownerAUid,
+      status: "trialing",
+    })
+  );
+  await expectDenied(
+    "org user cannot inject internalNotes onto supportTicket during update",
+    updateDoc(doc(ownerA.db, "supportTickets", "TKT-EMU-1"), {
+      internalNotes: "Spoofed internal admin note",
+    })
+  );
+
+  console.log("✔ Phase E/F SaaS governance, billing immutability, invite locks & support isolation verified");
   console.log("=== ALL FIREBASE EMULATOR SECURITY & SYNC CHECKS PASSED ===");
   process.exit(0);
 }

@@ -573,13 +573,24 @@ export const saasWebhookRazorpay = onRequest(async (req, res) => {
     res.status(405).json({ error: "Method not allowed" });
     return;
   }
-  const rawBody = req.rawBody ? req.rawBody.toString("utf8") : "";
-  const result = await processSaasWebhook(dbAdapter, {
-    provider: "razorpay",
-    rawBody,
-    headers: req.headers as Record<string, string | undefined>,
-  });
-  res.status(result.accepted ? 200 : 401).json(result);
+  try {
+    const rawBody = req.rawBody ? req.rawBody.toString("utf8") : "";
+    if (!rawBody) {
+      res.status(400).json({ error: "Missing raw webhook body." });
+      return;
+    }
+    const result = await processSaasWebhook(dbAdapter, {
+      provider: "razorpay",
+      rawBody,
+      headers: req.headers as Record<string, string | undefined>,
+    });
+    res.status(result.accepted ? 200 : 401).json(result);
+  } catch (err) {
+    logStructured("error", "saas-webhook-razorpay", "SaaS Razorpay webhook processing error", {
+      reason: err instanceof Error ? err.message : "unknown",
+    });
+    res.status(500).json({ error: "Webhook processing failed" });
+  }
 });
 
 export const saasWebhookCashfree = onRequest(async (req, res) => {
@@ -587,13 +598,24 @@ export const saasWebhookCashfree = onRequest(async (req, res) => {
     res.status(405).json({ error: "Method not allowed" });
     return;
   }
-  const rawBody = req.rawBody ? req.rawBody.toString("utf8") : "";
-  const result = await processSaasWebhook(dbAdapter, {
-    provider: "cashfree",
-    rawBody,
-    headers: req.headers as Record<string, string | undefined>,
-  });
-  res.status(result.accepted ? 200 : 401).json(result);
+  try {
+    const rawBody = req.rawBody ? req.rawBody.toString("utf8") : "";
+    if (!rawBody) {
+      res.status(400).json({ error: "Missing raw webhook body." });
+      return;
+    }
+    const result = await processSaasWebhook(dbAdapter, {
+      provider: "cashfree",
+      rawBody,
+      headers: req.headers as Record<string, string | undefined>,
+    });
+    res.status(result.accepted ? 200 : 401).json(result);
+  } catch (err) {
+    logStructured("error", "saas-webhook-cashfree", "SaaS Cashfree webhook processing error", {
+      reason: err instanceof Error ? err.message : "unknown",
+    });
+    res.status(500).json({ error: "Webhook processing failed" });
+  }
 });
 
 export const runScheduledSaasRenewals = onSchedule(

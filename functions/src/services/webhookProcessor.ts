@@ -23,8 +23,9 @@ export async function processGatewayWebhook(
     webhookSecretOverride?: string;
   }
 ): Promise<WebhookProcessResult> {
+  const gatewayMode: "sandbox" | "live" = process.env.GATEWAY_MODE === "live" ? "live" : "sandbox";
   const adapter = getGatewayAdapter(params.provider);
-  const creds = resolveServerGatewayCredentials(params.provider, "sandbox");
+  const creds = resolveServerGatewayCredentials(params.provider, gatewayMode);
   const webhookSecret = params.webhookSecretOverride ?? creds.webhookSecret ?? "";
 
   if (!webhookSecret) {
