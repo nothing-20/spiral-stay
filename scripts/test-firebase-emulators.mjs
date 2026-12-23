@@ -1606,6 +1606,20 @@ async function run() {
     )
   );
   await expectDenied(
+    "disallowed SVG image/svg+xml contentType upload denied by storage rules",
+    uploadBytes(
+      ref(ownerA.storage, `hostels/${hostelA}/documents/vector.svg`),
+      new TextEncoder().encode("<svg></svg>"),
+      { contentType: "image/svg+xml" }
+    )
+  );
+  await expectDenied(
+    "tenant overwrite of existing own KYC file denied by storage rules",
+    uploadBytes(proofRef, new TextEncoder().encode("%PDF-1.4\n%%MODIFIED\n%%EOF"), {
+      contentType: "application/pdf",
+    })
+  );
+  await expectDenied(
     "unscoped root storage upload denied even for owner",
     uploadBytes(
       ref(ownerA.storage, `public/unscoped.pdf`),

@@ -41,13 +41,13 @@ service firebase.storage {
     function isAllowedFile() {
       return request.resource.size <= 10 * 1024 * 1024
         && (
-          request.resource.contentType.matches('image/.*')
+          request.resource.contentType.matches('image/(jpeg|jpg|png|webp|gif|heic|heif)')
           || request.resource.contentType == 'application/pdf'
         );
     }
 
     // DPDP privacy-isolated resident KYC/documents:
-    // Staff/managers can read resident KYC files for verification; tenants may ONLY read their own folder.
+    // Staff/managers can read and update resident KYC files; tenants can ONLY read and create new uploads in their own folder (cannot overwrite verified KYC).
     match /hostels/{hostelId}/documents/Student/{studentId}/{fileName} {
       allow read: if isStaffOrManager(hostelId)
         || (
@@ -56,15 +56,17 @@ service firebase.storage {
           && 'linkedStudentId' in userDoc()
           && userDoc().linkedStudentId == studentId
         );
-      allow create, update: if (
-        isStaffOrManager(hostelId)
+      allow create: if (
+        (isStaffOrManager(hostelId) && resource == null)
         || (
-          isActiveMember(hostelId)
+          resource == null
+          && isActiveMember(hostelId)
           && userDoc().role in ['tenant', 'customer']
           && 'linkedStudentId' in userDoc()
           && userDoc().linkedStudentId == studentId
         )
       ) && isAllowedFile();
+      allow update: if isStaffOrManager(hostelId) && isAllowedFile();
       allow delete: if isOwner(hostelId);
     }
 

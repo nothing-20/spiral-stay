@@ -412,6 +412,14 @@ test("Phase F — Firebase Hosting, headers, SW cache policy, and env templates 
   const fnIndexSrcForDb = readFileSync(join(root, "functions/src/index.ts"), "utf8");
   assert.match(fnIndexSrcForDb, /FIRESTORE_DATABASE_ID\?\.trim\(\)\s*\|\|\s*"default"/);
   assert.match(fnIndexSrcForDb, /getFirestore\(firestoreDatabaseId\)/);
+
+  // Server GATEWAY_MODE ceiling prevents tenant paymentSettings from enabling live gateway URLs when server is sandbox
+  const orderSvcSrc = readFileSync(join(root, "functions/src/services/paymentOrderService.ts"), "utf8");
+  assert.match(orderSvcSrc, /process\.env\.GATEWAY_MODE === "live"/);
+  assert.match(fnIndexSrcForDb, /serverLiveEnabled\s*=\s*process\.env\.GATEWAY_MODE === "live"/);
+  assert.match(storageRulesSrc, /allow create:/);
+  assert.match(storageRulesSrc, /allow update:\s*if isStaffOrManager\(hostelId\)/);
+  assert.ok(!storageRulesSrc.includes("image/.*"), "SVG MIME uploads must be excluded from storage rules");
   assert.ok(
     firebaseJson.hosting?.rewrites?.some((r) => r.source === "**" && r.destination === "/index.html"),
     "Hosting must include SPA rewrite fallback to /index.html"
