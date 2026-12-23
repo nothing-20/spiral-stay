@@ -1,7 +1,9 @@
 import {
   collection,
   doc,
+  limit,
   onSnapshot,
+  orderBy,
   query,
   where,
   setDoc,
@@ -388,13 +390,23 @@ export const cloudSyncService = {
         (k) => k !== "hostels"
       );
 
+      const BOUNDED_TIMESTAMP_LOGS = new Set<SyncedCollectionName>([
+        "auditLogs",
+        "events",
+        "automationLogs",
+        "timelineEvents",
+      ]);
+
       for (const colName of subcollections) {
         const storageKey = COLLECTION_CACHE_MAP[colName];
         const colRef = collection(firestore, "hostels", hostelId, colName);
+        const targetQuery = BOUNDED_TIMESTAMP_LOGS.has(colName)
+          ? query(colRef, orderBy("timestamp", "desc"), limit(250))
+          : colRef;
 
         newUnsubs.push(
           onSnapshot(
-            colRef,
+            targetQuery,
             (snapshot) => {
               if (!isStillActiveSession()) return;
               const docs = snapshot.docs.map((d) =>

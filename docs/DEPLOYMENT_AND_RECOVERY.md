@@ -102,8 +102,8 @@ firebase deploy --only hosting
 1. **Automated Firestore Managed Exports (Recommended for Production):**
    Enable scheduled daily exports in GCP / Firebase Console to a locked GCS bucket (`gcloud firestore export gs://<backup-bucket>/daily`).
 2. **In-App Tenant Backup (`backupService.exportBackup`):**
-   Available to Owners in System Settings -> Cloud & Data Recovery. Exports structured JSON across property, resident, finance, Phase B daily ops, and Phase C bank transfer/late fee/wallet/settings collections.
-   - **Important:** Binary files stored in Firebase Storage (`hostels/{hostelId}/documents/...`) are **not** embedded inside JSON exports; enable Cloud Storage Object Versioning / Coldline replication on the Firebase Storage bucket separately.
+   Available to Owners in System Settings -> Cloud & Data Recovery. Exports structured JSON across property, resident, finance, Phase B daily ops, and Phase C bank transfer/late fee/wallet/settings collections (including `paymentSettings`, `lateFeePolicy`, `roleMatrix`, and `bankTransfers` storage refs).
+   - **Important:** Binary files stored in Firebase Storage (`hostels/{hostelId}/documents/...`) are **not** embedded inside JSON exports; enable Cloud Storage Object Versioning / Coldline replication on the Firebase Storage bucket separately (see [`docs/DISASTER_RECOVERY.md`](DISASTER_RECOVERY.md) and [`scripts/backup-ops.sh`](../scripts/backup-ops.sh)).
 3. **Append-Only Collection Restore Rules:**
    Immutable financial/audit logs (`transactions`, `auditLogs`, `walletTransactions`, `lateFeeCharges`, `bankTransfers`, `payrollRecords`, `assetMovements`, `roomOccupancyHistory`) are restored additively (existing IDs are never overwritten; rollback checkpoints preserve pre-restore state).
 4. **Legacy Data Migration Backfill:**

@@ -122,16 +122,36 @@ async function requireHostelRole(uid: string | undefined, hostelId: string, owne
   if (!uid) {
     throw new HttpsError("unauthenticated", "Authentication is required.");
   }
+  if (!hostelId) {
+    throw new HttpsError("invalid-argument", "Hostel property identifier is required.");
+  }
   const userSnap = await adminDb.doc(`users/${uid}`).get();
   if (!userSnap.exists) {
     throw new HttpsError("permission-denied", "Active staff profile not found.");
   }
   const user = userSnap.data() || {};
-  if (user.hostelId !== hostelId || (user.status && user.status !== "active")) {
+  const assignedIds = Array.isArray(user.assignedPropertyIds) ? user.assignedPropertyIds : [];
+  const belongsToProperty = user.hostelId === hostelId || assignedIds.includes(hostelId);
+  if (!belongsToProperty || (user.status && user.status !== "active")) {
     throw new HttpsError("permission-denied", "Cross-tenant or inactive account access denied.");
   }
-  if (ownerOnly && user.role !== "owner" && user.role !== "super_admin") {
-    throw new HttpsError("permission-denied", "Only the hostel owner can perform this operation.");
+  const role = String(user.role || "");
+  const ownerRoles = new Set(["owner", "org_owner", "org_admin", "super_admin"]);
+  const opsRoles = new Set([
+    "owner",
+    "org_owner",
+    "org_admin",
+    "property_manager",
+    "accountant",
+    "receptionist",
+    "operations",
+    "super_admin",
+  ]);
+  if (ownerOnly && !ownerRoles.has(role)) {
+    throw new HttpsError("permission-denied", "Only the hostel owner or admin can perform this operation.");
+  }
+  if (!ownerOnly && !opsRoles.has(role)) {
+    throw new HttpsError("permission-denied", "Staff operational authority is required for this endpoint.");
   }
   return user;
 }
@@ -325,8 +345,10 @@ export const initiateGatewayRefund = onCall(async (request) => {
     throw new HttpsError("failed-precondition", "Refund amount exceeds remaining refundable balance.");
   }
 
+  const settingsSnap = await adminDb.doc(`hostels/${hostelId}/paymentSettings/main`).get();
+  const gatewayMode = settingsSnap.data()?.mode === "live" ? "live" : "sandbox";
   const provider = (payment.gatewayProvider || "razorpay") as PaymentGatewayProvider;
-  const creds = resolveServerGatewayCredentials(provider, "sandbox");
+  const creds = resolveServerGatewayCredentials(provider, gatewayMode);
   const adapter = getGatewayAdapter(provider);
   const refundRes = await adapter.initiateRefund(
     {

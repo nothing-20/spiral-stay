@@ -268,6 +268,15 @@ service cloud.firestore {
             && request.resource.data.inviteCode is string
             && validInvite(request.resource.data.hostelId, request.resource.data.inviteCode)
             && get(/databases/$(database)/documents/hostels/$(request.resource.data.hostelId)/invites/$(request.resource.data.inviteCode)).data.role == request.resource.data.role
+            && request.resource.data.get('linkedStudentId', null)
+               == get(/databases/$(database)/documents/hostels/$(request.resource.data.hostelId)/invites/$(request.resource.data.inviteCode)).data.get('linkedStudentId', null)
+            && (
+              !(request.resource.data.role in ['tenant', 'customer'])
+              || (
+                request.resource.data.get('linkedStudentId', '') is string
+                && request.resource.data.get('linkedStudentId', '').size() > 0
+              )
+            )
             && getAfter(/databases/$(database)/documents/hostels/$(request.resource.data.hostelId)/invites/$(request.resource.data.inviteCode)).data.status == 'redeemed'
           )
         );
@@ -458,16 +467,40 @@ service cloud.firestore {
       // -------------------------------------------------------
       // OWNER-ONLY CONFIGURATION, AUTOMATION, EVENTS & BACKUPS
       // -------------------------------------------------------
+      function validConfigurablePermList(list) {
+        return list is list && list.hasOnly([
+          'read:finance', 'write:finance', 'manage:finance', 'approve:expenses',
+          'read:operations', 'write:operations', 'read:kitchen', 'write:kitchen'
+        ]);
+      }
+
+      function validRoleMatrixWrite(data, prevData) {
+        let overrides = data.get('roleOverrides', {});
+        let prevOverrides = prevData != null ? prevData.get('roleOverrides', {}) : {};
+        return overrides is map
+          && overrides.keys().hasOnly([
+            'org_admin', 'property_manager', 'accountant', 'receptionist', 'staff'
+          ])
+          && (!('org_admin' in overrides) || validConfigurablePermList(overrides.org_admin))
+          && (!('property_manager' in overrides) || validConfigurablePermList(overrides.property_manager))
+          && (!('accountant' in overrides) || validConfigurablePermList(overrides.accountant))
+          && (!('receptionist' in overrides) || validConfigurablePermList(overrides.receptionist))
+          && (!('staff' in overrides) || validConfigurablePermList(overrides.staff))
+          && (
+            currentUser().role != 'org_admin'
+            || overrides.get('org_admin', []) == prevOverrides.get('org_admin', [])
+          );
+      }
+
       match /settings/{docId} {
         allow read: if isOpsOrOwner(hostelId)
           || (docId in ['roleMatrix', 'lateFeePolicy'] && isActiveMember(hostelId));
         allow write: if isOwner(hostelId)
           && (
             docId != 'roleMatrix'
-            || (
-              !('roleOverrides' in request.resource.data)
-              || (!('super_admin' in request.resource.data.roleOverrides)
-                  && !('org_owner' in request.resource.data.roleOverrides))
+            || validRoleMatrixWrite(
+              request.resource.data,
+              resource != null ? resource.data : null
             )
           );
       }

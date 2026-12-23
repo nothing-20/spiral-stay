@@ -11,7 +11,7 @@ import { staffService } from "./staffService";
 import { StaffInvite, UserProfile } from "../types/user";
 
 export interface ExternalStorageAssetRef {
-  sourceCollection: "documents" | "students";
+  sourceCollection: "documents" | "students" | "bankTransfers";
   entityId: string;
   fileName?: string;
   storagePath?: string;
@@ -28,6 +28,9 @@ export interface HostelBackupBundle {
   settings: Record<string, unknown> | null;
   customizations: Record<string, unknown> | null;
   docTypes: string[];
+  paymentSettings?: Record<string, unknown> | null;
+  lateFeePolicy?: Record<string, unknown> | null;
+  roleMatrix?: Record<string, unknown> | null;
   staffMembers?: Array<Partial<UserProfile>>;
   invites?: StaffInvite[];
   externalStorageManifest?: ExternalStorageAssetRef[];
@@ -114,6 +117,16 @@ function buildExternalStorageManifest(
       });
     }
   }
+  for (const btr of collections.bankTransfers || []) {
+    if (typeof btr.proofStoragePath === "string" || typeof btr.proofUrl === "string") {
+      assets.push({
+        sourceCollection: "bankTransfers",
+        entityId: String(btr.id || ""),
+        storagePath: typeof btr.proofStoragePath === "string" ? btr.proofStoragePath : undefined,
+        downloadURL: typeof btr.proofUrl === "string" ? btr.proofUrl : undefined,
+      });
+    }
+  }
   return assets;
 }
 
@@ -187,6 +200,9 @@ export const backupService = {
       settings: safeParseObject(SINGLETON_CACHE_MAP.settings),
       customizations: safeParseObject(SINGLETON_CACHE_MAP.customizations),
       docTypes,
+      paymentSettings: safeParseObject(SINGLETON_CACHE_MAP.paymentSettings),
+      lateFeePolicy: safeParseObject(SINGLETON_CACHE_MAP.lateFeePolicy),
+      roleMatrix: safeParseObject(SINGLETON_CACHE_MAP.roleMatrix),
       staffMembers:
         staffExtras?.staffMembers ??
         safeParseArray("hostelos_mock_accounts").map((u) => ({
@@ -379,6 +395,33 @@ export const backupService = {
       operations.push({
         pathSegments: ["settings", "docTypes"],
         data: { types: bundle.docTypes },
+        merge: true,
+      });
+    }
+
+    if (bundle.paymentSettings) {
+      localStorage.setItem(SINGLETON_CACHE_MAP.paymentSettings, JSON.stringify(bundle.paymentSettings));
+      operations.push({
+        pathSegments: ["paymentSettings", "main"],
+        data: bundle.paymentSettings,
+        merge: true,
+      });
+    }
+
+    if (bundle.lateFeePolicy) {
+      localStorage.setItem(SINGLETON_CACHE_MAP.lateFeePolicy, JSON.stringify(bundle.lateFeePolicy));
+      operations.push({
+        pathSegments: ["settings", "lateFeePolicy"],
+        data: bundle.lateFeePolicy,
+        merge: true,
+      });
+    }
+
+    if (bundle.roleMatrix) {
+      localStorage.setItem(SINGLETON_CACHE_MAP.roleMatrix, JSON.stringify(bundle.roleMatrix));
+      operations.push({
+        pathSegments: ["settings", "roleMatrix"],
+        data: bundle.roleMatrix,
         merge: true,
       });
     }

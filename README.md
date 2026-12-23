@@ -70,4 +70,11 @@ npm run build
 - **Payment Gateways (Razorpay / Cashfree):** Webhook signature verification and order creation run inside `functions/`. Gateway credentials must be provisioned via Firebase Functions Secrets before live online checkout is activated.
 - **Scheduled Late Fees:** `runScheduledLateFees` executes daily at `02:30 Asia/Kolkata` in Cloud Functions (`functions/src/services/lateFeeSchedulerService.ts`) using idempotent charge IDs (`LF-{invoiceId}-{cycleKey}`).
 
-For production rollout, Firebase Console setup, backup/restore procedures, and security policies, see [`docs/DEPLOYMENT_AND_RECOVERY.md`](docs/DEPLOYMENT_AND_RECOVERY.md).
+## Verification & Operations Documentation
+- [`docs/REAL_WORLD_IMPLEMENTATION_PROGRESS.md`](docs/REAL_WORLD_IMPLEMENTATION_PROGRESS.md) — Phase-by-phase completion & architecture log (Audit + Phases A–D).
+- [`docs/SECURITY_AUDIT.md`](docs/SECURITY_AUDIT.md) — Full Firestore/Storage/Functions/RBAC security audit, Phase D fixes & residual risks.
+- [`docs/PAYMENT_GATEWAY_PRODUCTION_CHECKLIST.md`](docs/PAYMENT_GATEWAY_PRODUCTION_CHECKLIST.md) — Razorpay & Cashfree sandbox vs production readiness & webhook/secret steps.
+- [`docs/DISASTER_RECOVERY.md`](docs/DISASTER_RECOVERY.md) & [`scripts/backup-ops.sh`](scripts/backup-ops.sh) — Firestore/Storage backup & non-destructive recovery procedures.
+- [`docs/DEPLOYMENT_AND_RECOVERY.md`](docs/DEPLOYMENT_AND_RECOVERY.md) — Firebase environment variables, Cloud Scheduler & collection architecture.
+- [`docs/PRODUCTION_LAUNCH_CHECKLIST.md`](docs/PRODUCTION_LAUNCH_CHECKLIST.md) — Pre-launch verification, Blaze Plan & manual credential requirements.
+

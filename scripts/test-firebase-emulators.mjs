@@ -21,6 +21,8 @@ import {
   onSnapshot,
   query,
   where,
+  orderBy,
+  limit,
 } from "firebase/firestore";
 import {
   getStorage,
@@ -1609,6 +1611,72 @@ async function run() {
   );
 
   console.log("✔ Phase C emulator security, tenant isolation, bank transfer, wallet, storage & role matrix verified");
+
+  // =========================================================================
+  // 7I. PHASE D HARDENING REGRESSIONS: INVITE IDOR LOCK & ROLE MATRIX GUARD
+  // =========================================================================
+  console.log("7I. Verifying Phase D tenant invite IDOR fix and Role Matrix protected-permission guards...");
+
+  // Tenant invite bound to STU-TENANT-A CANNOT be redeemed with linkedStudentId = STU-TENANT-OTHER
+  const idorInvite = "INV-IDOR-TEST";
+  const idorEmail = `idor_${Date.now()}@example.com`;
+  await setDoc(doc(ownerA.db, "hostels", hostelA, "invites", idorInvite), {
+    id: idorInvite,
+    hostelId: hostelA,
+    email: idorEmail,
+    role: "tenant",
+    linkedStudentId: "STU-TENANT-A",
+    status: "active",
+    createdByUid: ownerAUid,
+  });
+  const idorClient = makeClient("idor-attacker-client");
+  const idorCred = await createUserWithEmailAndPassword(idorClient.auth, idorEmail, "Secret123!");
+  const idorBatch = writeBatch(idorClient.db);
+  idorBatch.update(doc(idorClient.db, "hostels", hostelA, "invites", idorInvite), {
+    status: "redeemed",
+    redeemedByUid: idorCred.user.uid,
+  });
+  idorBatch.set(doc(idorClient.db, "users", idorCred.user.uid), {
+    uid: idorCred.user.uid,
+    email: idorEmail,
+    role: "tenant",
+    hostelId: hostelA,
+    linkedStudentId: "STU-TENANT-OTHER", // IDOR attempt!
+    inviteCode: idorInvite,
+    status: "active",
+    createdAt: now,
+  });
+  await expectDenied("tenant invite IDOR mismatched linkedStudentId denied", idorBatch.commit());
+
+  // Role Matrix rules block assigning SYSTEM_PROTECTED_PERMISSIONS or overriding tenant/super_admin
+  await expectDenied(
+    "owner cannot grant manage:system in roleMatrix",
+    setDoc(doc(ownerA.db, "hostels", hostelA, "settings", "roleMatrix"), {
+      id: "roleMatrix",
+      roleOverrides: {
+        receptionist: ["read:operations", "manage:system"],
+      },
+      updatedAt: now,
+    })
+  );
+  await expectDenied(
+    "owner cannot override tenant key in roleMatrix",
+    setDoc(doc(ownerA.db, "hostels", hostelA, "settings", "roleMatrix"), {
+      id: "roleMatrix",
+      roleOverrides: {
+        tenant: ["read:finance"],
+      },
+      updatedAt: now,
+    })
+  );
+
+  // Bounded auditLogs query succeeds under rules & single-field timestamp index
+  const auditSnap = await getDocsFromServer(
+    query(collection(ownerA.db, "hostels", hostelA, "auditLogs"), orderBy("timestamp", "desc"), limit(250))
+  );
+  assert.ok(auditSnap.size >= 0);
+
+  console.log("✔ Phase D invite IDOR prevention, role matrix protection & bounded queries verified");
   console.log("=== ALL FIREBASE EMULATOR SECURITY & SYNC CHECKS PASSED ===");
   process.exit(0);
 }
