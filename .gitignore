@@ -29,6 +29,7 @@ functions/lib
 
 # Firebase
 .firebase/
+.dr-manifests/
 
 
 # Environment variables

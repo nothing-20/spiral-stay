@@ -1,55 +1,58 @@
 # Spiral Stay — Single Firebase Production Infrastructure & Bootstrap Guide (`hostel-os1`)
 
-> **Architecture Decision:** Spiral Stay uses **one Firebase project only (`hostel-os1`, Project Number `496700352110`)** as its sole production environment.  
-> **Local & Automated Testing:** Use the **Firebase Emulator Suite** (`npm run test:emulators` against `demo-spiral-stay`) and local `vite dev` / automated unit & Playwright suites. Do **not** create a separate staging Firebase project.
+> **Architecture Decision:** Spiral Stay uses **exactly one Firebase project: `hostel-os1` (`496700352110`)**, Firestore database ID **`default`**, and Storage bucket **`gs://hostel-os1.firebasestorage.app`**.  
+> **Local Testing:** Use the **Firebase Emulator Suite** (`npm run test:emulators` targeting `demo-spiral-stay`) and local Playwright/unit suites. Do **not** create another Firebase project, another Firestore database, or a cloud staging environment.
 
 ---
 
-## 1. Audited Inventory of Existing `hostel-os1` Resources (Pre-Deployment Baseline)
+## 1. Confirmed `hostel-os1` Infrastructure & Repository Alignment
 
-Before any first deployment, inspect and preserve existing state on `hostel-os1`:
-
-| Resource | Audited State on `hostel-os1` | Required Compatibility / Pre-Deploy Verification |
+| Resource | Confirmed Production State | Code & Config Alignment |
 | :--- | :--- | :--- |
-| **Firebase Project** | `hostel-os1` (`496700352110`, Display Name: `Hostel-OS`) | Mapped in `.firebaserc` as both `"default"` and `"production"`. |
-| **Registered Web App** | `hostel-os` (`1:496700352110:web:bf7a624fb9eaec6c7c687f`) | Fetch its Web SDK keys (`apiKey`, `authDomain`, etc.) into local gitignored `.env` / CI secrets. |
-| **Firebase Hosting** | Site `hostel-os1` (`https://hostel-os1.web.app`), channel `live` (last release `2026-07-16`, currently HTTP `404`) | Configured via `firebase.json` (`dist/` SPA rewrites, security headers, `no-cache` `sw.js`). |
-| **Cloud Firestore** | Database `projects/hostel-os1/databases/default` (`FIRESTORE_NATIVE`, `ENTERPRISE`, `asia-south1`, created `2026-07-20`, **0 indexes**, Delete Protection OFF, PITR OFF) | **CRITICAL:** Existing DB ID is named `"default"` (without parentheses), whereas `(default)` returned 404. Confirm in Firebase Console whether `hostel-os1` holds live data under `"default"`, decide `(default)` vs `"default"`, update `firebase.json`/`storage.rules` + set `VITE_FIRESTORE_DATABASE_ID` & `FIRESTORE_DATABASE_ID` if targeting `"default"`, and enable Delete Protection + PITR/scheduled backups before deploying rules/indexes. |
-| **Cloud Functions & Scheduler** | `cloudfunctions.googleapis.com` currently **disabled** (`403 SERVICE_DISABLED`); 0 deployed functions/jobs | Requires Blaze plan + Cloud Functions/Scheduler/Run APIs enabled. Region pinned to `asia-south1` (`setGlobalOptions({ region: "asia-south1", maxInstances: 20 })`). |
-| **Secret Manager** | `secretmanager.googleapis.com` active; 0 secrets currently stored (`RAZORPAY_KEY_ID` 404) | Populate all 8 secrets bound via `defineSecret()` in `functions/src/secrets.ts` before deploying Functions. |
-| **Auth / Storage / App Check / Billing** | Not safely enumeratable via non-mutating CLI without `gcloud` or `auth:export` | Owner must inventory Firebase Console -> Authentication (users & Email/Password provider), Storage (`gs://hostel-os1.firebasestorage.app` objects & CORS), App Check (reCAPTCHA Enterprise), and Blaze billing + IAM before deployment. |
+| **Firebase Project & Billing** | `hostel-os1` (`496700352110`), **Blaze plan active** | Mapped in `.firebaserc` (`default` & `production` -> `hostel-os1`). |
+| **Registered Web App** | `hostel-os` (`1:496700352110:web:bf7a624fb9eaec6c7c687f`) | `.env` supplies `VITE_FIREBASE_*` keys cleanly; Mock Mode is disabled in production builds (`isProductionRuntime`). |
+| **Firestore Database** | Named DB `default` (`FIRESTORE_NATIVE`, `ENTERPRISE`, `asia-south1`, **currently empty**) | Aligned across `firebase.json` (`"database": "default"`), `src/firebase/config.ts` (`VITE_FIRESTORE_DATABASE_ID || 'default'`), `functions/src/index.ts` (`getFirestore(firestoreDatabaseId)` defaulting to `"default"`), and `storage.rules` (`/databases/default/documents/users/...`). |
+| **Firebase Storage Bucket** | `gs://hostel-os1.firebasestorage.app` (**newly created & currently empty**) | Enforced by `storage.rules` (10 MB limit, `image/*` & `application/pdf` allowlist, tenant-isolated KYC paths). |
+| **Firebase Authentication** | **1 existing user account (MUST BE PRESERVED)** | Never delete, recreate, migrate, rename, or modify that user automatically. Review Email/Password provider & authorized domains in Console. |
+| **Firebase Hosting** | Site `hostel-os1` (`https://hostel-os1.web.app`), channel `live` | Configured in `firebase.json` (`dist/` SPA rewrites, security headers, `no-cache` `/sw.js`). |
+| **Cloud Functions v2 & Region** | Region `asia-south1`, `maxInstances: 20`; `cloudfunctions.googleapis.com` currently disabled | Requires enabling Cloud Functions, Cloud Run, Cloud Build, Artifact Registry, and Cloud Scheduler APIs before first deploy. |
+| **Secret Manager (`defineSecret`)** | Secret Manager API enabled; 0 secrets stored yet | Per-function least-privilege bindings defined in `functions/src/secrets.ts` & `functions/src/index.ts`. |
 
 ---
 
-## 2. Production Services & IAM Requirements (`hostel-os1`)
+## 2. Missing GCP APIs, Manual Console Setup & IAM Requirements (`hostel-os1`)
 
-| Component | Target Production Configuration |
-| :--- | :--- |
-| **Billing Plan** | Firebase **Blaze (Pay-as-you-go)** enabled on `hostel-os1`. |
-| **Primary Region** | `asia-south1` (Mumbai, India), timezone `Asia/Kolkata` for Cloud Scheduler (`runScheduledRentBilling` `0 2 * * *`, `runScheduledLateFees` `30 2 * * *`, `runScheduledSaasRenewals` `0 3 * * *`, `runScheduledRentReminders` `0 9 * * *`). |
-| **Secret Manager (`defineSecret`)** | Bound per-function in `functions/src/secrets.ts` and `functions/src/index.ts` (`GATEWAY_ORDER_SECRETS`, `RAZORPAY_WEBHOOK_SECRETS`, `CASHFREE_WEBHOOK_SECRETS`, `REMINDER_WEBHOOK_SECRETS`). |
-| **App Check** | Client: `VITE_FIREBASE_APPCHECK_SITE_KEY` (reCAPTCHA Enterprise). Server callables: `ENFORCE_APP_CHECK=true`. Public `/pay/:token`: `ENFORCE_PUBLIC_APP_CHECK=false` by default for mobile webview compatibility. |
-| **IAM Roles (CI / DevOps)** | `Firebase Hosting Admin`, `Cloud Functions Developer`, `Cloud Scheduler Admin`, `Firebase Rules Admin`, `Cloud Datastore Index Admin`, `Secret Manager Admin` (or `Secret Manager Secret Accessor` + Cloud Functions runtime accessor). |
-| **DR Backup Account** | `roles/datastore.importExportAdmin` + `roles/storage.objectAdmin` targeting dedicated bucket `gs://hostel-os1-dr-backups`. |
+Before running the first deployment, complete these manual Firebase / Google Cloud Console steps:
+
+1. **Enable Required GCP / Firebase APIs on `hostel-os1`:**
+   - `cloudfunctions.googleapis.com` (Cloud Functions API)
+   - `run.googleapis.com` (Cloud Run Admin API — required by Functions v2)
+   - `cloudbuild.googleapis.com` (Cloud Build API)
+   - `artifactregistry.googleapis.com` (Artifact Registry API)
+   - `cloudscheduler.googleapis.com` (Cloud Scheduler API — required by `onSchedule` jobs)
+   - `firebaseappcheck.googleapis.com` (Firebase App Check API)
+2. **Authentication Providers & Domains:**
+   - Verify **Email/Password** sign-in is enabled in Authentication -> Sign-in method.
+   - Confirm `hostel-os1.web.app`, `hostel-os1.firebaseapp.com`, and any custom production domain are listed under Authentication -> Settings -> Authorized domains.
+   - **Preserve Existing Auth Account:** Do not delete, rename, or modify the existing account or auto-promote it to `super_admin`.
+3. **Database Reliability & Storage Safeguards:**
+   - Enable **Delete Protection** and **Point-in-Time Recovery (PITR)** on Firestore database `default` (`asia-south1`).
+   - Enable **Object Versioning** on `gs://hostel-os1.firebasestorage.app` and create dedicated DR bucket `gs://hostel-os1-dr-backups`.
+4. **App Check Setup:**
+   - Register web app `hostel-os` (`1:496700352110:web:bf7a624fb9eaec6c7c687f`) in **App Check** with **reCAPTCHA Enterprise**, put the site key in `VITE_FIREBASE_APPCHECK_SITE_KEY`, and set `ENFORCE_APP_CHECK=true` for Functions deployment (`ENFORCE_PUBLIC_APP_CHECK=false` remains safe for public `/pay/:token` mobile webview checkout).
+5. **IAM Permissions:**
+   - Deployment operator: `Firebase Hosting Admin`, `Cloud Functions Developer`, `Cloud Scheduler Admin`, `Firebase Rules Admin`, `Cloud Datastore Index Admin`, `Secret Manager Admin`.
+   - Backup service account: `roles/datastore.importExportAdmin` + `roles/storage.objectAdmin` on `gs://hostel-os1-dr-backups`.
 
 ---
 
-## 3. Data Safety Gate (Mandatory Before Any Deployment to `hostel-os1`)
+## 3. Secure Super Admin & Owner Bootstrap Procedure (Explicit Authorization Only)
 
-**Never deploy rules, indexes, functions, or hosting to `hostel-os1` until all four checks below are verified:**
-1. **Inventory Existing Data:** Inspect `hostel-os1` Auth users, Firestore `"default"` collections, and Storage bucket contents in Firebase Console. Record whether any legacy records conflict with `hostels/{hostelId}`, `users/{uid}`, or `organisations/{orgId}`.
-2. **Database Target Alignment:** Confirm whether to keep/use named Firestore database `"default"` (`firebase.json`, `storage.rules`, `VITE_FIRESTORE_DATABASE_ID=default`, `FIRESTORE_DATABASE_ID=default`) or migrate cleanly to `(default)`.
-3. **Pre-Deploy Snapshot & Object Versioning:** Enable Storage Object Versioning, enable Firestore Delete Protection + PITR, and capture an initial export (`PROJECT_ID="hostel-os1" BACKUP_BUCKET="gs://hostel-os1-dr-backups" ./scripts/backup-ops.sh`) before pushing rules or migrations.
-4. **Restore & Emulator Verification:** Verify backup JSON integrity and rules isolation using `npm run test:emulators`.
+`firestore.rules` explicitly **blocks** client self-signup (`Register.tsx`), invite redemption, and owner profile updates from setting `role: "super_admin"`.
 
----
-
-## 4. Secure Initial Super Admin Provisioning Procedure
-
-**IMPORTANT:** Client registration (`Register.tsx`), invite redemption, and org-owner user updates are **blocked** from creating or assigning `role: "super_admin"` by `firestore.rules`.
-
-1. Create the operator user account in **Firebase Console (`hostel-os1`) -> Authentication -> Users -> Add user** with a dedicated admin email, strong password, and MFA. Copy their UID (`<SUPER_ADMIN_UID>`).
-2. Create `users/<SUPER_ADMIN_UID>` **only via Firebase Console or authenticated `firebase-admin` script**:
+To provision the Platform Super Admin cleanly without disturbing the existing Auth user:
+1. Create a dedicated admin operator in **Firebase Console (`hostel-os1`) -> Authentication -> Users -> Add user** (with MFA) and copy their UID (`<SUPER_ADMIN_UID>`). *(Or, only with explicit Project Owner sign-off, bind an audited existing UID).*
+2. Create `users/<SUPER_ADMIN_UID>` inside Firestore database **`default`** **only via Firebase Console or authenticated `firebase-admin` CLI script**:
    ```json
    {
      "uid": "<SUPER_ADMIN_UID>",
@@ -61,16 +64,16 @@ Before any first deployment, inspect and preserve existing state on `hostel-os1`
      "createdAt": "2026-12-23T00:00:00Z"
    }
    ```
-3. Sign in at `/login`, confirm routing directly to `/super-admin`, and verify `platformConfig/main` creation inside `/super-admin`.
+3. Ordinary hostel owners register through `/register` (creating an `organisations/{orgId}`, primary `hostels/{hostelId}`, `orgSubscriptions/{orgId}` in `"trialing"` status, and `users/{uid}` with `role: "org_owner"`).
 
 ---
 
-## 5. Safe Production Deployment Order (Explicit Approval Required)
+## 4. Safe Production Deployment Order (`hostel-os1`, Explicit Approval Required)
 
-Do **not** run any deploy command below without explicit Project Owner approval and completed pre-deploy backups:
+Do **not** deploy without completing Section 2 Console steps, pre-deploy checks, and explicit owner approval:
 
 ```bash
-# 1. Verify all local and emulator tests cleanly before touching hostel-os1
+# 1. Verify code, Functions, and Emulator rules locally
 npm ci
 npm run lint
 npx tsc -b --noEmit
@@ -78,13 +81,10 @@ npm test
 npm run test:emulators
 Push-Location functions; npm ci; npm run typecheck; npm run build; Pop-Location
 
-# 2. Target single production project (.firebaserc maps default & production -> hostel-os1)
+# 2. Target hostel-os1 (.firebaserc maps default & production -> hostel-os1)
 firebase use production
 
-# 3. Take pre-deploy backup & verify existing resources first!
-# PROJECT_ID="hostel-os1" BACKUP_BUCKET="gs://hostel-os1-dr-backups" ./scripts/backup-ops.sh
-
-# 4. Provision Secret Manager secrets (sandbox gateway credentials FIRST!)
+# 3. Provision Secret Manager secrets (start with SANDBOX gateway credentials first!)
 firebase functions:secrets:set RAZORPAY_KEY_ID
 firebase functions:secrets:set RAZORPAY_KEY_SECRET
 firebase functions:secrets:set RAZORPAY_WEBHOOK_SECRET
@@ -94,21 +94,21 @@ firebase functions:secrets:set CASHFREE_WEBHOOK_SECRET
 firebase functions:secrets:set REMINDER_WEBHOOK_URL
 firebase functions:secrets:set REMINDER_WEBHOOK_TOKEN
 
-# 5. Deploy security rules, indexes, and Storage rules FIRST
+# 4. Deploy Firestore rules/indexes (targets DB 'default') & Storage rules FIRST
 firebase deploy --only firestore:rules,firestore:indexes,storage
 
-# 6. Deploy Cloud Functions & Cloud Scheduler jobs in asia-south1 (with GATEWAY_MODE=sandbox first)
+# 5. Deploy Cloud Functions & Cloud Scheduler jobs in asia-south1 (GATEWAY_MODE=sandbox initially)
 firebase deploy --only functions
 
-# 7. Build frontend with production hostel-os1 `.env` and deploy Hosting
+# 6. Build frontend with hostel-os1 `.env` and deploy Hosting
 npm run build
 firebase deploy --only hosting
 
-# 8. Verify health endpoint & sandbox E2E before enabling GATEWAY_MODE=live
+# 7. Smoke verify healthCheck and run sandbox payment verification BEFORE switching GATEWAY_MODE=live
 curl -fsS https://asia-south1-hostel-os1.cloudfunctions.net/healthCheck
 ```
 
 ### Rollback Procedure
-- **Frontend Hosting Rollback (Instant):** `firebase hosting:rollback --project hostel-os1` (or revert release in Firebase Console -> Hosting).
+- **Hosting Rollback (Instant):** `firebase hosting:rollback --project hostel-os1`
 - **Rules / Functions Rollback:** Checkout previous verified Git tag on `main` and re-run `firebase deploy --only firestore:rules,functions --project hostel-os1`.
-- **Database Rollback:** Inspect `auditLogs` first, verify exports against local Emulator Suite, and restore only affected documents via audited runbooks (`docs/DISASTER_RECOVERY.md`).
+- **Database Recovery:** Restore only verified backups (`gcloud firestore import ... --database=default --project=hostel-os1`) after freezing writes (`docs/DISASTER_RECOVERY.md`).

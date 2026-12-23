@@ -399,6 +399,27 @@ test("Phase F — Firebase Hosting, headers, SW cache policy, and env templates 
   };
 
   assert.equal(firebaseJson.hosting?.public, "dist");
+  const firestoreBlock = (firebaseJson as { firestore?: { database?: string } }).firestore;
+  assert.equal(firestoreBlock?.database, "default");
+
+  const storageRulesSrc = readFileSync(join(root, "storage.rules"), "utf8");
+  assert.match(storageRulesSrc, /\/databases\/default\/documents\/users\//);
+  assert.ok(!storageRulesSrc.includes("/databases/(default)/"), "Storage rules must reference named DB 'default', not '(default)'");
+
+  const fbConfigSrc = readFileSync(join(root, "src/firebase/config.ts"), "utf8");
+  assert.match(fbConfigSrc, /VITE_FIRESTORE_DATABASE_ID\)\s*\|\|\s*'default'/);
+
+  const fnIndexSrcForDb = readFileSync(join(root, "functions/src/index.ts"), "utf8");
+  assert.match(fnIndexSrcForDb, /FIRESTORE_DATABASE_ID\?\.trim\(\)\s*\|\|\s*"default"/);
+  assert.match(fnIndexSrcForDb, /getFirestore\(firestoreDatabaseId\)/);
+
+  // Server GATEWAY_MODE ceiling prevents tenant paymentSettings from enabling live gateway URLs when server is sandbox
+  const orderSvcSrc = readFileSync(join(root, "functions/src/services/paymentOrderService.ts"), "utf8");
+  assert.match(orderSvcSrc, /process\.env\.GATEWAY_MODE === "live"/);
+  assert.match(fnIndexSrcForDb, /serverLiveEnabled\s*=\s*process\.env\.GATEWAY_MODE === "live"/);
+  assert.match(storageRulesSrc, /allow create:/);
+  assert.match(storageRulesSrc, /allow update:\s*if isStaffOrManager\(hostelId\)/);
+  assert.ok(!storageRulesSrc.includes("image/.*"), "SVG MIME uploads must be excluded from storage rules");
   assert.ok(
     firebaseJson.hosting?.rewrites?.some((r) => r.source === "**" && r.destination === "/index.html"),
     "Hosting must include SPA rewrite fallback to /index.html"

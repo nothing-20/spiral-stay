@@ -111,7 +111,9 @@ export async function createPaymentOrderServer(
   const settings = settingsSnap.data() || {};
   const provider: PaymentGatewayProvider =
     input.provider || (settings.defaultProvider === "cashfree" ? "cashfree" : "razorpay");
-  const mode: "sandbox" | "live" = settings.gatewayMode === "live" ? "live" : "sandbox";
+  const serverLiveEnabled = process.env.GATEWAY_MODE === "live";
+  const mode: "sandbox" | "live" =
+    serverLiveEnabled && settings.gatewayMode === "live" ? "live" : "sandbox";
 
   // Reuse an active unexpired pending order for the exact same invoice/provider/amount & cap flooding
   const existingOrders = await db.queryCollection(`hostels/${hostelId}/paymentOrders`, [

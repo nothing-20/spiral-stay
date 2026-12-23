@@ -34,8 +34,8 @@ import {
 
 initializeApp();
 setGlobalOptions({ region: "asia-south1", maxInstances: 20 });
-const firestoreDatabaseId = process.env.FIRESTORE_DATABASE_ID?.trim();
-const adminDb = firestoreDatabaseId ? getFirestore(firestoreDatabaseId) : getFirestore();
+const firestoreDatabaseId = process.env.FIRESTORE_DATABASE_ID?.trim() || "default";
+const adminDb = getFirestore(firestoreDatabaseId);
 const adminAuth = getAuth();
 const ENFORCE_APP_CHECK = process.env.ENFORCE_APP_CHECK === "true";
 const ENFORCE_PUBLIC_APP_CHECK = process.env.ENFORCE_PUBLIC_APP_CHECK === "true";
@@ -371,7 +371,12 @@ export const initiateGatewayRefund = onCall(
   }
 
   const settingsSnap = await adminDb.doc(`hostels/${hostelId}/paymentSettings/main`).get();
-  const gatewayMode = settingsSnap.data()?.mode === "live" ? "live" : "sandbox";
+  const settingsData = settingsSnap.data() || {};
+  const serverLiveEnabled = process.env.GATEWAY_MODE === "live";
+  const gatewayMode: "sandbox" | "live" =
+    serverLiveEnabled && (settingsData.gatewayMode === "live" || settingsData.mode === "live")
+      ? "live"
+      : "sandbox";
   const provider = (payment.gatewayProvider || "razorpay") as PaymentGatewayProvider;
   const creds = resolveServerGatewayCredentials(provider, gatewayMode);
   const adapter = getGatewayAdapter(provider);

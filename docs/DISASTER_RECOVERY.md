@@ -25,8 +25,8 @@ export PROJECT_ID="hostel-os1"
 export BACKUP_BUCKET="gs://hostel-os1-dr-backups"
 export STAMP=$(date -u +"%Y%m%d-%H%M%SZ")
 
-# 1. Export full Firestore database (non-blocking)
-gcloud firestore export "${BACKUP_BUCKET}/firestore/${STAMP}" --project="${PROJECT_ID}" --async
+# 1. Export Firestore database ("default") (non-blocking)
+gcloud firestore export "${BACKUP_BUCKET}/firestore/${STAMP}" --database="default" --project="${PROJECT_ID}" --async
 
 # 2. Mirror Firebase Storage files safely (additive / preserves files)
 gcloud storage rsync -r "gs://${PROJECT_ID}.firebasestorage.app" "${BACKUP_BUCKET}/storage/latest"
@@ -47,7 +47,7 @@ gcloud storage rsync -r "gs://${PROJECT_ID}.firebasestorage.app" "${BACKUP_BUCKE
 1. Because Spiral Stay operates on a single Firebase project (`hostel-os1`) without a cloud staging project, **freeze app writes first** (`maintenanceMode: true` or Hosting maintenance page) and take a fresh safety export (`./scripts/backup-ops.sh`) before attempting any database import.
 2. Validate backup restore logic locally via **Firebase Emulator Suite** (`npm run test:emulators` Section `7G`) or inspect exported metadata offline before running an import on `hostel-os1`:
    ```bash
-   gcloud firestore import "gs://hostel-os1-dr-backups/firestore/<TIMESTAMP>" --project="hostel-os1"
+   gcloud firestore import "gs://hostel-os1-dr-backups/firestore/<TIMESTAMP>" --database="default" --project="hostel-os1"
    ```
 3. Re-deploy authoritative rules and composite indexes immediately after import:
    ```bash
