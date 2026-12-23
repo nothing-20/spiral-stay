@@ -418,25 +418,52 @@ test("Phase F — Firebase Hosting, headers, SW cache policy, and env templates 
     "Service worker must never be aggressively cached"
   );
 
+  assert.ok(existsSync(join(root, ".firebaserc")));
   assert.ok(existsSync(join(root, ".firebaserc.example")));
-  const firebasercExample = readFileSync(join(root, ".firebaserc.example"), "utf8");
-  assert.ok(firebasercExample.includes("REPLACE_WITH_STAGING_FIREBASE_PROJECT_ID"));
-  assert.ok(firebasercExample.includes("REPLACE_WITH_PRODUCTION_FIREBASE_PROJECT_ID"));
+  const firebaserc = JSON.parse(readFileSync(join(root, ".firebaserc"), "utf8")) as {
+    projects?: Record<string, string>;
+  };
+  assert.equal(firebaserc.projects?.default, "hostel-os1");
+  assert.equal(firebaserc.projects?.production, "hostel-os1");
+  assert.equal(firebaserc.projects?.staging, undefined);
 
   const envExample = readFileSync(join(root, ".env.example"), "utf8");
   assert.match(envExample, /VITE_FIREBASE_APPCHECK_SITE_KEY=/);
   assert.match(envExample, /VITE_ALLOW_SANDBOX_PREVIEW=/);
   assert.match(envExample, /VITE_ERROR_REPORTING_ENDPOINT=/);
+  assert.match(envExample, /VITE_FIRESTORE_DATABASE_ID=/);
 
   const fnEnvExample = readFileSync(join(root, "functions/.env.example"), "utf8");
   assert.match(fnEnvExample, /ENFORCE_APP_CHECK=/);
+  assert.match(fnEnvExample, /FIRESTORE_DATABASE_ID=/);
 });
 
-test("Phase F — Cloud Functions enforce asia-south1 region, App Check config, redacted logs, and healthCheck", () => {
+test("Phase F — Cloud Functions enforce asia-south1 region, App Check config, defineSecret bindings, redacted logs, and healthCheck", () => {
+  const fnSecretsSrc = readFileSync(join(root, "functions/src/secrets.ts"), "utf8");
+  for (const secretName of [
+    "RAZORPAY_KEY_ID",
+    "RAZORPAY_KEY_SECRET",
+    "RAZORPAY_WEBHOOK_SECRET",
+    "CASHFREE_APP_ID",
+    "CASHFREE_SECRET_KEY",
+    "CASHFREE_WEBHOOK_SECRET",
+    "REMINDER_WEBHOOK_URL",
+    "REMINDER_WEBHOOK_TOKEN",
+  ]) {
+    assert.ok(
+      fnSecretsSrc.includes(`defineSecret("${secretName}")`),
+      `Missing defineSecret binding for ${secretName}`
+    );
+  }
+
   const fnIndexSrc = readFileSync(join(root, "functions/src/index.ts"), "utf8");
   assert.match(fnIndexSrc, /setGlobalOptions\(\{\s*region:\s*"asia-south1"/);
   assert.match(fnIndexSrc, /ENFORCE_APP_CHECK/);
   assert.match(fnIndexSrc, /enforceAppCheck:\s*ENFORCE_APP_CHECK/);
+  assert.match(fnIndexSrc, /secrets:\s*GATEWAY_ORDER_SECRETS/);
+  assert.match(fnIndexSrc, /secrets:\s*RAZORPAY_WEBHOOK_SECRETS/);
+  assert.match(fnIndexSrc, /secrets:\s*CASHFREE_WEBHOOK_SECRETS/);
+  assert.match(fnIndexSrc, /secrets:\s*REMINDER_WEBHOOK_SECRETS/);
   assert.match(fnIndexSrc, /export const healthCheck\s*=\s*onRequest/);
   assert.match(fnIndexSrc, /function logStructured\(/);
   assert.ok(!fnIndexSrc.includes("console.error("), "Schedulers should use redacted logStructured instead of raw console.error");
