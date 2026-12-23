@@ -12,10 +12,10 @@ The following items **cannot** be completed purely inside local repository code 
 2. **Payment Gateway Credentials (Razorpay / Cashfree):** Sandbox API tests and live charges require merchant `KEY_ID` / `KEY_SECRET` / `WEBHOOK_SECRET` (Razorpay) or `APP_ID` / `SECRET_KEY` / `WEBHOOK_SECRET` (Cashfree) configured via Firebase Secrets Manager.
 3. **Messaging Relay Credentials (WhatsApp / SMS / Email):** Setting `REMINDER_WEBHOOK_URL` and `REMINDER_WEBHOOK_TOKEN` is required before reminder jobs dispatch external messages; without them, reminder jobs log explicit failure/unconfigured status instead of fabricating delivery.
 4. **Custom Domain & CORS (`APP_BASE_URL`):** Configure custom HTTPS domain in Firebase Hosting and set `APP_BASE_URL` in Cloud Functions so `onRequest` endpoints enforce strict CORS allowlisting.
-5. **Production Authentication & App Check:** Enable Email/Password auth + Authorized Domains in Firebase Authentication Console, and enable **Firebase App Check** (reCAPTCHA Enterprise) to protect public endpoints and Auth sign-up from automated abuse.
+5. **Production Authentication & App Check:** Enable Email/Password auth + Authorized Domains in Firebase Authentication Console, set `VITE_FIREBASE_APPCHECK_SITE_KEY` + `ENFORCE_APP_CHECK=true` (reCAPTCHA Enterprise) to protect public endpoints and Auth sign-up from automated abuse, and provision the initial `super_admin` exclusively via Firebase Admin SDK (`docs/FIREBASE_INFRASTRUCTURE_GUIDE.md`). Production builds (`isProductionRuntime`) reject Mock Mode automatically.
 6. **Scheduled Firestore Exports & GCS Bucket Versioning:** Must be configured once in GCP Console / Cloud Scheduler (`scripts/backup-ops.sh`).
-7. **Legal, Tax & DPDP Sign-Off:** Review resident consent copy, GST invoice headers, and payment refund terms with counsel.
-8. **Spiral Voice AI:** Explicitly **NOT active** in Phase D; UI routes remain cleanly stubbed at `/dashboard/voice-ai` (*Coming Soon*).
+7. **Legal, Tax & DPDP Sign-Off:** Complete counsel review checklist in `docs/LEGAL_COMMERCIAL_CHECKLIST.md` (resident consent copy, GST invoice headers, payment refund terms, DPDP retention).
+8. **Spiral Voice AI:** Explicitly **NOT active** in Phase F; UI routes remain cleanly stubbed at `/dashboard/voice-ai` (*Coming Soon*).
 
 ---
 
@@ -31,8 +31,8 @@ npm run test:emulators
 npm run build
 Push-Location functions; npm ci; npm run typecheck; npm run build; Pop-Location
 
-# 2. Target intended Firebase project (verify first with `firebase projects:list`)
-firebase use <production-project-id>
+# 2. Target intended Firebase project (create `.firebaserc` from `.firebaserc.example` first)
+firebase use production
 
 # 3. Provision server secrets (interactive, never saved to Git)
 firebase functions:secrets:set RAZORPAY_KEY_ID
@@ -44,16 +44,23 @@ firebase functions:secrets:set CASHFREE_WEBHOOK_SECRET
 firebase functions:secrets:set REMINDER_WEBHOOK_URL
 firebase functions:secrets:set REMINDER_WEBHOOK_TOKEN
 
-# 4. Deploy security rules, indexes, functions, and frontend hosting
+# 4. Deploy security rules, indexes, functions (asia-south1), and frontend hosting
 firebase deploy --only firestore:rules,firestore:indexes,storage
 firebase deploy --only functions
 firebase deploy --only hosting
 ```
 
+> Detailed guides:
+> - [`docs/FIREBASE_INFRASTRUCTURE_GUIDE.md`](FIREBASE_INFRASTRUCTURE_GUIDE.md) (Blaze plan, IAM, region `asia-south1`, initial Super Admin bootstrap, rollback)
+> - [`docs/MONITORING_AND_INCIDENT_RESPONSE.md`](MONITORING_AND_INCIDENT_RESPONSE.md) (`/healthCheck`, sanitized frontend telemetry, SEV-1..3 runbook)
+> - [`docs/LEGAL_COMMERCIAL_CHECKLIST.md`](LEGAL_COMMERCIAL_CHECKLIST.md) (Counsel sign-off, commercial pricing, GST/refund policies, physical device testing boundary)
+
 ---
 
 ## 3. Post-Deployment Smoke Verification
-- [ ] Unauthenticated request to `/dashboard/owner` redirects to `/login`; direct Firestore client read returns `PERMISSION_DENIED`.
+- [ ] Confirm production URL (`https://<domain>/login`) does **not** display Sandbox Mock Mode hints and allows Firebase Password Recovery (`Forgot password?`).
+- [ ] Confirm Cloud Functions `GET https://<region>-<project>.cloudfunctions.net/healthCheck` returns `{ "status": "ok", "firestoreReachable": true }`.
+- [ ] Unauthenticated request to `/dashboard/owner` or `/super-admin` redirects to `/login`; direct Firestore client read returns `PERMISSION_DENIED`.
 - [ ] Provision test Owner account -> verify multi-property creation -> create Room/Bed -> invite Receptionist & Tenant (`linkedStudentId`).
 - [ ] Verify Tenant logged in on `/tenant` cannot view another resident's profile, invoice, or KYC file, and can submit an NEFT UTR + upload PDF proof.
 - [ ] Accountant verifies UTR -> invoice marks Paid, `NEFT-...` PDF receipt downloads, and overflow credits Advance Wallet.

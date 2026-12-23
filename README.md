@@ -31,7 +31,7 @@ Push-Location functions; npm ci; Pop-Location
 ```
 
 ### 3. Configure Environment Variables
-Copy `.env.example` to `.env` for the Vite frontend:
+Copy `.firebaserc.example` to `.firebaserc` when binding staging/production Firebase projects, and copy `.env.example` to `.env` for the Vite frontend:
 ```env
 VITE_FIREBASE_API_KEY=...
 VITE_FIREBASE_AUTH_DOMAIN=...
@@ -39,10 +39,11 @@ VITE_FIREBASE_PROJECT_ID=...
 VITE_FIREBASE_STORAGE_BUCKET=...
 VITE_FIREBASE_MESSAGING_SENDER_ID=...
 VITE_FIREBASE_APP_ID=...
+VITE_FIREBASE_APPCHECK_SITE_KEY=...
 VITE_USE_FIREBASE_EMULATORS=false
 VITE_FUNCTIONS_BASE_URL=
 ```
-Copy `functions/.env.example` for Cloud Functions emulator / secrets (`RAZORPAY_*`, `CASHFREE_*`, `REMINDER_WEBHOOK_*`, `APP_BASE_URL`). Never commit `.env` or secret files.
+Copy `functions/.env.example` for Cloud Functions emulator / secrets (`RAZORPAY_*`, `CASHFREE_*`, `REMINDER_WEBHOOK_*`, `APP_BASE_URL`, `ENFORCE_APP_CHECK`). Never commit `.env`, `.firebaserc`, or secret files. Production builds (`vite build`) automatically disable Sandbox Mock Mode unless `VITE_ALLOW_SANDBOX_PREVIEW=true` is explicitly set for staging previews.
 
 ### 4. Run Development & Verification Commands
 ```bash
@@ -72,7 +73,10 @@ npm run build
 - **Scheduled Late Fees:** `runScheduledLateFees` executes daily at `02:30 Asia/Kolkata` in Cloud Functions (`functions/src/services/lateFeeSchedulerService.ts`) using idempotent charge IDs (`LF-{invoiceId}-{cycleKey}`).
 
 ## Verification & Operations Documentation
-- [`docs/REAL_WORLD_IMPLEMENTATION_PROGRESS.md`](docs/REAL_WORLD_IMPLEMENTATION_PROGRESS.md) — Phase-by-phase completion & architecture log (Audit + Phases A–D).
+- [`docs/REAL_WORLD_IMPLEMENTATION_PROGRESS.md`](docs/REAL_WORLD_IMPLEMENTATION_PROGRESS.md) — Phase-by-phase completion & architecture log (Audit + Phases A–F).
+- [`docs/FIREBASE_INFRASTRUCTURE_GUIDE.md`](docs/FIREBASE_INFRASTRUCTURE_GUIDE.md) — Firebase Blaze plan, Mumbai `asia-south1`, IAM, secure Super Admin bootstrap, App Check, and Hosting deploy/rollback steps.
+- [`docs/MONITORING_AND_INCIDENT_RESPONSE.md`](docs/MONITORING_AND_INCIDENT_RESPONSE.md) — Sanitized telemetry, Cloud Functions `/healthCheck`, alert thresholds & SEV-1..3 incident runbook.
+- [`docs/LEGAL_COMMERCIAL_CHECKLIST.md`](docs/LEGAL_COMMERCIAL_CHECKLIST.md) — Counsel review, GST/refund policies, DPDP retention & commercial launch decisions.
 - [`docs/SECURITY_AUDIT.md`](docs/SECURITY_AUDIT.md) — Full Firestore/Storage/Functions/RBAC security audit, Phase D fixes & residual risks.
 - [`docs/PAYMENT_GATEWAY_PRODUCTION_CHECKLIST.md`](docs/PAYMENT_GATEWAY_PRODUCTION_CHECKLIST.md) — Razorpay & Cashfree sandbox vs production readiness & webhook/secret steps.
 - [`docs/DISASTER_RECOVERY.md`](docs/DISASTER_RECOVERY.md) & [`scripts/backup-ops.sh`](scripts/backup-ops.sh) — Firestore/Storage backup & non-destructive recovery procedures.
