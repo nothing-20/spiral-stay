@@ -1840,6 +1840,60 @@ async function run() {
     })
   );
 
+  // Public contact inquiries: anonymous visitor can submit valid inquiry, cannot read/list; Super Admin can list/read
+  await setDoc(doc(anon.db, "publicContactInquiries", "INQ-EMU-1"), {
+    id: "INQ-EMU-1",
+    name: "Prospective Operator",
+    email: "lead@example.com",
+    phone: "+91 9876543210",
+    hostelName: "Lotus PG",
+    message: "Looking for 120-bed rollout next month.",
+    createdAt: new Date().toISOString(),
+  });
+  await expectDenied(
+    "anon cannot read publicContactInquiries",
+    getDoc(doc(anon.db, "publicContactInquiries", "INQ-EMU-1"))
+  );
+  await expectDenied(
+    "anon cannot list publicContactInquiries",
+    getDocsFromServer(collection(anon.db, "publicContactInquiries"))
+  );
+  await expectDenied(
+    "org owner cannot read publicContactInquiries",
+    getDoc(doc(ownerA.db, "publicContactInquiries", "INQ-EMU-1"))
+  );
+  await expectDenied(
+    "org owner cannot list publicContactInquiries",
+    getDocsFromServer(collection(ownerA.db, "publicContactInquiries"))
+  );
+  await expectDenied(
+    "anon cannot submit oversized/empty invalid inquiry",
+    setDoc(doc(anon.db, "publicContactInquiries", "INQ-BAD-1"), {
+      id: "INQ-BAD-1",
+      name: "A",
+      email: "x",
+      message: "no",
+      createdAt: new Date().toISOString(),
+    })
+  );
+  await expectDenied(
+    "anon cannot inject unexpected fields onto publicContactInquiries",
+    setDoc(doc(anon.db, "publicContactInquiries", "INQ-BAD-2"), {
+      id: "INQ-BAD-2",
+      name: "Valid Name",
+      email: "valid@example.com",
+      message: "Valid inquiry message",
+      createdAt: new Date().toISOString(),
+      spoofedAdminFlag: true,
+    })
+  );
+  await expectDenied(
+    "anon cannot update existing publicContactInquiries",
+    updateDoc(doc(anon.db, "publicContactInquiries", "INQ-EMU-1"), {
+      message: "Tampered message",
+    })
+  );
+
   console.log("✔ Phase E/F SaaS governance, billing immutability, invite locks & support isolation verified");
   console.log("=== ALL FIREBASE EMULATOR SECURITY & SYNC CHECKS PASSED ===");
   process.exit(0);

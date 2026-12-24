@@ -1,4 +1,4 @@
-import { doc, setDoc } from "firebase/firestore";
+import { collection, doc, getDocs, orderBy, query, setDoc } from "firebase/firestore";
 import { db, isFirebaseConfigured } from "../firebase/config";
 import {
   ContactInquiry,
@@ -55,6 +55,34 @@ export const supportService = {
       .filter((t) => t.organisationId === organisationId)
       .map((t) => sanitizeTicketForRole(t, viewerRole))
       .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+  },
+
+  async fetchInternalNotesForTicket(
+    ticketId: string,
+    actorRole?: UserRole | string | null
+  ): Promise<SupportTicketMessage[]> {
+    assertSuperAdmin(actorRole, "read internal support notes");
+    if (!isFirebaseConfigured || !db) return [];
+    const snap = await getDocs(
+      query(collection(db, "supportTickets", ticketId, "internalNotes"), orderBy("createdAt", "asc"))
+    );
+    if (snap.empty) return [];
+    const notes = snap.docs.map((d) => ({
+      ...(d.data() as SupportTicketMessage),
+      id: d.id,
+      isInternalNote: true,
+    }));
+    const tickets = readList<SupportTicket>(TICKETS_KEY);
+    const updated = tickets.map((t) => {
+      if (t.id !== ticketId) return t;
+      const existingIds = new Set(t.messages.map((m) => m.id));
+      const merged = [...t.messages, ...notes.filter((n) => !existingIds.has(n.id))].sort((a, b) =>
+        a.createdAt.localeCompare(b.createdAt)
+      );
+      return { ...t, messages: merged };
+    });
+    writeList(TICKETS_KEY, updated);
+    return notes;
   },
 
   async createTicket(input: {
@@ -234,25 +262,41 @@ export const supportService = {
     return updated;
   },
 
-  submitPublicContactInquiry(input: {
+  async submitPublicContactInquiry(input: {
     name: string;
     email: string;
     phone?: string;
     hostelName?: string;
     message: string;
-  }): ContactInquiry {
-    if (!input.name.trim() || !input.email.trim() || !input.message.trim()) {
-      throw new Error("Name, email, and message are required.");
+  }): Promise<ContactInquiry> {
+    const cleanName = input.name.trim();
+    const cleanEmail = input.email.trim().toLowerCase();
+    const cleanMessage = input.message.trim();
+    if (cleanName.length < 2 || cleanName.length > 120) {
+      throw new Error("Full name must be between 2 and 120 characters.");
+    }
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail) || cleanEmail.length > 160) {
+      throw new Error("Please enter a valid work email address.");
+    }
+    if (cleanMessage.length < 5 || cleanMessage.length > 2000) {
+      throw new Error("Message must be between 5 and 2000 characters.");
     }
     const inquiry: ContactInquiry = {
       id: `INQ-${Date.now().toString(36).toUpperCase()}`,
-      name: input.name.trim(),
-      email: input.email.trim().toLowerCase(),
-      phone: input.phone?.trim() || undefined,
-      hostelName: input.hostelName?.trim() || undefined,
-      message: input.message.trim(),
+      name: cleanName,
+      email: cleanEmail,
+      phone: input.phone?.trim().slice(0, 30) || undefined,
+      hostelName: input.hostelName?.trim().slice(0, 120) || undefined,
+      message: cleanMessage,
       createdAt: new Date().toISOString(),
     };
+    if (isFirebaseConfigured) {
+      if (!db) {
+        throw new Error("Cloud inquiry service is unavailable. Please try again shortly.");
+      }
+      await setDoc(doc(db, "publicContactInquiries", inquiry.id), stripUndefinedDeep({ ...inquiry }));
+      return inquiry;
+    }
     writeList(INQUIRIES_KEY, [inquiry, ...readList<ContactInquiry>(INQUIRIES_KEY)]);
     return inquiry;
   },

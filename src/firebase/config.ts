@@ -11,6 +11,7 @@ import {
   Firestore,
 } from 'firebase/firestore';
 import { getStorage, connectStorageEmulator, FirebaseStorage } from 'firebase/storage';
+import { getFunctions, connectFunctionsEmulator, Functions } from 'firebase/functions';
 import { getAnalytics, isSupported, Analytics } from 'firebase/analytics';
 import { initializeAppCheck, ReCaptchaEnterpriseProvider, AppCheck } from 'firebase/app-check';
 
@@ -57,6 +58,7 @@ let app: FirebaseApp | null = null;
 let auth: Auth | null = null;
 let db: Firestore | null = null;
 let storage: FirebaseStorage | null = null;
+let functions: Functions | null = null;
 let appCheck: AppCheck | null = null;
 export let analytics: Analytics | null = null;
 
@@ -108,11 +110,13 @@ function initializeFirebaseInstances(): void {
   }
 
   storage = getStorage(app);
+  functions = getFunctions(app, 'asia-south1');
 
   if (useFirebaseEmulators && isFirstInit) {
     connectAuthEmulator(auth, 'http://127.0.0.1:9099', { disableWarnings: true });
     connectFirestoreEmulator(db, '127.0.0.1', 8080);
     connectStorageEmulator(storage, '127.0.0.1', 9199);
+    connectFunctionsEmulator(functions, '127.0.0.1', 5001);
   }
 
   if (
@@ -209,6 +213,7 @@ export async function purgeFirestorePersistenceAndReset(options?: {
   auth = null;
   db = null;
   storage = null;
+  functions = null;
   appCheck = null;
 
   if (options?.reinitialize !== false) {
@@ -223,5 +228,5 @@ export async function purgeFirestorePersistenceAndReset(options?: {
   }
 }
 
-export { auth, db, storage, appCheck };
+export { auth, db, storage, functions, appCheck };
 export default app;

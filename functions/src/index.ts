@@ -24,7 +24,12 @@ import {
   runScheduledRemindersForHostel,
 } from "./services/billingSchedulerService";
 import { runScheduledLateFeesForHostel } from "./services/lateFeeSchedulerService";
-import { createSaasSubscriptionOrderServer, processSaasWebhook, runScheduledSaasRenewalsCheck } from "./services/saasBillingService";
+import {
+  createSaasSubscriptionOrderServer,
+  processSaasWebhook,
+  runScheduledSaasRenewalsCheck,
+  toggleOrgSubscriptionRenewalServer,
+} from "./services/saasBillingService";
 import {
   CASHFREE_WEBHOOK_SECRETS,
   GATEWAY_ORDER_SECRETS,
@@ -556,9 +561,19 @@ export const createSaasOrder = onCall(
   const userSnap = await adminDb.doc(`users/${uid}`).get();
   if (!userSnap.exists) throw new HttpsError("permission-denied", "User profile missing.");
   const user = userSnap.data() || {};
-  const isAdmin =
-    user.role === "super_admin" ||
-    (user.organisationId === organisationId && ["owner", "org_owner", "org_admin"].includes(String(user.role)));
+  if (user.status === "disabled") {
+    throw new HttpsError("permission-denied", "Account is disabled.");
+  }
+  const roleStr = String(user.role || "");
+  let isAdmin =
+    roleStr === "super_admin" ||
+    (user.organisationId === organisationId && ["owner", "org_owner", "org_admin"].includes(roleStr));
+  if (!isAdmin && ["owner", "org_owner", "org_admin"].includes(roleStr) && organisationId) {
+    const orgSnap = await adminDb.doc(`organisations/${organisationId}`).get();
+    if (orgSnap.exists && orgSnap.data()?.ownerUid === uid) {
+      isAdmin = true;
+    }
+  }
   if (!isAdmin) {
     throw new HttpsError("permission-denied", "Only Organization Owner/Admin can initiate SaaS billing.");
   }
@@ -571,6 +586,57 @@ export const createSaasOrder = onCall(
     actorName: String(user.displayName || user.email || uid),
   });
 });
+
+export const toggleOrgSubscriptionRenewal = onCall(
+  { enforceAppCheck: ENFORCE_APP_CHECK },
+  async (request) => {
+    const uid = request.auth?.uid;
+    if (!uid) throw new HttpsError("unauthenticated", "Authentication required.");
+    const data = (request.data || {}) as Record<string, unknown>;
+    const organisationId = String(data.organisationId || "");
+    const action = data.action === "reactivate" ? "reactivate" : "cancel";
+
+    const userSnap = await adminDb.doc(`users/${uid}`).get();
+    if (!userSnap.exists) throw new HttpsError("permission-denied", "User profile missing.");
+    const user = userSnap.data() || {};
+    if (user.status === "disabled") {
+      throw new HttpsError("permission-denied", "Account is disabled.");
+    }
+    const roleStr = String(user.role || "");
+    let isAdmin =
+      roleStr === "super_admin" ||
+      (user.organisationId === organisationId && ["owner", "org_owner", "org_admin"].includes(roleStr));
+    if (!isAdmin && ["owner", "org_owner", "org_admin"].includes(roleStr) && organisationId) {
+      const orgSnap = await adminDb.doc(`organisations/${organisationId}`).get();
+      if (orgSnap.exists && orgSnap.data()?.ownerUid === uid) {
+        isAdmin = true;
+      }
+    }
+    if (!isAdmin) {
+      throw new HttpsError("permission-denied", "Only Organization Owner/Admin can change renewal status.");
+    }
+
+    const updated = await toggleOrgSubscriptionRenewalServer(dbAdapter, {
+      organisationId,
+      action,
+      actorName: String(user.displayName || user.email || uid),
+    });
+
+    const auditId = `PAUD-REN-${Date.now().toString(36).toUpperCase()}`;
+    await adminDb.doc(`platformAuditLogs/${auditId}`).set({
+      id: auditId,
+      action: action === "cancel" ? "SubscriptionRenewalCancelled" : "SubscriptionRenewalReactivated",
+      actorUid: uid,
+      actorName: String(user.displayName || user.email || uid),
+      targetOrgId: organisationId,
+      targetEntityId: organisationId,
+      summary: `${action === "cancel" ? "Scheduled renewal cancellation" : "Reactivated subscription renewal"} for ${organisationId}.`,
+      timestamp: new Date().toISOString(),
+    });
+
+    return updated;
+  }
+);
 
 export const saasWebhookRazorpay = onRequest(
   { secrets: RAZORPAY_WEBHOOK_SECRETS },

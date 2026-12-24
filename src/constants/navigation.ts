@@ -135,7 +135,7 @@ export const navigationItems: NavItem[] = [
     title: "Tasks & Audits",
     path: "/dashboard/operations/tasks",
     icon: CheckSquare,
-    roles: ["operations", "property_manager", "receptionist", "staff"],
+    roles: ["owner", "org_owner", "org_admin", "operations", "property_manager", "receptionist", "staff", "super_admin"],
   },
 
   // Owner & Finance Analytics / Administration

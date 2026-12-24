@@ -1,5 +1,5 @@
 import { doc, getDoc, runTransaction, serverTimestamp, setDoc } from "firebase/firestore";
-import { db } from "../firebase/config";
+import { db, isFirebaseConfigured } from "../firebase/config";
 import { auditService } from "./auditService";
 import { cloudSyncService, COLLECTION_CACHE_MAP, SINGLETON_CACHE_MAP, stripUndefinedDeep } from "./cloudSyncService";
 import { eventBus } from "./eventBus";
@@ -378,11 +378,29 @@ export const paymentGatewayService = {
       return { ...v, status: effectiveStatus };
     };
 
-    if (cloudSyncService.isCloudEnabled() && db) {
-      const snap = await getDoc(doc(db, "publicPaymentLinks", token));
-      if (snap.exists()) {
-        return sanitizePublicView(snap.data() as PublicPaymentLinkView);
+    if (isFirebaseConfigured) {
+      const fnBase = (import.meta.env.VITE_FUNCTIONS_BASE_URL || "").trim().replace(/\/+$/, "");
+      if (fnBase) {
+        try {
+          const resp = await fetch(`${fnBase}/getPublicPaymentPage?token=${encodeURIComponent(token)}`);
+          if (resp.status === 200 || resp.status === 410) {
+            const data = (await resp.json()) as PublicPaymentLinkView;
+            return sanitizePublicView(data);
+          }
+          if (resp.status === 404 || resp.status === 400) {
+            return null;
+          }
+        } catch {
+          // Fall through to direct Firestore lookup if Cloud Functions endpoint is unreachable
+        }
       }
+      if (db) {
+        const snap = await getDoc(doc(db, "publicPaymentLinks", token));
+        if (snap.exists()) {
+          return sanitizePublicView(snap.data() as PublicPaymentLinkView);
+        }
+      }
+      return null;
     }
 
     const localPublic = readPublicLinksLocal()[token];

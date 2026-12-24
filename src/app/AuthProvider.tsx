@@ -432,7 +432,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
               resolvedProfile.hostelId,
               resolvedProfile.uid,
               resolvedProfile.role,
-              resolvedProfile.linkedStudentId
+              resolvedProfile.linkedStudentId,
+              resolvedProfile.organisationId
             );
           }
 
