@@ -1097,7 +1097,7 @@ export const FinanceConsole: React.FC = () => {
 
           <div>
             <Label className="text-xs font-semibold mb-1.5 block">Payment Mode</Label>
-            <div className="grid grid-cols-4 gap-2">
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
               {["UPI", "Cash", "Card", "Bank"].map(mode => (
                 <button
                   key={mode}

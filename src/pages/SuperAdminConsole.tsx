@@ -284,7 +284,7 @@ export const SuperAdminConsole: React.FC = () => {
 
   return (
     <div className="min-h-screen bg-background text-foreground flex flex-col overflow-x-hidden">
-      <header className="sticky top-0 z-30 border-b border-border bg-neutral-950 text-white px-4 py-3">
+      <header className="sticky top-0 z-30 border-b border-border bg-neutral-950 text-white px-3 sm:px-4 py-2.5 sm:py-3 safe-area-inset-top">
         <div className="max-w-7xl mx-auto flex items-center justify-between gap-3">
           <div className="flex items-center gap-2.5 min-w-0">
             <div className="h-9 w-9 rounded-xl bg-primary text-primary-foreground flex items-center justify-center shrink-0">
@@ -469,8 +469,42 @@ export const SuperAdminConsole: React.FC = () => {
             </div>
 
             <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
-              <div className="lg:col-span-2 bg-card border border-border rounded-xl overflow-x-auto">
-                <table className="w-full text-left text-xs">
+              <div className="lg:col-span-2 bg-card border border-border rounded-xl overflow-hidden">
+                <div className="md:hidden p-3 space-y-2.5">
+                  {filteredSubs.map((sub) => (
+                    <div
+                      key={sub.id}
+                      onClick={() => setSelectedOrgId(sub.organisationId)}
+                      className="p-3 rounded-xl border border-border/70 bg-background space-y-2 text-xs cursor-pointer"
+                    >
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="min-w-0">
+                          <div className="font-bold truncate">{sub.organisationName}</div>
+                          <div className="text-[11px] text-muted-foreground truncate">{sub.ownerEmail}</div>
+                        </div>
+                        <span className="px-2 py-0.5 rounded-full bg-primary/10 text-primary text-[10px] font-bold uppercase shrink-0">
+                          {sub.status}
+                        </span>
+                      </div>
+                      <div className="flex items-center justify-between gap-2 text-[11px] text-muted-foreground">
+                        <span>{sub.planName} · Ends {sub.currentPeriodEnd.slice(0, 10)}</span>
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            void handleSuspendToggle(sub);
+                          }}
+                          className="px-2.5 py-1 rounded-lg border border-border hover:bg-muted text-[11px] font-semibold inline-flex items-center gap-1 text-foreground"
+                        >
+                          <Ban className="h-3 w-3" />
+                          {sub.status === "suspended" ? "Reactivate" : "Suspend"}
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+                <div className="hidden md:block overflow-x-auto">
+                  <table className="w-full text-left text-xs">
                   <thead className="border-b border-border bg-muted/30">
                     <tr>
                       <th className="p-3">Organization</th>
@@ -515,6 +549,7 @@ export const SuperAdminConsole: React.FC = () => {
                     ))}
                   </tbody>
                 </table>
+                </div>
                 {filteredSubs.length === 0 && (
                   <p className="p-6 text-center text-xs text-muted-foreground">
                     No organization subscriptions registered yet. Register a new organization via /register to see live lifecycle records here.

@@ -103,3 +103,43 @@ test("Phase Mobile 1: firestore.rules enforces strict owner isolation & field bo
   const pushSvc = readFileSync(path.join(rootDir, "src", "services", "pushNotificationService.ts"), "utf8");
   assert.ok(pushSvc.includes("PushNotifications.unregister()"));
 });
+
+test("Phase Mobile App Experience: native welcome entry, role-aware mobile shell, WindowInsets, and mobile cards preserve desktop", () => {
+  const mainActivity = readFileSync(
+    path.join(rootDir, "android", "app", "src", "main", "java", "in", "spiralworld", "spiralstay", "MainActivity.java"),
+    "utf8"
+  );
+  assert.ok(mainActivity.includes("ViewCompat.setOnApplyWindowInsetsListener"));
+  assert.ok(mainActivity.includes("WindowInsetsCompat.Type.systemBars()"));
+  assert.ok(mainActivity.includes("WindowInsetsCompat.Type.displayCutout()"));
+
+  const routesSrc = readFileSync(path.join(rootDir, "src", "app", "routes.tsx"), "utf8");
+  assert.ok(routesSrc.includes("isNativePlatform() ? <MobileWelcome /> : <LandingPage />"));
+  assert.ok(routesSrc.includes('path: "/about"'));
+
+  const welcomeSrc = readFileSync(path.join(rootDir, "src", "pages", "MobileWelcome.tsx"), "utf8");
+  assert.ok(welcomeSrc.includes("Sign In to Workspace"));
+  assert.ok(welcomeSrc.includes("Create Organization / Hostel"));
+  assert.ok(welcomeSrc.includes('to="/about"'));
+  assert.equal(welcomeSrc.includes("FAQS"), false);
+
+  const layoutSrc = readFileSync(path.join(rootDir, "src", "layouts", "DashboardLayout.tsx"), "utf8");
+  assert.ok(layoutSrc.includes("fixed inset-x-3"));
+  assert.ok(layoutSrc.includes("flex-1 min-w-0 flex flex-col items-center"));
+  assert.ok(layoutSrc.includes("activeNavItems.map"));
+  assert.ok(layoutSrc.includes("filteredMoreItems"));
+  assert.ok(layoutSrc.includes('aria-label="Go back"'));
+
+  for (const rel of [
+    "src/pages/SmartRentConsole.tsx",
+    "src/pages/VisitorConsole.tsx",
+    "src/pages/AssetConsole.tsx",
+    "src/pages/DocumentConsole.tsx",
+    "src/pages/ReportsConsole.tsx",
+    "src/pages/SuperAdminConsole.tsx",
+  ]) {
+    const src = readFileSync(path.join(rootDir, rel), "utf8");
+    assert.ok(src.includes("md:hidden"), `${rel} must include mobile card presentation`);
+    assert.ok(src.includes("hidden md:block"), `${rel} must preserve desktop table layout`);
+  }
+});

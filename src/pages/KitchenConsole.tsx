@@ -318,26 +318,26 @@ export const KitchenConsole: React.FC = () => {
       </div>
 
       {/* 2. COMPACT 3-STAT KITCHEN CARD */}
-      <div className="grid grid-cols-3 gap-2.5 p-3.5 rounded-2xl bg-card border border-border/70 shadow-sm text-center">
-        <div className="space-y-0.5">
-          <span className="text-[10px] text-muted-foreground font-semibold uppercase block">Today Meal Cost</span>
-          <span className="text-base sm:text-lg font-bold font-display text-foreground">
+      <div className="grid grid-cols-3 gap-1.5 sm:gap-2.5 p-2.5 sm:p-3.5 rounded-2xl bg-card border border-border/70 shadow-sm text-center">
+        <div className="space-y-0.5 min-w-0">
+          <span className="text-[10px] text-muted-foreground font-semibold uppercase block truncate">Meal Cost</span>
+          <span className="text-sm sm:text-lg font-bold font-display text-foreground">
             ₹{dashboardStats.todayConsumptionCost.toLocaleString()}
           </span>
         </div>
 
-        <div className="space-y-0.5 border-x border-border/60">
-          <span className="text-[10px] text-muted-foreground font-semibold uppercase block">Low Stock</span>
-          <span className={`text-base sm:text-lg font-bold font-display ${
+        <div className="space-y-0.5 border-x border-border/60 min-w-0 px-1">
+          <span className="text-[10px] text-muted-foreground font-semibold uppercase block truncate">Low Stock</span>
+          <span className={`text-sm sm:text-lg font-bold font-display ${
             dashboardStats.lowStockCount > 0 ? "text-rose-600" : "text-emerald-600"
           }`}>
             {dashboardStats.lowStockCount} items
           </span>
         </div>
 
-        <div className="space-y-0.5">
-          <span className="text-[10px] text-muted-foreground font-semibold uppercase block">Total Stock Value</span>
-          <span className="text-base sm:text-lg font-bold font-display text-foreground">
+        <div className="space-y-0.5 min-w-0">
+          <span className="text-[10px] text-muted-foreground font-semibold uppercase block truncate">Stock Value</span>
+          <span className="text-sm sm:text-lg font-bold font-display text-foreground">
             ₹{dashboardStats.totalInventoryValue.toLocaleString()}
           </span>
         </div>
@@ -817,7 +817,7 @@ export const KitchenConsole: React.FC = () => {
             </div>
           </div>
 
-          <div className="grid grid-cols-3 gap-2">
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 sm:gap-2">
             <div>
               <Label className="text-xs font-semibold mb-1 block">Initial Stock</Label>
               <Input
