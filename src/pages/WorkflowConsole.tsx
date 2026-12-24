@@ -177,7 +177,7 @@ export const WorkflowConsole: React.FC = () => {
                 <History className="h-4.5 w-4.5 text-muted-foreground/60" />
               </CardHeader>
               <CardContent className="p-0">
-                <div className="max-h-[500px] overflow-y-auto divide-y divide-border/40">
+                <div className="md:max-h-[500px] md:overflow-y-auto divide-y divide-border/40">
                   {timeline.map((evt) => (
                     <div key={evt.id} className="p-3 text-xs space-y-1 hover:bg-neutral-50/30 dark:hover:bg-neutral-900/5 transition-colors">
                       <div className="flex items-center justify-between text-[9px] text-muted-foreground">

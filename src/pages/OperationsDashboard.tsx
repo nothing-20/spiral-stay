@@ -477,7 +477,7 @@ export const OperationsDashboard: React.FC = () => {
               <CardTitle className="text-sm">Operations Log Timeline</CardTitle>
               <CardDescription>Audit timeline logs showing event registrations.</CardDescription>
             </CardHeader>
-            <CardContent className="pt-4 max-h-[300px] overflow-y-auto">
+            <CardContent className="pt-4 md:max-h-[300px] md:overflow-y-auto">
               <HasPermission role={["owner", "super_admin"]}>
                 <Link to="/dashboard/owner/events" className="text-primary text-[10px] hover:underline flex items-center mb-3">
                   <span>View Event Ledger</span> <ArrowUpRight className="h-3 w-3 ml-0.5" />

@@ -216,7 +216,7 @@ export const SupportConsole: React.FC = () => {
             />
           </CardHeader>
           <CardContent className="p-4 grid grid-cols-1 md:grid-cols-2 gap-4 text-xs">
-            <div className="space-y-2 max-h-96 overflow-y-auto pr-1">
+            <div className="space-y-2 md:max-h-96 md:overflow-y-auto md:pr-1">
               {tickets.length === 0 ? (
                 <p className="text-muted-foreground py-4">No support tickets found for your organization.</p>
               ) : (
@@ -274,7 +274,7 @@ export const SupportConsole: React.FC = () => {
                     )}
                   </div>
 
-                  <div className="space-y-2 max-h-56 overflow-y-auto flex-1 pr-1">
+                  <div className="space-y-2 md:max-h-56 md:overflow-y-auto flex-1 md:pr-1">
                     {activeTicket.messages.map((m) => (
                       <div key={m.id} className="p-2.5 rounded-lg bg-muted/40 border border-border/50">
                         <div className="flex justify-between text-[10px] text-muted-foreground">

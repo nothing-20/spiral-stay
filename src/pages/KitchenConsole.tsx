@@ -1129,7 +1129,7 @@ export const KitchenConsole: React.FC = () => {
                     >
                       Save Menu Slot
                     </Button>
-                    <div className="space-y-1.5 max-h-56 overflow-y-auto pt-2">
+                    <div className="space-y-1.5 md:max-h-56 md:overflow-y-auto pt-2">
                       {weeklyMenus.map((m) => (
                         <div key={m.id} className="p-2.5 rounded-lg border border-border/60 text-xs">
                           <div className="flex justify-between font-semibold">
@@ -1214,7 +1214,7 @@ export const KitchenConsole: React.FC = () => {
                         Save Plan
                       </Button>
                     </div>
-                    <div className="space-y-1.5 max-h-56 overflow-y-auto pt-1">
+                    <div className="space-y-1.5 md:max-h-56 md:overflow-y-auto pt-1">
                       {mealSubs.map((sub) => (
                         <div key={sub.id} className="p-2.5 rounded-lg border border-border/60 text-xs flex flex-wrap items-center justify-between gap-2">
                           <div>

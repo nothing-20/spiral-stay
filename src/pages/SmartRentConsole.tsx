@@ -1690,7 +1690,7 @@ export const SmartRentConsole: React.FC = () => {
                 Late Fee Charge History ({lateFeeCharges.length})
               </CardTitle>
             </CardHeader>
-            <CardContent className="p-4 space-y-2 text-xs max-h-96 overflow-y-auto">
+            <CardContent className="p-4 space-y-2 text-xs md:max-h-96 md:overflow-y-auto">
               {lateFeeCharges.length === 0 ? (
                 <p className="text-muted-foreground">No late fees have been charged.</p>
               ) : (
@@ -1882,7 +1882,7 @@ export const SmartRentConsole: React.FC = () => {
                 Append-Only Advance Wallet Ledger ({walletEntries.length})
               </CardTitle>
             </CardHeader>
-            <CardContent className="p-4 space-y-2 text-xs max-h-80 overflow-y-auto">
+            <CardContent className="p-4 space-y-2 text-xs md:max-h-80 md:overflow-y-auto">
               {walletEntries.length === 0 ? (
                 <p className="text-muted-foreground">No advance wallet transactions recorded yet.</p>
               ) : (

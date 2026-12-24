@@ -129,6 +129,28 @@ test("Phase Mobile App Experience: native welcome entry, role-aware mobile shell
   assert.ok(layoutSrc.includes("activeNavItems.map"));
   assert.ok(layoutSrc.includes("filteredMoreItems"));
   assert.ok(layoutSrc.includes('aria-label="Go back"'));
+  assert.ok(layoutSrc.includes("app-viewport-shell"));
+  assert.ok(layoutSrc.includes('data-app-scroll-region="dashboard"'));
+  assert.equal(layoutSrc.includes("fixed bottom-0"), false);
+
+  const cssSrc = readFileSync(path.join(rootDir, "src", "app", "index.css"), "utf8");
+  assert.ok(cssSrc.includes("html.native-app"));
+  assert.ok(cssSrc.includes("100dvh"));
+  assert.ok(cssSrc.includes(".app-viewport-shell"));
+
+  const nativeSvc = readFileSync(path.join(rootDir, "src", "services", "nativeMobileService.ts"), "utf8");
+  assert.ok(nativeSvc.includes("syncNativeViewportClass"));
+  assert.ok(nativeSvc.includes("focusin"));
+
+  const tenantSrc = readFileSync(path.join(rootDir, "src", "pages", "TenantPortal.tsx"), "utf8");
+  assert.ok(tenantSrc.includes("app-viewport-shell"));
+  assert.ok(tenantSrc.includes('data-app-scroll-region="tenant"'));
+  assert.ok(tenantSrc.includes('aria-label="Tenant navigation"'));
+  assert.ok(tenantSrc.includes("hostelos_hardware_back"));
+
+  const authSrc = readFileSync(path.join(rootDir, "src", "layouts", "AuthLayout.tsx"), "utf8");
+  assert.ok(authSrc.includes("app-viewport-shell"));
+  assert.ok(authSrc.includes('data-app-scroll-region="auth"'));
 
   for (const rel of [
     "src/pages/SmartRentConsole.tsx",

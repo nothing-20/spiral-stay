@@ -710,7 +710,7 @@ export const StaffConsole: React.FC<StaffConsoleProps> = ({ defaultTab }) => {
             >
               Submit Leave Request
             </Button>
-            <div className="space-y-2 max-h-56 overflow-y-auto pt-1">
+            <div className="space-y-2 md:max-h-56 md:overflow-y-auto pt-1">
               {leaves.map((lv) => (
                 <div key={lv.id} className="p-2.5 rounded-xl border border-border/60 text-xs flex items-center justify-between gap-2">
                   <div>
@@ -951,7 +951,7 @@ export const StaffConsole: React.FC<StaffConsoleProps> = ({ defaultTab }) => {
           {auditLogs.length === 0 ? (
             <EmptyState title="No Activity Recorded" description="Operations and admin actions appear here." />
           ) : (
-            <div className="divide-y border rounded-xl max-h-96 overflow-y-auto">
+            <div className="divide-y border rounded-xl md:max-h-96 md:overflow-y-auto">
               {auditLogs.slice(0, 40).map((entry) => (
                 <div
                   key={entry.id}

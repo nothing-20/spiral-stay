@@ -200,7 +200,7 @@ export const AnnouncementsConsole: React.FC = () => {
           {notifications.length === 0 ? (
             <p className="text-xs text-muted-foreground py-4">No notifications for your role yet.</p>
           ) : (
-            <div className="space-y-2 max-h-[540px] overflow-y-auto">
+            <div className="space-y-2 md:max-h-[540px] md:overflow-y-auto">
               {notifications.map((n) => {
                 const isRead = n.readByUids.includes(uid);
                 return (

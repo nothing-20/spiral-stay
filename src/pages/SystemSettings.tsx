@@ -1170,7 +1170,7 @@ export const SystemSettings: React.FC = () => {
                       {invites.length === 0 ? (
                         <p className="text-xs text-muted-foreground py-2">No staff invites created yet.</p>
                       ) : (
-                        <div className="space-y-2 max-h-56 overflow-y-auto">
+                        <div className="space-y-2 md:max-h-56 md:overflow-y-auto">
                           {invites.map((inv) => (
                             <div key={inv.id} className="flex items-center justify-between p-2 rounded-lg bg-neutral-50 dark:bg-neutral-900/20 border border-border/50 text-xs">
                               <div>
@@ -1215,7 +1215,7 @@ export const SystemSettings: React.FC = () => {
                       {staffMembers.length === 0 ? (
                         <p className="text-xs text-muted-foreground py-2">Only current operator loaded.</p>
                       ) : (
-                        <div className="space-y-2 max-h-56 overflow-y-auto">
+                        <div className="space-y-2 md:max-h-56 md:overflow-y-auto">
                           {staffMembers.map((member) => (
                             <div key={member.uid} className="flex items-center justify-between p-2 rounded-lg bg-neutral-50 dark:bg-neutral-900/20 border border-border/50 text-xs">
                               <div>
@@ -1666,7 +1666,7 @@ export const SystemSettings: React.FC = () => {
                   {auditLogs.length === 0 ? (
                     <p className="text-xs text-muted-foreground">No audit entries recorded yet.</p>
                   ) : (
-                    <div className="max-h-60 overflow-y-auto divide-y border rounded-xl">
+                    <div className="md:max-h-60 md:overflow-y-auto divide-y border rounded-xl">
                       {auditLogs.slice(0, 25).map((entry) => (
                         <div key={entry.id} className="p-2.5 text-xs flex flex-col sm:flex-row sm:items-center sm:justify-between gap-1">
                           <div>
