@@ -44,7 +44,7 @@ const RootRedirect = () => {
 
   if (loading || profileLoading) {
     return (
-      <div className="h-screen w-screen flex flex-col items-center justify-center bg-background space-y-4">
+      <div className="app-viewport-shell w-full flex flex-col items-center justify-center bg-background space-y-4">
         <Loader2 className="h-8 w-8 animate-spin text-primary" />
         <span className="font-display font-medium text-sm text-muted-foreground animate-pulse">
           Resolving Role & Access Scopes...

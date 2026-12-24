@@ -130,6 +130,27 @@
   }
 }
 
+/* App-style Viewport Shell: preserves scrollable website in browsers while locking root scroll in Capacitor native */
+.app-viewport-shell {
+  height: 100vh;
+  height: 100dvh;
+}
+
+html.native-app,
+html.native-app body,
+html.native-app #root {
+  height: 100%;
+  height: 100dvh;
+  max-height: 100dvh;
+  width: 100%;
+  overflow: hidden;
+  overscroll-behavior: none;
+}
+
+html.native-app .app-viewport-shell {
+  height: 100%;
+}
+
 .scrollbar-none {
   -ms-overflow-style: none;
   scrollbar-width: none;

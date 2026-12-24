@@ -20,6 +20,17 @@ export function isNativePlatform(): boolean {
   return Capacitor.isNativePlatform();
 }
 
+export function syncNativeViewportClass(): boolean {
+  if (typeof document === 'undefined') return false;
+  const native = isNativePlatform();
+  document.documentElement.classList.toggle('native-app', native);
+  return native;
+}
+
+if (typeof document !== 'undefined') {
+  syncNativeViewportClass();
+}
+
 export function getNativePlatform(): NativePlatform {
   const platform = Capacitor.getPlatform();
   if (platform === 'android' || platform === 'ios') return platform;
@@ -58,12 +69,27 @@ export interface NativeShellCallbacks {
 }
 
 export function initNativeShell(callbacks: NativeShellCallbacks): () => void {
-  if (!isNativePlatform()) {
+  const isNative = syncNativeViewportClass();
+  if (!isNative) {
     return () => undefined;
   }
 
   const handles: PluginListenerHandle[] = [];
   let disposed = false;
+
+  const handleFocusIn = (event: FocusEvent) => {
+    const target = event.target as HTMLElement | null;
+    if (!target) return;
+    const tag = target.tagName;
+    if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') {
+      window.setTimeout(() => {
+        if (!disposed) {
+          target.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+        }
+      }, 150);
+    }
+  };
+  document.addEventListener('focusin', handleFocusIn, { passive: true });
 
   const setup = async () => {
     try {
@@ -127,6 +153,11 @@ export function initNativeShell(callbacks: NativeShellCallbacks): () => void {
 
   return () => {
     disposed = true;
+    document.removeEventListener('focusin', handleFocusIn);
+    if (typeof document !== 'undefined') {
+      document.documentElement.classList.remove('native-app');
+      document.body.classList.remove('keyboard-open');
+    }
     for (const h of handles) {
       void h.remove();
     }

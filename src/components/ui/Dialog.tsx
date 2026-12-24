@@ -9,15 +9,13 @@ export interface DialogProps {
 }
 
 export function Dialog({ isOpen, onClose, children }: DialogProps) {
-  // Prevent background scrolling when modal is open
+  // Prevent background scrolling when modal is open without clobbering existing overflow rules
   useEffect(() => {
-    if (isOpen) {
-      document.body.style.overflow = "hidden";
-    } else {
-      document.body.style.overflow = "unset";
-    }
+    if (!isOpen) return;
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
     return () => {
-      document.body.style.overflow = "unset";
+      document.body.style.overflow = prevOverflow;
     };
   }, [isOpen]);
 
@@ -43,7 +41,10 @@ export function Dialog({ isOpen, onClose, children }: DialogProps) {
         onClick={onClose}
       />
       {/* Content Container */}
-      <div className="relative z-50 w-full max-w-lg scale-100 rounded-xl border border-border bg-background p-4 sm:p-6 shadow-xl animate-fade-in duration-200 max-h-[88vh] overflow-y-auto">
+      <div
+        data-app-scroll-region="dialog"
+        className="relative z-50 w-full max-w-lg scale-100 rounded-xl border border-border bg-background p-4 sm:p-6 shadow-xl animate-fade-in duration-200 max-h-[88dvh] overflow-y-auto overscroll-y-contain"
+      >
         <button
           onClick={onClose}
           className="absolute right-4 top-4 rounded-md p-1 opacity-70 hover:opacity-100 hover:bg-accent transition-all"

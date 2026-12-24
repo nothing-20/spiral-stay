@@ -15,7 +15,7 @@ export const ProtectedRoute: React.FC<ProtectedRouteProps> = ({ allowedRoles }) 
 
   if (loading || profileLoading) {
     return (
-      <div className="h-screen w-screen flex flex-col items-center justify-center bg-background space-y-4">
+      <div className="app-viewport-shell w-full flex flex-col items-center justify-center bg-background space-y-4">
         <Loader2 className="h-8 w-8 animate-spin text-primary" />
         <span className="font-display font-medium text-sm text-muted-foreground animate-pulse">
           Resolving Role & Access Scopes...
@@ -26,7 +26,7 @@ export const ProtectedRoute: React.FC<ProtectedRouteProps> = ({ allowedRoles }) 
 
   if (authError) {
     return (
-      <div className="h-screen w-screen flex flex-col items-center justify-center bg-background p-6 text-center space-y-4">
+      <div className="app-viewport-shell w-full flex flex-col items-center justify-center bg-background p-6 text-center space-y-4">
         <div className="p-3 bg-destructive/10 text-destructive rounded-full">
           <AlertCircle className="h-8 w-8" />
         </div>

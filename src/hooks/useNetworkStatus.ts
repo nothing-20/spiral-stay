@@ -38,26 +38,30 @@ export function useNetworkStatus(): NetworkStatus {
     window.addEventListener("offline", handleOffline);
     window.addEventListener("hostelos_sync_status", syncListener);
 
-    let networkHandlePromise: Promise<{ remove: () => Promise<void> }> | null = null;
+    let disposed = false;
+    let networkHandlePromise: Promise<{ remove: () => Promise<void> } | null> | null = null;
     if (Capacitor.isNativePlatform()) {
       void Network.getStatus()
         .then((status) => {
+          if (disposed) return;
           setIsOnline(status.connected);
           syncListener();
         })
-        .catch(() => {});
+        .catch(() => undefined);
       networkHandlePromise = Network.addListener("networkStatusChange", (status) => {
+        if (disposed) return;
         setIsOnline(status.connected);
         syncListener();
-      });
+      }).catch(() => null);
     }
 
     return () => {
+      disposed = true;
       window.removeEventListener("online", handleOnline);
       window.removeEventListener("offline", handleOffline);
       window.removeEventListener("hostelos_sync_status", syncListener);
       if (networkHandlePromise) {
-        void networkHandlePromise.then((h) => h.remove()).catch(() => {});
+        void networkHandlePromise.then((h) => h?.remove()).catch(() => undefined);
       }
     };
   }, []);

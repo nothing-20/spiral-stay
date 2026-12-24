@@ -20,17 +20,15 @@ export const BottomSheet: React.FC<BottomSheetProps> = ({
   description,
   children,
   footer,
-  maxHeight = "max-h-[88vh]",
+  maxHeight = "max-h-[88dvh]",
   className,
 }) => {
   useEffect(() => {
-    if (isOpen) {
-      document.body.style.overflow = "hidden";
-    } else {
-      document.body.style.overflow = "unset";
-    }
+    if (!isOpen) return;
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
     return () => {
-      document.body.style.overflow = "unset";
+      document.body.style.overflow = prevOverflow;
     };
   }, [isOpen]);
 
@@ -90,8 +88,11 @@ export const BottomSheet: React.FC<BottomSheetProps> = ({
           </button>
         </div>
 
-        {/* Body Content (Scrollable) */}
-        <div className="flex-1 overflow-y-auto px-4 sm:px-5 py-3.5 sm:py-4 space-y-4">
+        {/* Body Content (Independently Scrollable) */}
+        <div
+          data-app-scroll-region="bottom-sheet"
+          className="flex-1 min-h-0 overflow-y-auto overscroll-y-contain px-4 sm:px-5 py-3.5 sm:py-4 space-y-4"
+        >
           {children}
         </div>
 
