@@ -30,9 +30,28 @@ test("Phase Mobile 1: Android & iOS native projects exist with required permissi
   assert.ok(manifest.includes("android.permission.POST_NOTIFICATIONS"));
   assert.ok(manifest.includes("android.permission.ACCESS_NETWORK_STATE"));
   assert.ok(manifest.includes('android:windowSoftInputMode="adjustResize"'));
+  assert.ok(manifest.includes("com.google.firebase.messaging.default_notification_channel_id"));
+  assert.ok(manifest.includes('android:value="spiral_stay_alerts"'));
+  assert.ok(manifest.includes("com.google.firebase.messaging.default_notification_icon"));
+
+  const rootGradle = readFileSync(path.join(rootDir, "android", "build.gradle"), "utf8");
+  assert.ok(rootGradle.includes("com.google.gms:google-services"));
 
   const gradle = readFileSync(appBuildGradlePath, "utf8");
   assert.ok(gradle.includes('applicationId "in.spiralworld.spiralstay"'));
+  assert.ok(gradle.includes("com.google.gms.google-services"));
+
+  const fnIndex = readFileSync(path.join(rootDir, "functions", "src", "index.ts"), "utf8");
+  assert.ok(fnIndex.includes('"https://localhost"'));
+  assert.ok(fnIndex.includes('"capacitor://localhost"'));
+
+  const winGuidePath = path.join(rootDir, "docs", "ANDROID_FIREBASE_WINDOWS_GUIDE.md");
+  assert.equal(existsSync(winGuidePath), true);
+  const winGuide = readFileSync(winGuidePath, "utf8");
+  assert.ok(winGuide.includes("google-services.json"));
+  assert.ok(winGuide.includes("SHA-256"));
+  assert.ok(winGuide.includes("Play Integrity"));
+  assert.ok(winGuide.includes("adb"));
 
   const plist = readFileSync(plistPath, "utf8");
   assert.ok(plist.includes("NSCameraUsageDescription"));

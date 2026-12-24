@@ -150,6 +150,18 @@ export function evaluateProductionReadiness(rootDir = process.cwd()) {
   }
   items.push({ id: "functions-env", label: "Functions runtime .env.hostel-os1", ok: fnEnvOk, blocking: false, detail: fnEnvDetail });
 
+  // 8. Android native Firebase Messaging config (local-only, gitignored)
+  const androidGoogleServicesOk = existsSync(join(rootDir, "android/app/google-services.json"));
+  items.push({
+    id: "android-google-services",
+    label: "Android google-services.json config",
+    ok: androidGoogleServicesOk,
+    blocking: false,
+    detail: androidGoogleServicesOk
+      ? "android/app/google-services.json present (gitignored) for native FCM initialization"
+      : "Download google-services.json for in.spiralworld.spiralstay from hostel-os1 Console -> android/app/google-services.json before native push builds",
+  });
+
   const ok = items.filter((i) => i.blocking).every((i) => i.ok);
   const strictOk = items.every((i) => i.ok);
   return { ok, strictOk, items };
