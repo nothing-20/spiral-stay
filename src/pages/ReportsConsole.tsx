@@ -183,7 +183,7 @@ export const ReportsConsole: React.FC = () => {
             <select
               value={selectedPropertyId}
               onChange={(e) => setSelectedPropertyId(e.target.value)}
-              className="h-9 px-3 rounded-lg border border-border bg-background text-xs font-medium min-w-[190px]"
+              className="h-9 px-3 rounded-lg border border-border bg-background text-xs font-medium w-full sm:w-auto sm:min-w-[190px]"
             >
               <option value="ALL">All Authorized Properties ({report.properties.length})</option>
               {report.properties.map((p) => (
@@ -349,8 +349,24 @@ export const ReportsConsole: React.FC = () => {
           <CardHeader>
             <CardTitle className="text-sm">Multi-Property Performance Comparison</CardTitle>
           </CardHeader>
-          <CardContent className="p-0 overflow-x-auto">
-            <Table>
+          <CardContent className="p-0">
+            <div className="md:hidden p-3 space-y-2.5">
+              {report.propertyComparisons.map((row) => (
+                <div key={row.propertyId} className="p-3 rounded-xl border border-border/60 bg-background space-y-1.5 text-xs">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-bold truncate">{row.propertyName}</span>
+                    <span className="font-mono font-bold text-primary shrink-0">{row.occupancyPct}% occ</span>
+                  </div>
+                  <div className="flex items-center justify-between text-[11px] text-muted-foreground">
+                    <span>Rev: <strong className="text-emerald-600 font-mono">₹{row.revenueCollected.toLocaleString()}</strong></span>
+                    <span>Exp: <strong className="text-rose-600 font-mono">₹{row.expenses.toLocaleString()}</strong></span>
+                    <span>Coll: <strong className="font-mono">{row.collectionPerformancePct}%</strong></span>
+                  </div>
+                </div>
+              ))}
+            </div>
+            <div className="hidden md:block overflow-x-auto">
+              <Table>
               <TableHeader>
                 <TableRow>
                   <TableHead>Property</TableHead>
@@ -380,8 +396,9 @@ export const ReportsConsole: React.FC = () => {
                     </TableCell>
                   </TableRow>
                 ))}
-              </TableBody>
-            </Table>
+                </TableBody>
+              </Table>
+            </div>
           </CardContent>
         </Card>
 
@@ -409,7 +426,22 @@ export const ReportsConsole: React.FC = () => {
           {report.overdueLedgers.length === 0 ? (
             <p className="text-xs text-muted-foreground p-4">All active resident ledgers are settled.</p>
           ) : (
-            <Table>
+            <>
+              <div className="md:hidden p-3 space-y-2">
+                {report.overdueLedgers.map((l) => (
+                  <div key={l.id} className="p-3 rounded-xl border border-border/60 bg-background flex items-center justify-between gap-2 text-xs">
+                    <div className="min-w-0">
+                      <div className="font-semibold truncate">{l.studentName}</div>
+                      <div className="font-mono text-[10px] text-muted-foreground">{l.id}</div>
+                    </div>
+                    <span className="font-mono font-bold text-rose-600 shrink-0">
+                      ₹{l.currentBalance.toLocaleString()}
+                    </span>
+                  </div>
+                ))}
+              </div>
+              <div className="hidden md:block overflow-x-auto">
+                <Table>
               <TableHeader>
                 <TableRow>
                   <TableHead>Resident</TableHead>
@@ -427,8 +459,10 @@ export const ReportsConsole: React.FC = () => {
                     </TableCell>
                   </TableRow>
                 ))}
-              </TableBody>
-            </Table>
+                </TableBody>
+              </Table>
+              </div>
+            </>
           )}
         </CardContent>
       </Card>

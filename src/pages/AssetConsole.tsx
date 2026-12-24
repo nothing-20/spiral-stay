@@ -188,8 +188,70 @@ export const AssetConsole: React.FC = () => {
           {filtered.length === 0 ? (
             <EmptyState icon={Package} title="No Facility Assets" description="Add beds, ACs, fans, and furniture." />
           ) : (
-            <div className="overflow-x-auto">
-              <Table>
+            <>
+              {/* Mobile Asset Cards (<md) */}
+              <div className="md:hidden space-y-2.5">
+                {filtered.map((a) => (
+                  <div key={a.id} className="p-3 rounded-xl border border-border/70 bg-background space-y-2.5">
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0">
+                        <div className="font-semibold text-sm truncate">{a.name}</div>
+                        <div className="text-[11px] text-muted-foreground">
+                          {a.assetCode} · {a.category} · Qty {a.quantity}
+                        </div>
+                      </div>
+                      <span className="font-mono font-bold text-xs shrink-0">₹{a.purchaseCost.toLocaleString()}</span>
+                    </div>
+                    <div className="grid grid-cols-2 gap-2 text-xs">
+                      <select
+                        aria-label={`Assign room for ${a.name}`}
+                        value={a.roomId || ""}
+                        onChange={(e) =>
+                          void assetService
+                            .updateAssetConditionOrRoom({
+                              assetId: a.id,
+                              roomId: e.target.value || null,
+                              actorName,
+                            })
+                            .then(reload)
+                        }
+                        className="h-9 rounded-lg border border-input bg-background px-2 text-xs"
+                      >
+                        <option value="">Common Store</option>
+                        {rooms.map((r) => (
+                          <option key={r.id} value={r.id}>
+                            Room {r.roomNumber}
+                          </option>
+                        ))}
+                      </select>
+                      <select
+                        aria-label={`Condition for ${a.name}`}
+                        value={a.condition}
+                        onChange={(e) =>
+                          void assetService
+                            .updateAssetConditionOrRoom({
+                              assetId: a.id,
+                              condition: e.target.value as AssetCondition,
+                              actorName,
+                            })
+                            .then(reload)
+                        }
+                        className="h-9 rounded-lg border border-input bg-background px-2 text-xs font-medium"
+                      >
+                        {CONDITIONS.map((c) => (
+                          <option key={c} value={c}>
+                            {c}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  </div>
+                ))}
+              </div>
+
+              {/* Desktop Table (md+) */}
+              <div className="hidden md:block overflow-x-auto">
+                <Table>
                 <TableHeader>
                   <TableRow>
                     <TableHead>Asset</TableHead>
@@ -260,7 +322,8 @@ export const AssetConsole: React.FC = () => {
                   ))}
                 </TableBody>
               </Table>
-            </div>
+              </div>
+            </>
           )}
         </Card>
       ) : (
@@ -344,7 +407,7 @@ export const AssetConsole: React.FC = () => {
               </select>
             </div>
           </div>
-          <div className="grid grid-cols-3 gap-3">
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
             <div>
               <Label htmlFor="ast-qty">Qty</Label>
               <Input id="ast-qty" type="number" min={1} value={quantity} onChange={(e) => setQuantity(Number(e.target.value))} />

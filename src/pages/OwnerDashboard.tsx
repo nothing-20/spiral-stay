@@ -632,11 +632,11 @@ export const OwnerDashboard: React.FC = () => {
                   <span className="text-muted-foreground">Pending Rent Balance:</span>
                   <span className="font-bold font-mono text-rose-600">₹{ownerAnalytics.outstandingRent.toLocaleString()}</span>
                 </div>
-                <div className="grid grid-cols-3 gap-2 pt-1">
+                <div className="grid grid-cols-3 gap-1.5 sm:gap-2 pt-1">
                   <Button
                     size="sm"
                     onClick={() => setDrillDownType("pending-rent")}
-                    className="w-full text-xs font-semibold h-9"
+                    className="w-full px-2 text-[11px] sm:text-xs font-semibold h-9 truncate"
                     variant="outline"
                   >
                     Dues ({financialStats.overdueResidents.length})
@@ -644,7 +644,7 @@ export const OwnerDashboard: React.FC = () => {
                   <Button
                     size="sm"
                     onClick={() => navigate("/dashboard/owner/rent-collection")}
-                    className="w-full text-xs font-semibold h-9"
+                    className="w-full px-2 text-[11px] sm:text-xs font-semibold h-9 truncate"
                     variant="outline"
                   >
                     Smart Links
@@ -652,7 +652,7 @@ export const OwnerDashboard: React.FC = () => {
                   <Button
                     size="sm"
                     onClick={() => navigate("/dashboard/owner/reports")}
-                    className="w-full text-xs font-semibold h-9"
+                    className="w-full px-2 text-[11px] sm:text-xs font-semibold h-9 truncate"
                     variant="outline"
                   >
                     Full Reports
@@ -957,7 +957,7 @@ export const OwnerDashboard: React.FC = () => {
           {/* Payment Mode Presets */}
           <div>
             <Label className="text-xs font-semibold mb-1.5 block">Payment Mode</Label>
-            <div className="grid grid-cols-4 gap-2">
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
               {["UPI", "Cash", "Card", "Bank"].map(mode => (
                 <button
                   key={mode}

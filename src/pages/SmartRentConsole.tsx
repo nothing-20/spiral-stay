@@ -1332,7 +1332,112 @@ export const SmartRentConsole: React.FC = () => {
             </span>
           </div>
 
-          <Card className="border-border/70">
+          {/* Mobile Bank Transfer Cards (<md) */}
+          <div className="md:hidden space-y-2.5">
+            {(() => {
+              const filteredTransfers = bankTransfers.filter((tr) => {
+                if (btrStatusFilter !== "all" && tr.status !== btrStatusFilter) return false;
+                if (btrSearch.trim()) {
+                  const q = btrSearch.trim().toLowerCase();
+                  return (
+                    tr.utrNumber.toLowerCase().includes(q) ||
+                    tr.studentName.toLowerCase().includes(q) ||
+                    (tr.bankName || "").toLowerCase().includes(q)
+                  );
+                }
+                return true;
+              });
+              if (filteredTransfers.length === 0) {
+                return (
+                  <Card className="p-6 text-center text-xs text-muted-foreground">
+                    No bank transfers match the current filter.
+                  </Card>
+                );
+              }
+              return filteredTransfers.map((tr) => (
+                <Card key={tr.id} className="p-3.5 border-border/70 space-y-2.5">
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <div className="font-semibold text-sm truncate">{tr.studentName}</div>
+                      <div className="text-[11px] font-mono text-muted-foreground truncate">
+                        UTR: {tr.utrNumber}
+                      </div>
+                    </div>
+                    <span className="font-mono font-bold text-sm shrink-0">
+                      ₹{tr.amount.toLocaleString()}
+                    </span>
+                  </div>
+                  <div className="flex items-center justify-between gap-2 text-[11px] text-muted-foreground">
+                    <span>
+                      {tr.transferDate} · {tr.billingPeriod}
+                    </span>
+                    <span
+                      className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                        tr.status === "Verified"
+                          ? "bg-emerald-500/15 text-emerald-700"
+                          : tr.status === "Rejected"
+                          ? "bg-rose-500/15 text-rose-700"
+                          : "bg-amber-500/15 text-amber-700"
+                      }`}
+                    >
+                      {tr.status === "PendingVerification" ? "Pending Verification" : tr.status}
+                    </span>
+                  </div>
+                  {(tr.status === "PendingVerification" || tr.status === "Verified") && (
+                    <div className="flex items-center justify-end gap-2 pt-1 border-t border-border/40">
+                      {tr.status === "PendingVerification" && (
+                        <>
+                          <Button
+                            size="sm"
+                            className="h-8 text-xs flex-1"
+                            onClick={() => void handleVerifyBankTransfer(tr.id)}
+                          >
+                            <CheckCircle2 className="h-3.5 w-3.5 mr-1" /> Verify
+                          </Button>
+                          <Button
+                            size="sm"
+                            variant="destructive"
+                            className="h-8 text-xs flex-1"
+                            onClick={() => void handleRejectBankTransfer(tr.id)}
+                          >
+                            Reject
+                          </Button>
+                        </>
+                      )}
+                      {tr.status === "Verified" && (
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          className="h-8 text-xs"
+                          onClick={() =>
+                            downloadPaymentReceiptPdf({
+                              receiptNumber: tr.receiptNumber || `BTR-${tr.id}`,
+                              receiptType: "Bank Transfer",
+                              hostelName: "Spiral Stay Hostel",
+                              tenantId: tr.studentId,
+                              tenantName: tr.studentName,
+                              amount: tr.amount,
+                              paymentMethod: "NEFT / IMPS Bank Transfer",
+                              transactionReference: tr.utrNumber,
+                              billingPeriod: tr.billingPeriod,
+                              paymentDate: tr.verifiedAt || tr.transferDate,
+                              verificationLabel: `Manually Verified by ${tr.verifiedBy || "Accounts Desk"}`,
+                              notes: tr.verificationNotes,
+                              breakdown: [{ label: tr.invoiceNumber || tr.billingPeriod, amount: tr.amount }],
+                            })
+                          }
+                        >
+                          <Download className="h-3.5 w-3.5 mr-1" /> Receipt PDF
+                        </Button>
+                      )}
+                    </div>
+                  )}
+                </Card>
+              ));
+            })()}
+          </div>
+
+          <Card className="hidden md:block border-border/70">
             <CardContent className="p-0 overflow-x-auto">
               <Table>
                 <TableHeader>

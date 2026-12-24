@@ -520,7 +520,7 @@ export const TenantPortal: React.FC = () => {
         </nav>
       </header>
 
-      <main className="flex-1 max-w-5xl w-full mx-auto px-4 py-5 space-y-5">
+      <main className="flex-1 max-w-5xl w-full mx-auto px-3 sm:px-4 py-4 sm:py-5 pb-8 space-y-4 sm:space-y-5 safe-area-inset-bottom">
         {toast && (
           <div
             className={`p-3 rounded-xl border text-xs sm:text-sm font-medium flex items-center gap-2 ${

@@ -28,7 +28,9 @@ import { AnnouncementsConsole } from "../pages/AnnouncementsConsole";
 import { VoiceAiComingSoon } from "../pages/VoiceAiComingSoon";
 import { TenantPortal } from "../pages/TenantPortal";
 import { LandingPage } from "../pages/LandingPage";
+import { MobileWelcome } from "../pages/MobileWelcome";
 import { LegalPage } from "../pages/LegalPages";
+import { isNativePlatform } from "../services/nativeMobileService";
 import { SuperAdminConsole } from "../pages/SuperAdminConsole";
 import { SupportConsole } from "../pages/SupportConsole";
 import { NotFoundPage, UnauthorizedPage } from "../pages/ErrorPage";
@@ -55,7 +57,7 @@ const RootRedirect = () => {
     return <Navigate to={getDashboardRoute(user.role)} replace />;
   }
 
-  return <LandingPage />;
+  return isNativePlatform() ? <MobileWelcome /> : <LandingPage />;
 };
 
 export const router = createBrowserRouter([
@@ -63,6 +65,10 @@ export const router = createBrowserRouter([
   {
     path: "/",
     element: <RootRedirect />,
+  },
+  {
+    path: "/about",
+    element: <LandingPage />,
   },
   {
     path: "/legal/privacy",

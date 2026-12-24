@@ -10,9 +10,10 @@ import { notificationService } from "../services/notificationService";
 import { InAppNotification } from "../types/operations";
 import { navigationItems } from "../constants/navigation";
 import { normalizeCanonicalRole } from "../types/user";
-import { getDashboardRoute } from "../utils/navigation";
+import { getDashboardRoute, getScreenTitle } from "../utils/navigation";
 import { cn } from "../utils/cn";
 import { Button } from "../components/ui/Button";
+import { Input } from "../components/ui/Input";
 import { Dropdown, DropdownTrigger, DropdownMenu, DropdownItem, DropdownSeparator } from "../components/ui/Dropdown";
 import { BottomSheet } from "../components/ui/BottomSheet";
 import { CommandPalette } from "../components/CommandPalette";
@@ -24,6 +25,7 @@ import {
   Monitor,
   ChevronLeft,
   ChevronRight,
+  ArrowLeft,
   LogOut,
   User,
   Loader2,
@@ -31,24 +33,16 @@ import {
   LayoutDashboard,
   Users,
   IndianRupee,
+  CreditCard,
   Utensils,
   MoreHorizontal,
-  BedDouble,
-  CheckSquare,
-  FileText,
-  Cpu,
-  Sparkles,
   Activity,
-  Settings,
+  BarChart3,
+  Wrench,
+  CheckSquare,
+  Megaphone,
   WifiOff,
   RefreshCw,
-  PlusCircle,
-  Wrench,
-  BarChart3,
-  PhoneCall,
-  Package,
-  Megaphone,
-  UserCheck,
 } from "lucide-react";
 
 export const DashboardLayout: React.FC = () => {
@@ -70,6 +64,7 @@ export const DashboardLayout: React.FC = () => {
   const isDesktop = useMediaQuery("(min-width: 1024px)");
   const [isSidebarOpen, setIsSidebarOpen] = useState(true);
   const [isMoreSheetOpen, setIsMoreSheetOpen] = useState(false);
+  const [moreSearchQuery, setMoreSearchQuery] = useState("");
 
   const handleLogout = async () => {
     try {
@@ -125,20 +120,135 @@ export const DashboardLayout: React.FC = () => {
   const activeProperty =
     orgProperties.find((p) => p.id === user.hostelId) || orgProperties[0];
   const homePath = getDashboardRoute(user?.role);
-  const residentsPath = "/dashboard/owner/residents";
-  const moneyPath = "/dashboard/owner/finance";
-  const kitchenPath = "/dashboard/operations/kitchen";
+  const currentPathname = location.pathname.replace(/\/+$/, "") || "/";
+  const isAtHomeScreen = currentPathname === homePath;
+  const activeScreenTitle = getScreenTitle(currentPathname);
 
-  // Check active mobile bottom nav items
-  const isHomeActive = location.pathname === "/dashboard/owner" || location.pathname === "/dashboard/operations";
-  const isResidentsActive = location.pathname.includes("/residents") || location.pathname.includes("/admission-wizard");
-  const isMoneyActive = location.pathname.includes("/finance");
-  const isKitchenActive = location.pathname.includes("/kitchen");
-  const isMoreActive = !isHomeActive && !isResidentsActive && !isMoneyActive && !isKitchenActive;
+  // Active navigation items strictly permitted for the user's role
+  const activeNavItems = navigationItems.filter((item) => item.roles.includes(user.role));
+  const allowedPaths = new Set(activeNavItems.map((item) => item.path));
 
-  // Active navigation items for desktop sidebar matching user role
-  const activeNavItems = navigationItems.filter(item => item.roles.includes(user.role));
-  const unreadCount = liveNotifications.filter(n => !n.readByUids.includes(user.uid)).length;
+  // Build role-aware bottom navigation tabs (Home, Residents, Payments, Operations/Kitchen, More)
+  const mobilePrimaryTabs: Array<{
+    key: string;
+    label: string;
+    path: string;
+    icon: typeof LayoutDashboard;
+    isActive: boolean;
+  }> = [
+    {
+      key: "home",
+      label: "Home",
+      path: homePath,
+      icon: LayoutDashboard,
+      isActive: currentPathname === homePath,
+    },
+  ];
+
+  if (allowedPaths.has("/dashboard/owner/residents") && homePath !== "/dashboard/owner/residents") {
+    mobilePrimaryTabs.push({
+      key: "residents",
+      label: "Residents",
+      path: "/dashboard/owner/residents",
+      icon: Users,
+      isActive:
+        currentPathname.includes("/residents") || currentPathname.includes("/admission-wizard"),
+    });
+  }
+
+  if (allowedPaths.has("/dashboard/owner/finance") && homePath !== "/dashboard/owner/finance") {
+    mobilePrimaryTabs.push({
+      key: "payments",
+      label: "Payments",
+      path: "/dashboard/owner/finance",
+      icon: IndianRupee,
+      isActive: currentPathname.includes("/finance"),
+    });
+  } else if (
+    homePath === "/dashboard/owner/finance" &&
+    allowedPaths.has("/dashboard/owner/rent-collection")
+  ) {
+    mobilePrimaryTabs.push({
+      key: "smart-rent",
+      label: "Smart Rent",
+      path: "/dashboard/owner/rent-collection",
+      icon: CreditCard,
+      isActive: currentPathname.includes("/rent-collection"),
+    });
+  }
+
+  if (allowedPaths.has("/dashboard/operations") && homePath !== "/dashboard/operations") {
+    mobilePrimaryTabs.push({
+      key: "ops",
+      label: "Operations",
+      path: "/dashboard/operations",
+      icon: Activity,
+      isActive: currentPathname === "/dashboard/operations",
+    });
+  } else if (
+    allowedPaths.has("/dashboard/operations/kitchen") &&
+    homePath !== "/dashboard/operations/kitchen" &&
+    mobilePrimaryTabs.length < 4
+  ) {
+    mobilePrimaryTabs.push({
+      key: "kitchen",
+      label: "Kitchen",
+      path: "/dashboard/operations/kitchen",
+      icon: Utensils,
+      isActive: currentPathname.includes("/kitchen"),
+    });
+  } else if (allowedPaths.has("/dashboard/owner/reports") && mobilePrimaryTabs.length < 4) {
+    mobilePrimaryTabs.push({
+      key: "reports",
+      label: "Reports",
+      path: "/dashboard/owner/reports",
+      icon: BarChart3,
+      isActive: currentPathname.includes("/reports"),
+    });
+  } else if (allowedPaths.has("/dashboard/operations/tasks") && mobilePrimaryTabs.length < 4) {
+    mobilePrimaryTabs.push({
+      key: "tasks",
+      label: "Tasks",
+      path: "/dashboard/operations/tasks",
+      icon: CheckSquare,
+      isActive: currentPathname.includes("/tasks"),
+    });
+  }
+
+  if (
+    mobilePrimaryTabs.length < 4 &&
+    allowedPaths.has("/dashboard/operations/maintenance") &&
+    homePath !== "/dashboard/operations/maintenance"
+  ) {
+    mobilePrimaryTabs.push({
+      key: "maintenance",
+      label: "Maintenance",
+      path: "/dashboard/operations/maintenance",
+      icon: Wrench,
+      isActive: currentPathname.includes("/maintenance"),
+    });
+  }
+  if (
+    mobilePrimaryTabs.length < 4 &&
+    allowedPaths.has("/dashboard/operations/notifications") &&
+    homePath !== "/dashboard/operations/notifications"
+  ) {
+    mobilePrimaryTabs.push({
+      key: "notices",
+      label: "Notices",
+      path: "/dashboard/operations/notifications",
+      icon: Megaphone,
+      isActive: currentPathname.includes("/notifications"),
+    });
+  }
+
+  const isMoreActive = !mobilePrimaryTabs.some((t) => t.isActive);
+  const filteredMoreItems = activeNavItems.filter((item) => {
+    if (!moreSearchQuery.trim()) return true;
+    const q = moreSearchQuery.trim().toLowerCase();
+    return item.title.toLowerCase().includes(q) || item.path.toLowerCase().includes(q);
+  });
+  const unreadCount = liveNotifications.filter((n) => !n.readByUids.includes(user.uid)).length;
 
   // Shared Desktop Sidebar Content
   const renderSidebarContent = () => (
@@ -153,8 +263,8 @@ export const DashboardLayout: React.FC = () => {
             </div>
             {isSidebarOpen && (
               <div className="flex flex-col">
-                <span className="font-display font-bold text-base leading-none tracking-tight">HostelOS</span>
-                <span className="text-[10px] text-muted-foreground font-medium mt-0.5">Mobile-First PG Manager</span>
+                <span className="font-display font-bold text-base leading-none tracking-tight">Spiral Stay</span>
+                <span className="text-[10px] text-muted-foreground font-medium mt-0.5">Hostel &amp; PG OS</span>
               </div>
             )}
           </div>
@@ -246,15 +356,41 @@ export const DashboardLayout: React.FC = () => {
       <div className="flex-1 flex flex-col h-full overflow-hidden relative">
         
         {/* Top Navbar Header */}
-        <header className="min-h-14 border-b border-border/80 flex items-center justify-between px-4 sm:px-6 bg-card/70 backdrop-blur-md select-none shrink-0 z-10 safe-area-inset-top">
-          <div className="flex items-center space-x-3">
-            {/* Mobile Brand Logo */}
+        <header className="min-h-14 border-b border-border/80 flex items-center justify-between gap-2 px-3 sm:px-6 bg-card/90 backdrop-blur-md select-none shrink-0 z-10 safe-area-inset-top">
+          <div className="flex items-center gap-2 sm:gap-3 min-w-0">
+            {/* Mobile Brand Logo / Contextual Back & Screen Title */}
             {!isDesktop && (
-              <div className="flex items-center space-x-2">
-                <div className="bg-primary text-primary-foreground p-1.5 rounded-lg shadow-sm">
-                  <Building2 className="h-4 w-4" />
+              <div className="flex items-center gap-2 min-w-0">
+                {!isAtHomeScreen ? (
+                  <button
+                    type="button"
+                    aria-label="Go back"
+                    onClick={() => {
+                      if (window.history.length > 1) {
+                        navigate(-1);
+                      } else {
+                        navigate(homePath);
+                      }
+                    }}
+                    className="h-8 w-8 rounded-xl border border-border/60 bg-background/70 flex items-center justify-center text-foreground hover:bg-muted shrink-0"
+                  >
+                    <ArrowLeft className="h-4 w-4" />
+                  </button>
+                ) : (
+                  <div className="bg-primary text-primary-foreground p-1.5 rounded-lg shadow-sm shrink-0">
+                    <Building2 className="h-4 w-4" />
+                  </div>
+                )}
+                <div className="min-w-0">
+                  <span className="font-display font-bold text-sm tracking-tight block leading-tight truncate">
+                    {isAtHomeScreen ? "Spiral Stay" : activeScreenTitle}
+                  </span>
+                  {activeProperty && (
+                    <span className="text-[10px] text-muted-foreground block leading-tight truncate max-w-[140px]">
+                      {activeProperty.name}
+                    </span>
+                  )}
                 </div>
-                <span className="font-display font-bold text-sm tracking-tight">HostelOS</span>
               </div>
             )}
             
@@ -302,23 +438,23 @@ export const DashboardLayout: React.FC = () => {
             )}
 
             {/* Network & Cloud Sync Resilience Status Pill */}
-            <div className="flex items-center">
+            <div className="flex items-center shrink-0">
               {!isOnline ? (
-                <div className="flex items-center space-x-1 px-2 py-0.5 rounded-full bg-rose-500/10 text-rose-600 border border-rose-500/20 text-[10px] font-bold">
-                  <WifiOff className="h-3 w-3" />
-                  <span>Offline (Cached)</span>
+                <div className="flex items-center gap-1 px-1.5 sm:px-2 py-0.5 rounded-full bg-rose-500/10 text-rose-600 border border-rose-500/20 text-[10px] font-bold">
+                  <WifiOff className="h-3 w-3 shrink-0" />
+                  <span>Offline</span>
                 </div>
               ) : syncState === "error" ? (
                 <div
                   title={lastError || "Cloud synchronization error"}
-                  className="flex items-center space-x-1 px-2 py-0.5 rounded-full bg-rose-500/10 text-rose-600 border border-rose-500/20 text-[10px] font-bold"
+                  className="flex items-center gap-1 px-1.5 sm:px-2 py-0.5 rounded-full bg-rose-500/10 text-rose-600 border border-rose-500/20 text-[10px] font-bold"
                 >
                   <span>Sync Error</span>
                 </div>
               ) : isSyncing ? (
-                <div className="flex items-center space-x-1 px-2 py-0.5 rounded-full bg-amber-500/10 text-amber-600 border border-amber-500/20 text-[10px] font-bold animate-pulse">
-                  <RefreshCw className="h-3 w-3 animate-spin" />
-                  <span>{pendingWrites > 0 ? `Syncing (${pendingWrites})` : "Syncing"}</span>
+                <div className="flex items-center gap-1 px-1.5 sm:px-2 py-0.5 rounded-full bg-amber-500/10 text-amber-600 border border-amber-500/20 text-[10px] font-bold animate-pulse">
+                  <RefreshCw className="h-3 w-3 animate-spin shrink-0" />
+                  <span>{pendingWrites > 0 ? `(${pendingWrites})` : "Syncing"}</span>
                 </div>
               ) : (
                 <div className="hidden sm:flex items-center space-x-1 px-2 py-0.5 rounded-full bg-emerald-500/10 text-emerald-600 border border-emerald-500/20 text-[10px] font-semibold">
@@ -346,12 +482,17 @@ export const DashboardLayout: React.FC = () => {
           </div>
 
           {/* Quick Actions Bar */}
-          <div className="flex items-center space-x-2">
+          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
             
             {/* Theme Trigger */}
             <Dropdown>
               <DropdownTrigger asChild>
-                <Button variant="ghost" size="icon" className="h-8 w-8 rounded-full border border-border/40">
+                <Button
+                  variant="ghost"
+                  size="icon"
+                  aria-label="Toggle theme"
+                  className="h-8 w-8 rounded-full border border-border/40"
+                >
                   {theme === "dark" ? (
                     <Moon className="h-3.5 w-3.5 text-indigo-400" />
                   ) : theme === "light" ? (
@@ -377,14 +518,22 @@ export const DashboardLayout: React.FC = () => {
             {/* Live Notifications */}
             <Dropdown>
               <DropdownTrigger asChild>
-                <Button variant="ghost" size="icon" className="h-8 w-8 rounded-full border border-border/40 relative">
+                <Button
+                  variant="ghost"
+                  size="icon"
+                  aria-label="Open notifications"
+                  className="h-8 w-8 rounded-full border border-border/40 relative"
+                >
                   <Bell className="h-3.5 w-3.5" />
                   {unreadCount > 0 && (
                     <span className="absolute top-0.5 right-0.5 h-2 w-2 rounded-full bg-rose-500 ring-2 ring-card animate-pulse" />
                   )}
                 </Button>
               </DropdownTrigger>
-              <DropdownMenu align="right" className="w-80 p-0 overflow-hidden shadow-2xl">
+              <DropdownMenu
+                align="right"
+                className="fixed inset-x-3 top-[calc(3.5rem+env(safe-area-inset-top,0px))] w-auto max-w-none sm:inset-x-auto sm:top-auto sm:absolute sm:right-0 sm:mt-2 sm:w-80 p-0 overflow-hidden shadow-2xl"
+              >
                 <div className="flex items-center justify-between p-4 border-b border-border/60">
                   <span className="font-display font-semibold text-sm">Hostel Notifications</span>
                   {unreadCount > 0 && (
@@ -441,14 +590,14 @@ export const DashboardLayout: React.FC = () => {
             {/* Profile Dropdown */}
             <Dropdown>
               <DropdownTrigger asChild>
-                <Button variant="ghost" className="h-8 pl-1.5 pr-2.5 rounded-full border border-border/40 flex items-center space-x-1.5">
+                <Button variant="ghost" className="h-8 pl-1.5 pr-1.5 sm:pr-2.5 rounded-full border border-border/40 flex items-center space-x-1.5">
                   <div className="h-5 w-5 rounded-full bg-primary flex items-center justify-center font-display font-bold text-[10px] text-primary-foreground uppercase">
                     {user.email.substring(0, 2)}
                   </div>
                   <span className="text-xs font-semibold hidden sm:inline-block max-w-[80px] truncate">{user.displayName || 'Operator'}</span>
                 </Button>
               </DropdownTrigger>
-              <DropdownMenu align="right" className="w-56 p-1">
+              <DropdownMenu align="right" className="w-[min(14rem,calc(100vw-1rem))] p-1">
                 <div className="px-3 py-2 text-xs border-b border-border/40">
                   <span className="font-semibold text-foreground block truncate">{user.displayName || 'System User'}</span>
                   <span className="text-muted-foreground block truncate mt-0.5 text-[11px]">{user.email}</span>
@@ -475,8 +624,33 @@ export const DashboardLayout: React.FC = () => {
           </div>
         </header>
 
+        {/* Mobile Compact Property Switcher Strip (when multi-property on <lg) */}
+        {!isDesktop && orgProperties.length > 1 && (
+          <div className="md:hidden border-b border-border/60 bg-muted/40 px-3 py-1.5 flex items-center justify-between gap-2 shrink-0">
+            <span className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground shrink-0">
+              Active Property
+            </span>
+            <select
+              aria-label="Switch active property"
+              value={activeProperty?.id || ""}
+              onChange={(e) => {
+                if (e.target.value && e.target.value !== activeProperty?.id) {
+                  organisationService.switchActiveProperty(e.target.value, user, updateUser);
+                }
+              }}
+              className="flex-1 min-w-0 max-w-[220px] h-7 px-2 rounded-lg border border-border bg-background text-xs font-semibold truncate"
+            >
+              {orgProperties.map((prop) => (
+                <option key={prop.id} value={prop.id}>
+                  {prop.name}
+                </option>
+              ))}
+            </select>
+          </div>
+        )}
+
         {/* Main Work Area Container (Responsive Padding & Scroll) */}
-        <main className="flex-1 overflow-y-auto p-3.5 sm:p-6 lg:p-8 pb-24 lg:pb-8 bg-neutral-50/60 dark:bg-neutral-900/20">
+        <main className="flex-1 overflow-y-auto p-3 sm:p-6 lg:p-8 pb-[calc(5.25rem+env(safe-area-inset-bottom,0px))] lg:pb-8 bg-neutral-50/60 dark:bg-neutral-900/20">
           <div className="max-w-7xl mx-auto space-y-6 animate-fade-in">
             {hasPendingMigrationReview && isOwner && (
               <div className="rounded-xl border border-amber-500/30 bg-amber-500/10 px-4 py-3 text-xs flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
@@ -512,312 +686,132 @@ export const DashboardLayout: React.FC = () => {
           </div>
         </main>
 
-        {/* 5-ITEM PRIMARY MOBILE BOTTOM NAVIGATION BAR */}
+        {/* ROLE-AWARE PRIMARY MOBILE BOTTOM NAVIGATION BAR */}
         {!isDesktop && (
-          <nav className="fixed bottom-0 left-0 right-0 z-40 bg-card/95 backdrop-blur-lg border-t border-border/80 px-2 py-1.5 flex items-center justify-around shadow-2xl safe-area-inset-bottom">
-            
-            {/* 1. Home */}
-            <Link
-              to={homePath}
-              className={cn(
-                "flex flex-col items-center justify-center py-1 px-3 rounded-xl transition-all duration-150 touch-manipulation min-w-[56px] min-h-[48px]",
-                isHomeActive 
-                  ? "text-primary font-bold bg-primary/10" 
-                  : "text-muted-foreground hover:text-foreground active:scale-95"
-              )}
-            >
-              <LayoutDashboard className={cn("h-5 w-5", isHomeActive && "stroke-[2.5]")} />
-              <span className="text-[10px] mt-0.5">Home</span>
-            </Link>
+          <nav
+            aria-label="Mobile navigation"
+            className="fixed bottom-0 left-0 right-0 z-40 bg-card/95 backdrop-blur-lg border-t border-border/80 px-1.5 py-1.5 flex items-center justify-between gap-0.5 shadow-2xl safe-area-inset-bottom"
+          >
+            {mobilePrimaryTabs.map((tab) => {
+              const Icon = tab.icon;
+              return (
+                <Link
+                  key={tab.key}
+                  to={tab.path}
+                  className={cn(
+                    "flex-1 min-w-0 flex flex-col items-center justify-center py-1 px-1 rounded-xl transition-all duration-150 touch-manipulation min-h-[48px]",
+                    tab.isActive
+                      ? "text-primary font-bold bg-primary/10"
+                      : "text-muted-foreground hover:text-foreground active:scale-95"
+                  )}
+                >
+                  <Icon className={cn("h-5 w-5", tab.isActive && "stroke-[2.5]")} />
+                  <span className="text-[10px] mt-0.5 truncate max-w-full">{tab.label}</span>
+                </Link>
+              );
+            })}
 
-            {/* 2. Residents */}
-            <Link
-              to={residentsPath}
-              className={cn(
-                "flex flex-col items-center justify-center py-1 px-3 rounded-xl transition-all duration-150 touch-manipulation min-w-[56px] min-h-[48px]",
-                isResidentsActive 
-                  ? "text-primary font-bold bg-primary/10" 
-                  : "text-muted-foreground hover:text-foreground active:scale-95"
-              )}
-            >
-              <Users className={cn("h-5 w-5", isResidentsActive && "stroke-[2.5]")} />
-              <span className="text-[10px] mt-0.5">Residents</span>
-            </Link>
-
-            {/* 3. Money (Finance) */}
-            <Link
-              to={moneyPath}
-              className={cn(
-                "flex flex-col items-center justify-center py-1 px-3 rounded-xl transition-all duration-150 touch-manipulation min-w-[56px] min-h-[48px]",
-                isMoneyActive 
-                  ? "text-primary font-bold bg-primary/10" 
-                  : "text-muted-foreground hover:text-foreground active:scale-95"
-              )}
-            >
-              <IndianRupee className={cn("h-5 w-5", isMoneyActive && "stroke-[2.5]")} />
-              <span className="text-[10px] mt-0.5">Money</span>
-            </Link>
-
-            {/* 4. Kitchen */}
-            <Link
-              to={kitchenPath}
-              className={cn(
-                "flex flex-col items-center justify-center py-1 px-3 rounded-xl transition-all duration-150 touch-manipulation min-w-[56px] min-h-[48px]",
-                isKitchenActive 
-                  ? "text-primary font-bold bg-primary/10" 
-                  : "text-muted-foreground hover:text-foreground active:scale-95"
-              )}
-            >
-              <Utensils className={cn("h-5 w-5", isKitchenActive && "stroke-[2.5]")} />
-              <span className="text-[10px] mt-0.5">Kitchen</span>
-            </Link>
-
-            {/* 5. More Hub */}
+            {/* More Hub */}
             <button
-              onClick={() => setIsMoreSheetOpen(true)}
+              type="button"
+              onClick={() => {
+                setMoreSearchQuery("");
+                setIsMoreSheetOpen(true);
+              }}
               className={cn(
-                "flex flex-col items-center justify-center py-1 px-3 rounded-xl transition-all duration-150 touch-manipulation min-w-[56px] min-h-[48px] cursor-pointer",
-                isMoreActive 
-                  ? "text-primary font-bold bg-primary/10" 
+                "flex-1 min-w-0 flex flex-col items-center justify-center py-1 px-1 rounded-xl transition-all duration-150 touch-manipulation min-h-[48px] cursor-pointer",
+                isMoreActive
+                  ? "text-primary font-bold bg-primary/10"
                   : "text-muted-foreground hover:text-foreground active:scale-95"
               )}
             >
               <MoreHorizontal className={cn("h-5 w-5", isMoreActive && "stroke-[2.5]")} />
-              <span className="text-[10px] mt-0.5">More</span>
+              <span className="text-[10px] mt-0.5 truncate max-w-full">More</span>
             </button>
-
           </nav>
         )}
 
       </div>
 
-      {/* MOBILE "MORE" HUB BOTTOM SHEET */}
+      {/* SEARCHABLE, ROLE-FILTERED MOBILE "MORE" HUB BOTTOM SHEET */}
       <BottomSheet
         isOpen={isMoreSheetOpen}
         onClose={() => setIsMoreSheetOpen(false)}
-        title="HostelOS Management Hub"
-        description="Access rooms, workflows, automations, vault, and system settings"
+        title="Spiral Stay Navigation"
+        description={`Modules authorized for ${user.role}`}
       >
-        <div className="grid grid-cols-2 gap-3 py-1">
-          
-          {/* Tile 1: Rooms & Property */}
-          <Link
-            to="/dashboard/owner/rooms"
-            onClick={() => setIsMoreSheetOpen(false)}
-            className="flex flex-col items-start p-3.5 rounded-2xl bg-neutral-100/70 dark:bg-neutral-800/60 hover:bg-primary/10 border border-border/60 transition-all group"
-          >
-            <div className="p-2 rounded-xl bg-blue-500/10 text-blue-600 mb-2">
-              <BedDouble className="h-5 w-5" />
+        <div className="space-y-3">
+          {orgProperties.length > 0 && (
+            <div className="p-2.5 rounded-xl bg-muted/50 border border-border/60 flex items-center justify-between gap-2">
+              <span className="text-[11px] font-bold text-muted-foreground uppercase shrink-0">Property</span>
+              <select
+                aria-label="Mobile Property Switcher"
+                value={activeProperty?.id || ""}
+                onChange={(e) => {
+                  if (e.target.value && e.target.value !== activeProperty?.id) {
+                    organisationService.switchActiveProperty(e.target.value, user, updateUser);
+                  }
+                }}
+                className="flex-1 min-w-0 h-8 px-2 rounded-lg border border-border bg-background text-xs font-semibold truncate"
+              >
+                {orgProperties.map((prop) => (
+                  <option key={prop.id} value={prop.id}>
+                    {prop.name}
+                  </option>
+                ))}
+              </select>
             </div>
-            <span className="font-semibold text-xs text-foreground group-hover:text-primary">Rooms & Beds</span>
-            <span className="text-[10px] text-muted-foreground mt-0.5">Manage layouts & pricing</span>
-          </Link>
-
-          {/* Tile 2: Smart Rent & Links */}
-          <Link
-            to="/dashboard/owner/rent-collection"
-            onClick={() => setIsMoreSheetOpen(false)}
-            className="flex flex-col items-start p-3.5 rounded-2xl bg-neutral-100/70 dark:bg-neutral-800/60 hover:bg-primary/10 border border-border/60 transition-all group"
-          >
-            <div className="p-2 rounded-xl bg-emerald-500/10 text-emerald-600 mb-2">
-              <IndianRupee className="h-5 w-5" />
-            </div>
-            <span className="font-semibold text-xs text-foreground group-hover:text-primary">Smart Rent & Links</span>
-            <span className="text-[10px] text-muted-foreground mt-0.5">Invoices, UPI & pay links</span>
-          </Link>
-
-          {/* Tile 3: Admission Wizard */}
-          <Link
-            to="/dashboard/operations/admission-wizard"
-            onClick={() => setIsMoreSheetOpen(false)}
-            className="flex flex-col items-start p-3.5 rounded-2xl bg-neutral-100/70 dark:bg-neutral-800/60 hover:bg-primary/10 border border-border/60 transition-all group"
-          >
-            <div className="p-2 rounded-xl bg-emerald-500/10 text-emerald-600 mb-2">
-              <PlusCircle className="h-5 w-5" />
-            </div>
-            <span className="font-semibold text-xs text-foreground group-hover:text-primary">Add Resident</span>
-            <span className="text-[10px] text-muted-foreground mt-0.5">Step-by-step onboarding</span>
-          </Link>
-
-          {/* Tile 3: Workflows & SOPs */}
-          <Link
-            to="/dashboard/operations/workflows"
-            onClick={() => setIsMoreSheetOpen(false)}
-            className="flex flex-col items-start p-3.5 rounded-2xl bg-neutral-100/70 dark:bg-neutral-800/60 hover:bg-primary/10 border border-border/60 transition-all group"
-          >
-            <div className="p-2 rounded-xl bg-purple-500/10 text-purple-600 mb-2">
-              <CheckSquare className="h-5 w-5" />
-            </div>
-            <span className="font-semibold text-xs text-foreground group-hover:text-primary">Workflows & SOPs</span>
-            <span className="text-[10px] text-muted-foreground mt-0.5">Checklists & checkouts</span>
-          </Link>
-
-          {/* Tile 4: Document Vault */}
-          <Link
-            to="/dashboard/owner/documents"
-            onClick={() => setIsMoreSheetOpen(false)}
-            className="flex flex-col items-start p-3.5 rounded-2xl bg-neutral-100/70 dark:bg-neutral-800/60 hover:bg-primary/10 border border-border/60 transition-all group"
-          >
-            <div className="p-2 rounded-xl bg-amber-500/10 text-amber-600 mb-2">
-              <FileText className="h-5 w-5" />
-            </div>
-            <span className="font-semibold text-xs text-foreground group-hover:text-primary">Document Vault</span>
-            <span className="text-[10px] text-muted-foreground mt-0.5">Aadhaar & agreements</span>
-          </Link>
-
-          {/* Tile 5: Maintenance & Complaints */}
-          <Link
-            to="/dashboard/operations/maintenance"
-            onClick={() => setIsMoreSheetOpen(false)}
-            className="flex flex-col items-start p-3.5 rounded-2xl bg-neutral-100/70 dark:bg-neutral-800/60 hover:bg-primary/10 border border-border/60 transition-all group"
-          >
-            <div className="p-2 rounded-xl bg-rose-500/10 text-rose-600 mb-2">
-              <Wrench className="h-5 w-5" />
-            </div>
-            <span className="font-semibold text-xs text-foreground group-hover:text-primary">Maintenance</span>
-            <span className="text-[10px] text-muted-foreground mt-0.5">Tickets & SLA repairs</span>
-          </Link>
-
-          {/* Tile 6: Staff & Team */}
-          <Link
-            to="/dashboard/owner/staff"
-            onClick={() => setIsMoreSheetOpen(false)}
-            className="flex flex-col items-start p-3.5 rounded-2xl bg-neutral-100/70 dark:bg-neutral-800/60 hover:bg-primary/10 border border-border/60 transition-all group"
-          >
-            <div className="p-2 rounded-xl bg-teal-500/10 text-teal-600 mb-2">
-              <Users className="h-5 w-5" />
-            </div>
-            <span className="font-semibold text-xs text-foreground group-hover:text-primary">Staff & Team</span>
-            <span className="text-[10px] text-muted-foreground mt-0.5">Roster, shifts & access</span>
-          </Link>
-
-          {/* Tile 7: Reports (Owner Only) */}
-          {isOwner && (
-            <Link
-              to="/dashboard/owner/reports"
-              onClick={() => setIsMoreSheetOpen(false)}
-              className="flex flex-col items-start p-3.5 rounded-2xl bg-neutral-100/70 dark:bg-neutral-800/60 hover:bg-primary/10 border border-border/60 transition-all group"
-            >
-              <div className="p-2 rounded-xl bg-emerald-500/10 text-emerald-600 mb-2">
-                <BarChart3 className="h-5 w-5" />
-              </div>
-              <span className="font-semibold text-xs text-foreground group-hover:text-primary">Reports</span>
-              <span className="text-[10px] text-muted-foreground mt-0.5">Analytics, CSV & print</span>
-            </Link>
           )}
 
-          {/* Tile 8: Automation Engine (Owner Only) */}
-          {isOwner && (
-            <Link
-              to="/dashboard/owner/automations"
-              onClick={() => setIsMoreSheetOpen(false)}
-              className="flex flex-col items-start p-3.5 rounded-2xl bg-neutral-100/70 dark:bg-neutral-800/60 hover:bg-primary/10 border border-border/60 transition-all group"
-            >
-              <div className="p-2 rounded-xl bg-cyan-500/10 text-cyan-600 mb-2">
-                <Cpu className="h-5 w-5" />
-              </div>
-              <span className="font-semibold text-xs text-foreground group-hover:text-primary">Automations</span>
-              <span className="text-[10px] text-muted-foreground mt-0.5">Rent reminders & triggers</span>
-            </Link>
-          )}
+          <div className="relative">
+            <Search className="h-4 w-4 absolute left-3 top-2.5 text-muted-foreground" />
+            <Input
+              value={moreSearchQuery}
+              onChange={(e) => setMoreSearchQuery(e.target.value)}
+              placeholder="Search allowed modules..."
+              className="pl-9 h-9 text-xs"
+            />
+          </div>
 
-          {/* Tile 6: Digital Twin */}
-          <Link
-            to="/dashboard/owner/twin"
-            onClick={() => setIsMoreSheetOpen(false)}
-            className="flex flex-col items-start p-3.5 rounded-2xl bg-neutral-100/70 dark:bg-neutral-800/60 hover:bg-primary/10 border border-border/60 transition-all group"
-          >
-            <div className="p-2 rounded-xl bg-pink-500/10 text-pink-600 mb-2">
-              <Sparkles className="h-5 w-5" />
+          {filteredMoreItems.length === 0 ? (
+            <div className="p-4 text-center text-xs text-muted-foreground border rounded-xl">
+              No authorized modules match &ldquo;{moreSearchQuery}&rdquo;.
             </div>
-            <span className="font-semibold text-xs text-foreground group-hover:text-primary">Digital Twin</span>
-            <span className="text-[10px] text-muted-foreground mt-0.5">Interactive property map</span>
-          </Link>
-
-          {/* Tile 7: System Events (Owner Only) */}
-          {isOwner && (
-            <Link
-              to="/dashboard/owner/events"
-              onClick={() => setIsMoreSheetOpen(false)}
-              className="flex flex-col items-start p-3.5 rounded-2xl bg-neutral-100/70 dark:bg-neutral-800/60 hover:bg-primary/10 border border-border/60 transition-all group"
-            >
-              <div className="p-2 rounded-xl bg-indigo-500/10 text-indigo-600 mb-2">
-                <Activity className="h-5 w-5" />
-              </div>
-              <span className="font-semibold text-xs text-foreground group-hover:text-primary">Event Audit Log</span>
-              <span className="text-[10px] text-muted-foreground mt-0.5">Live operational stream</span>
-            </Link>
-          )}
-
-          {/* Tile 5b: Visitor Log */}
-          <Link
-            to="/dashboard/operations/visitors"
-            onClick={() => setIsMoreSheetOpen(false)}
-            className="flex flex-col items-start p-3.5 rounded-2xl bg-neutral-100/70 dark:bg-neutral-800/60 hover:bg-primary/10 border border-border/60 transition-all group"
-          >
-            <div className="p-2 rounded-xl bg-sky-500/10 text-sky-600 mb-2">
-              <UserCheck className="h-5 w-5" />
+          ) : (
+            <div className="grid grid-cols-2 gap-2.5 py-1">
+              {filteredMoreItems.map((item) => {
+                const Icon = item.icon;
+                const isItemActive = currentPathname === item.path;
+                return (
+                  <Link
+                    key={item.path}
+                    to={item.path}
+                    onClick={() => setIsMoreSheetOpen(false)}
+                    className={cn(
+                      "flex flex-col items-start p-3 rounded-2xl border transition-all group",
+                      isItemActive
+                        ? "bg-primary/10 border-primary/40"
+                        : "bg-neutral-100/70 dark:bg-neutral-800/60 hover:bg-primary/10 border-border/60"
+                    )}
+                  >
+                    <div className="w-full flex items-center justify-between gap-1 mb-2">
+                      <div className="p-2 rounded-xl bg-primary/10 text-primary">
+                        <Icon className="h-4 w-4" />
+                      </div>
+                      {item.badge && (
+                        <span className="text-[9px] font-bold uppercase px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-600">
+                          {item.badge}
+                        </span>
+                      )}
+                    </div>
+                    <span className="font-semibold text-xs text-foreground group-hover:text-primary leading-tight">
+                      {item.title}
+                    </span>
+                  </Link>
+                );
+              })}
             </div>
-            <span className="font-semibold text-xs text-foreground group-hover:text-primary">Visitor Log</span>
-            <span className="text-[10px] text-muted-foreground mt-0.5">Gate check-in & check-out</span>
-          </Link>
-
-          {/* Tile 5c: Facility Assets */}
-          <Link
-            to="/dashboard/owner/assets"
-            onClick={() => setIsMoreSheetOpen(false)}
-            className="flex flex-col items-start p-3.5 rounded-2xl bg-neutral-100/70 dark:bg-neutral-800/60 hover:bg-primary/10 border border-border/60 transition-all group"
-          >
-            <div className="p-2 rounded-xl bg-orange-500/10 text-orange-600 mb-2">
-              <Package className="h-5 w-5" />
-            </div>
-            <span className="font-semibold text-xs text-foreground group-hover:text-primary">Facility Assets</span>
-            <span className="text-[10px] text-muted-foreground mt-0.5">Furniture & appliance register</span>
-          </Link>
-
-          {/* Tile 5d: Notices & Alerts */}
-          <Link
-            to="/dashboard/operations/notifications"
-            onClick={() => setIsMoreSheetOpen(false)}
-            className="flex flex-col items-start p-3.5 rounded-2xl bg-neutral-100/70 dark:bg-neutral-800/60 hover:bg-primary/10 border border-border/60 transition-all group"
-          >
-            <div className="p-2 rounded-xl bg-violet-500/10 text-violet-600 mb-2">
-              <Megaphone className="h-5 w-5" />
-            </div>
-            <span className="font-semibold text-xs text-foreground group-hover:text-primary">Notices & Alerts</span>
-            <span className="text-[10px] text-muted-foreground mt-0.5">Announcements & feed</span>
-          </Link>
-
-          {/* Tile 8b: Spiral Voice AI (Coming Soon - Owner Only) */}
-          {isOwner && (
-            <Link
-              to="/dashboard/voice-ai"
-              onClick={() => setIsMoreSheetOpen(false)}
-              className="flex flex-col items-start p-3.5 rounded-2xl bg-neutral-100/70 dark:bg-neutral-800/60 hover:bg-primary/10 border border-border/60 transition-all group"
-            >
-              <div className="p-2 rounded-xl bg-amber-500/10 text-amber-600 mb-2">
-                <PhoneCall className="h-5 w-5" />
-              </div>
-              <span className="font-semibold text-xs text-foreground group-hover:text-primary">Spiral Voice AI</span>
-              <span className="text-[10px] text-amber-600 font-semibold mt-0.5">Coming Soon</span>
-            </Link>
           )}
-
-          {/* Tile 8: System Settings (Owner Only) */}
-          {isOwner && (
-            <Link
-              to="/dashboard/settings"
-              onClick={() => setIsMoreSheetOpen(false)}
-              className="flex flex-col items-start p-3.5 rounded-2xl bg-neutral-100/70 dark:bg-neutral-800/60 hover:bg-primary/10 border border-border/60 transition-all group"
-            >
-              <div className="p-2 rounded-xl bg-neutral-500/10 text-neutral-600 dark:text-neutral-400 mb-2">
-                <Settings className="h-5 w-5" />
-              </div>
-              <span className="font-semibold text-xs text-foreground group-hover:text-primary">System Settings</span>
-              <span className="text-[10px] text-muted-foreground mt-0.5">Configuration & roles</span>
-            </Link>
-          )}
-
         </div>
 
         {/* Bottom Actions inside Sheet */}

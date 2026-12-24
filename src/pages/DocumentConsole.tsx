@@ -474,7 +474,37 @@ export const DocumentConsole: React.FC = () => {
                 filteredDocs.length === 0 ? (
                   <div className="p-6"><EmptyState title="No documents found" description="Adjust filters or upload a new file." /></div>
                 ) : (
-                  <Table>
+                  <>
+                    <div className="md:hidden p-3 space-y-2.5">
+                      {filteredDocs.map((doc) => (
+                        <div
+                          key={doc.id}
+                          onClick={() => openPreview(doc)}
+                          className="p-3 rounded-xl border border-border/70 bg-card space-y-1.5 cursor-pointer"
+                        >
+                          <div className="flex items-start justify-between gap-2">
+                            <div className="font-semibold text-xs truncate">{doc.name}</div>
+                            <span
+                              className={`px-2 py-0.5 rounded text-[10px] font-bold border shrink-0 ${
+                                doc.verificationStatus === "Verified"
+                                  ? "bg-emerald-50 text-emerald-700"
+                                  : doc.verificationStatus === "Rejected"
+                                  ? "bg-rose-50 text-rose-700"
+                                  : "bg-amber-50 text-amber-700"
+                              }`}
+                            >
+                              {doc.verificationStatus}
+                            </span>
+                          </div>
+                          <div className="text-[11px] text-muted-foreground flex items-center justify-between gap-2">
+                            <span className="truncate">{doc.type} · {doc.entityName}</span>
+                            <span className="font-mono shrink-0">{doc.fileSize}</span>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                    <div className="hidden md:block">
+                      <Table>
                     <TableHeader>
                       <TableRow>
                         <TableHead>File Name</TableHead>
@@ -511,6 +541,8 @@ export const DocumentConsole: React.FC = () => {
                       ))}
                     </TableBody>
                   </Table>
+                    </div>
+                  </>
                 )
               )}
 
@@ -522,7 +554,38 @@ export const DocumentConsole: React.FC = () => {
             documents.filter(d => d.verificationStatus === "Pending").length === 0 ? (
               <div className="p-8 text-center text-xs text-muted-foreground">No documents currently pending verification audit checks.</div>
             ) : (
-              <Table>
+              <>
+                <div className="md:hidden p-3 space-y-2.5">
+                  {documents.filter(d => d.verificationStatus === "Pending").map((doc) => (
+                    <div key={doc.id} className="p-3 rounded-xl border border-border/70 bg-card space-y-2">
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="min-w-0">
+                          <div className="font-semibold text-xs truncate">{doc.name}</div>
+                          <div className="text-[11px] text-muted-foreground truncate">
+                            {doc.type} · {doc.entityType} ({doc.entityName})
+                          </div>
+                        </div>
+                        <span className="text-[11px] font-mono shrink-0">{doc.fileSize}</span>
+                      </div>
+                      {currentUser?.role === "owner" || currentUser?.role === "super_admin" ? (
+                        <div className="flex gap-2">
+                          <Button size="sm" className="h-8 flex-1 bg-emerald-600 hover:bg-emerald-700 text-white border-0 text-xs" onClick={() => openVerifyDialog(doc.id, "Verified")}>
+                            Approve
+                          </Button>
+                          <Button size="sm" variant="outline" className="h-8 flex-1 text-rose-600 text-xs" onClick={() => openVerifyDialog(doc.id, "Rejected")}>
+                            Reject
+                          </Button>
+                        </div>
+                      ) : (
+                        <span className="text-[11px] text-muted-foreground font-medium block">
+                          Owner Verification Required
+                        </span>
+                      )}
+                    </div>
+                  ))}
+                </div>
+                <div className="hidden md:block">
+                  <Table>
                 <TableHeader>
                   <TableRow>
                     <TableHead>Document Name</TableHead>
@@ -563,6 +626,8 @@ export const DocumentConsole: React.FC = () => {
                   ))}
                 </TableBody>
               </Table>
+                </div>
+              </>
             )
           )}
 
@@ -571,7 +636,22 @@ export const DocumentConsole: React.FC = () => {
             documentService.getExpiryAlerts().length === 0 ? (
               <div className="p-8 text-center text-xs text-muted-foreground">No compliance documents currently near expiration dates.</div>
             ) : (
-              <Table>
+              <>
+                <div className="md:hidden p-3 space-y-2.5">
+                  {documentService.getExpiryAlerts().map((doc) => (
+                    <div key={doc.id} className="p-3 rounded-xl border border-rose-500/30 bg-rose-50/20 space-y-2">
+                      <div className="flex items-start justify-between gap-2">
+                        <span className="font-semibold text-xs text-rose-700 truncate">{doc.name}</span>
+                        <span className="font-mono text-[11px] font-bold text-rose-600 shrink-0">{doc.expiryDate}</span>
+                      </div>
+                      <Button size="sm" variant="outline" className="h-8 w-full text-xs font-bold" onClick={() => openPreview(doc)}>
+                        Replace / Refill File
+                      </Button>
+                    </div>
+                  ))}
+                </div>
+                <div className="hidden md:block">
+                  <Table>
                 <TableHeader>
                   <TableRow>
                     <TableHead>File Name</TableHead>
@@ -592,15 +672,17 @@ export const DocumentConsole: React.FC = () => {
                       </TableCell>
                       <TableCell className="font-mono font-bold text-rose-600">{doc.expiryDate}</TableCell>
                       <TableCell className="font-mono text-muted-foreground">{doc.entityType} ({doc.entityName})</TableCell>
-                      <TableCell className="text-right">
-                        <Button size="sm" variant="outline" className="h-7 border-border/80 text-neutral-800 font-bold" onClick={() => openPreview(doc)}>
-                          Replace / Refill File
-                        </Button>
-                      </TableCell>
-                    </TableRow>
+                    <TableCell className="text-right">
+                      <Button size="sm" variant="outline" className="h-7 border-border/80 text-neutral-800 font-bold" onClick={() => openPreview(doc)}>
+                        Replace / Refill File
+                      </Button>
+                    </TableCell>
+                  </TableRow>
                   ))}
                 </TableBody>
               </Table>
+                </div>
+              </>
             )
           )}
 

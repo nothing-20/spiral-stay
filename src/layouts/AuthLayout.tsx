@@ -59,7 +59,7 @@ export const AuthLayout: React.FC = () => {
           <div className="bg-white/10 p-2 rounded-lg backdrop-blur-md border border-white/20">
             <Building2 className="h-6 w-6 text-white" />
           </div>
-          <span className="font-display font-bold text-xl tracking-tight">HostelOS</span>
+          <span className="font-display font-bold text-xl tracking-tight">Spiral Stay</span>
         </div>
 
         <div className="relative z-10 max-w-md">
@@ -78,14 +78,14 @@ export const AuthLayout: React.FC = () => {
       </div>
 
       {/* Right side: Login / Registration Form */}
-      <div className="w-full lg:w-1/2 flex items-center justify-center p-6 sm:p-12 relative overflow-hidden">
+      <div className="w-full lg:w-1/2 flex items-center justify-center p-4 sm:p-10 relative overflow-hidden">
         {/* Soft Ambient light background element */}
         <div className="absolute top-[80%] right-[80%] w-[50%] h-[50%] rounded-full bg-neutral-200/40 dark:bg-neutral-800/10 blur-[80px] pointer-events-none" />
         
         <div className="w-full max-w-md relative z-10">
-          <div className="flex items-center space-x-3 mb-8 lg:hidden justify-center">
-            <Building2 className="h-7 w-7 text-primary" />
-            <span className="font-display font-bold text-2xl tracking-tight">HostelOS</span>
+          <div className="flex items-center space-x-2.5 mb-5 sm:mb-8 lg:hidden justify-center">
+            <Building2 className="h-6 w-6 text-primary" />
+            <span className="font-display font-bold text-xl sm:text-2xl tracking-tight">Spiral Stay</span>
           </div>
           <Outlet />
         </div>

@@ -78,7 +78,7 @@ export function DropdownMenu({
   return (
     <div
       className={cn(
-        "absolute z-50 mt-2 w-56 origin-top-right rounded-lg border border-border bg-popover p-1 text-popover-foreground shadow-lg animate-fade-in focus:outline-none",
+        "absolute z-50 mt-2 w-56 max-w-[calc(100vw-1rem)] origin-top-right rounded-lg border border-border bg-popover p-1 text-popover-foreground shadow-lg animate-fade-in focus:outline-none",
         align === "right" ? "right-0" : "left-0",
         className
       )}
