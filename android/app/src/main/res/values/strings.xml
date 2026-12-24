@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">Spiral Stay</string>
+    <string name="title_activity_main">Spiral Stay</string>
+    <string name="package_name">in.spiralworld.spiralstay</string>
+    <string name="custom_url_scheme">in.spiralworld.spiralstay</string>
+</resources>

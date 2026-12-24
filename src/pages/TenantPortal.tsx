@@ -457,7 +457,7 @@ export const TenantPortal: React.FC = () => {
   return (
     <div className="min-h-screen bg-background text-foreground flex flex-col overflow-x-hidden">
       {/* Top Mobile-First Bar */}
-      <header className="sticky top-0 z-30 border-b border-border bg-card/95 backdrop-blur px-4 py-3">
+      <header className="sticky top-0 z-30 border-b border-border bg-card/95 backdrop-blur px-4 py-3 safe-area-inset-top">
         <div className="max-w-5xl mx-auto flex items-center justify-between gap-3">
           <div className="flex items-center gap-2.5 min-w-0">
             <div className="h-9 w-9 rounded-xl bg-primary text-primary-foreground flex items-center justify-center shrink-0 font-bold">

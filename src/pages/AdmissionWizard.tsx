@@ -9,6 +9,11 @@ import { documentService } from "../services/documentService";
 import { invoiceService } from "../services/invoiceService";
 import { staffService } from "../services/staffService";
 import { cloudSyncService } from "../services/cloudSyncService";
+import {
+  captureDocumentFile,
+  capturePhotoDataUrl,
+  isNativeCameraAvailable,
+} from "../services/nativeMediaService";
 import { useAuth } from "../hooks/useAuth";
 import { useToast } from "../hooks/useToast";
 import { Card, CardContent } from "../components/ui/Card";
@@ -161,6 +166,33 @@ export const AdmissionWizard: React.FC = () => {
   const clearPhoto = () => {
     stopCamera();
     setPhotoData(null);
+  };
+
+  const handleNativePhotoCapture = async () => {
+    try {
+      const dataUrl = await capturePhotoDataUrl();
+      stopCamera();
+      setPhotoData(dataUrl);
+      toast.success("Native photo captured successfully!");
+    } catch (err: unknown) {
+      toast.error(err instanceof Error ? err.message : "Camera capture was cancelled or denied.");
+    }
+  };
+
+  const handleNativeDocumentScan = async (target: "aadhaar" | "agreement") => {
+    try {
+      const file = await captureDocumentFile(target);
+      if (target === "aadhaar") {
+        setAadhaarFile(file);
+        setAadhaarUploaded(true);
+      } else {
+        setAgreementFile(file);
+        setAgreementUploaded(true);
+      }
+      toast.success(`${target === "aadhaar" ? "Aadhaar" : "Agreement"} scan captured (${file.name}).`);
+    } catch (err: unknown) {
+      toast.error(err instanceof Error ? err.message : "Document camera capture cancelled.");
+    }
   };
 
   useEffect(() => {
@@ -695,12 +727,22 @@ export const AdmissionWizard: React.FC = () => {
                             {cameraError}
                           </div>
                         )}
-                        <div className="flex items-center space-x-3 pt-1">
+                        <div className="flex flex-wrap justify-center gap-2 pt-1">
+                          {isNativeCameraAvailable() && (
+                            <Button
+                              size="sm"
+                              className="h-8 text-xs font-bold space-x-1.5"
+                              onClick={() => void handleNativePhotoCapture()}
+                            >
+                              <Camera className="h-4 w-4" />
+                              <span>Native Camera</span>
+                            </Button>
+                          )}
                           <Button size="sm" variant="outline" className="h-8 text-xs font-bold border-primary/40 text-primary hover:bg-primary/5 space-x-1.5" onClick={startCamera}>
                             <Camera className="h-4 w-4" />
                             <span>Open Web Camera</span>
                           </Button>
-                          <span className="text-[10px] text-muted-foreground font-bold">OR</span>
+                          <span className="text-[10px] text-muted-foreground font-bold self-center">OR</span>
                           <Button
                             size="sm"
                             variant="outline"
@@ -742,6 +784,17 @@ export const AdmissionWizard: React.FC = () => {
                         </span>
                       </div>
                       <div className="flex flex-wrap items-center gap-3">
+                        {isNativeCameraAvailable() && (
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="outline"
+                            className="h-8 text-xs"
+                            onClick={() => void handleNativeDocumentScan("aadhaar")}
+                          >
+                            <Camera className="h-3.5 w-3.5 mr-1.5" /> Scan via Camera
+                          </Button>
+                        )}
                         <input
                           type="file"
                           accept=".pdf,image/*"
@@ -772,6 +825,17 @@ export const AdmissionWizard: React.FC = () => {
                         </span>
                       </div>
                       <div className="flex flex-wrap items-center gap-3">
+                        {isNativeCameraAvailable() && (
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="outline"
+                            className="h-8 text-xs"
+                            onClick={() => void handleNativeDocumentScan("agreement")}
+                          >
+                            <Camera className="h-3.5 w-3.5 mr-1.5" /> Scan via Camera
+                          </Button>
+                        )}
                         <input
                           type="file"
                           accept=".pdf,image/*"

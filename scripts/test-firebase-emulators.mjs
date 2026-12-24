@@ -1970,6 +1970,48 @@ async function run() {
     })
   );
 
+  // Mobile Push Token Subcollection Security (users/{uid}/deviceTokens/{tokenId})
+  await setDoc(doc(ownerA.db, "users", ownerAUid, "deviceTokens", "tok_android_1"), {
+    id: "tok_android_1",
+    uid: ownerAUid,
+    token: "fcm_mock_token_1234567890_abcdef",
+    platform: "android",
+    hostelId: hostelA,
+    updatedAt: new Date().toISOString(),
+  });
+  const ownTokenSnap = await getDoc(doc(ownerA.db, "users", ownerAUid, "deviceTokens", "tok_android_1"));
+  assert(ownTokenSnap.exists(), "owner can read own deviceToken");
+
+  await expectDenied(
+    "other user cannot read ownerA deviceToken",
+    getDoc(doc(opsA.db, "users", ownerAUid, "deviceTokens", "tok_android_1"))
+  );
+  await expectDenied(
+    "other user cannot write ownerA deviceToken",
+    setDoc(doc(opsA.db, "users", ownerAUid, "deviceTokens", "tok_spoof"), {
+      uid: ownerAUid,
+      token: "fcm_spoof_token_1234567890",
+      platform: "android",
+    })
+  );
+  await expectDenied(
+    "spoofed uid rejected on own deviceToken path",
+    setDoc(doc(ownerA.db, "users", ownerAUid, "deviceTokens", "tok_bad_uid"), {
+      uid: "other-user-id",
+      token: "fcm_valid_length_1234567890",
+      platform: "android",
+    })
+  );
+  await expectDenied(
+    "invalid platform rejected on deviceToken",
+    setDoc(doc(ownerA.db, "users", ownerAUid, "deviceTokens", "tok_bad_plat"), {
+      uid: ownerAUid,
+      token: "fcm_valid_length_1234567890",
+      platform: "desktop_invalid",
+    })
+  );
+  await deleteDoc(doc(ownerA.db, "users", ownerAUid, "deviceTokens", "tok_android_1"));
+
   console.log("✔ Phase E/F SaaS governance, billing immutability, invite locks & support isolation verified");
   console.log("=== ALL FIREBASE EMULATOR SECURITY & SYNC CHECKS PASSED ===");
   process.exit(0);

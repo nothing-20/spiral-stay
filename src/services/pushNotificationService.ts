@@ -1,0 +1,182 @@
+import { type PluginListenerHandle } from '@capacitor/core';
+import { PushNotifications, type Token, type PushNotificationSchema, type ActionPerformed } from '@capacitor/push-notifications';
+import { deleteDoc, doc, serverTimestamp, setDoc } from 'firebase/firestore';
+import { db, isFirebaseConfigured } from '../firebase/config';
+import { getNativePlatform, isNativePlatform } from './nativeMobileService';
+import { monitoringService } from './monitoringService';
+
+const FCM_TOKEN_KEY = 'hostelos_fcm_token';
+const PUSH_PERMISSION_KEY = 'hostelos_push_permission';
+
+export interface PushStatusSummary {
+  supported: boolean;
+  platform: 'android' | 'ios' | 'web';
+  permission: 'granted' | 'denied' | 'prompt' | 'unsupported';
+  tokenRegistered: boolean;
+  tokenPreview?: string;
+}
+
+function hashTokenId(token: string): string {
+  // Deterministic non-cryptographic short key so long FCM/APNs tokens are valid Firestore doc IDs
+  let h1 = 0x811c9dc5;
+  for (let i = 0; i < token.length; i++) {
+    h1 ^= token.charCodeAt(i);
+    h1 = Math.imul(h1, 0x01000193);
+  }
+  return `tok_${(h1 >>> 0).toString(16)}`;
+}
+
+let activePushHandles: PluginListenerHandle[] = [];
+let activePushUid: string | null = null;
+
+export const pushNotificationService = {
+  async getStatus(): Promise<PushStatusSummary> {
+    const platform = getNativePlatform();
+    const cachedToken =
+      typeof localStorage !== 'undefined' ? localStorage.getItem(FCM_TOKEN_KEY) : null;
+
+    if (!isNativePlatform()) {
+      return {
+        supported: false,
+        platform,
+        permission: 'unsupported',
+        tokenRegistered: false,
+      };
+    }
+
+    try {
+      const perm = await PushNotifications.checkPermissions();
+      const normalized: PushStatusSummary['permission'] =
+        perm.receive === 'granted'
+          ? 'granted'
+          : perm.receive === 'denied'
+            ? 'denied'
+            : 'prompt';
+      return {
+        supported: true,
+        platform,
+        permission: normalized,
+        tokenRegistered: Boolean(cachedToken),
+        tokenPreview: cachedToken ? `${cachedToken.slice(0, 8)}...${cachedToken.slice(-4)}` : undefined,
+      };
+    } catch {
+      return {
+        supported: true,
+        platform,
+        permission: 'prompt',
+        tokenRegistered: Boolean(cachedToken),
+      };
+    }
+  },
+
+  async registerDeviceForUser(params: {
+    uid: string;
+    hostelId?: string;
+    organisationId?: string;
+    onForegroundAlert?: (title: string, body: string) => void;
+    onNotificationRoute?: (route: string) => void;
+  }): Promise<{ registered: boolean; permission: string }> {
+    if (!isNativePlatform() || !params.uid) {
+      return { registered: false, permission: 'unsupported' };
+    }
+
+    await pushNotificationService.cleanupListeners();
+    activePushUid = params.uid;
+
+    const currentPerm = await PushNotifications.checkPermissions();
+    let receiveStatus = currentPerm.receive;
+    if (receiveStatus === 'prompt' || receiveStatus === 'prompt-with-rationale') {
+      const requested = await PushNotifications.requestPermissions();
+      receiveStatus = requested.receive;
+    }
+
+    if (typeof localStorage !== 'undefined') {
+      localStorage.setItem(PUSH_PERMISSION_KEY, receiveStatus);
+    }
+
+    if (receiveStatus !== 'granted') {
+      return { registered: false, permission: receiveStatus };
+    }
+
+    const regHandle = await PushNotifications.addListener('registration', (token: Token) => {
+      if (!token.value || activePushUid !== params.uid) return;
+      if (typeof localStorage !== 'undefined') {
+        localStorage.setItem(FCM_TOKEN_KEY, token.value);
+      }
+      if (isFirebaseConfigured && db) {
+        const tokenDocId = hashTokenId(token.value);
+        void setDoc(
+          doc(db, 'users', params.uid, 'deviceTokens', tokenDocId),
+          {
+            id: tokenDocId,
+            uid: params.uid,
+            token: token.value,
+            platform: getNativePlatform(),
+            hostelId: params.hostelId || null,
+            organisationId: params.organisationId || null,
+            updatedAt: new Date().toISOString(),
+            cloudUpdatedAt: serverTimestamp(),
+          },
+          { merge: true }
+        ).catch((err) => {
+          monitoringService.captureException(err, 'push-token-persist');
+        });
+      }
+    });
+
+    const errHandle = await PushNotifications.addListener('registrationError', (error) => {
+      monitoringService.captureException(error.error || 'Push registration failed', 'push-register');
+    });
+
+    const recvHandle = await PushNotifications.addListener(
+      'pushNotificationReceived',
+      (notification: PushNotificationSchema) => {
+        if (typeof window !== 'undefined') {
+          window.dispatchEvent(new Event('hostelos_notifications_updated'));
+        }
+        const title = notification.title || 'Spiral Stay Update';
+        const body = notification.body || '';
+        params.onForegroundAlert?.(title, body);
+      }
+    );
+
+    const actionHandle = await PushNotifications.addListener(
+      'pushNotificationActionPerformed',
+      (action: ActionPerformed) => {
+        const route = action.notification?.data?.route;
+        if (
+          typeof route === 'string' &&
+          (route.startsWith('/dashboard') || route.startsWith('/tenant') || route.startsWith('/super-admin'))
+        ) {
+          params.onNotificationRoute?.(route);
+        }
+      }
+    );
+
+    activePushHandles = [regHandle, errHandle, recvHandle, actionHandle];
+    await PushNotifications.register();
+    return { registered: true, permission: receiveStatus };
+  },
+
+  async unregisterDeviceForUser(uid?: string | null): Promise<void> {
+    await pushNotificationService.cleanupListeners();
+    activePushUid = null;
+    const cachedToken =
+      typeof localStorage !== 'undefined' ? localStorage.getItem(FCM_TOKEN_KEY) : null;
+    if (uid && cachedToken && isFirebaseConfigured && db) {
+      const tokenDocId = hashTokenId(cachedToken);
+      await deleteDoc(doc(db, 'users', uid, 'deviceTokens', tokenDocId)).catch(() => undefined);
+    }
+    if (typeof localStorage !== 'undefined') {
+      localStorage.removeItem(FCM_TOKEN_KEY);
+      localStorage.removeItem(PUSH_PERMISSION_KEY);
+    }
+  },
+
+  async cleanupListeners(): Promise<void> {
+    for (const handle of activePushHandles) {
+      await handle.remove().catch(() => undefined);
+    }
+    activePushHandles = [];
+  },
+};
