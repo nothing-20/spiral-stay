@@ -399,7 +399,7 @@ export const AutomationConsole: React.FC = () => {
               <GitCommit className="h-4 w-4 text-primary" />
               <span>Define Condition block (Optional)</span>
             </span>
-            <div className="grid grid-cols-3 gap-3">
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
               <div className="space-y-1">
                 <Label htmlFor="cond-fld">Field Attribute</Label>
                 <select

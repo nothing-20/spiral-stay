@@ -344,7 +344,7 @@ export const AssetConsole: React.FC = () => {
               </select>
             </div>
           </div>
-          <div className="grid grid-cols-3 gap-3">
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
             <div>
               <Label htmlFor="ast-qty">Qty</Label>
               <Input id="ast-qty" type="number" min={1} value={quantity} onChange={(e) => setQuantity(Number(e.target.value))} />

@@ -103,3 +103,21 @@ test("Phase Mobile 1: firestore.rules enforces strict owner isolation & field bo
   const pushSvc = readFileSync(path.join(rootDir, "src", "services", "pushNotificationService.ts"), "utf8");
   assert.ok(pushSvc.includes("PushNotifications.unregister()"));
 });
+
+test("Phase Mobile UX: MainActivity enforces WindowInsets and Landing/Dashboard avoid header crowding", () => {
+  const mainActivity = readFileSync(
+    path.join(rootDir, "android", "app", "src", "main", "java", "in", "spiralworld", "spiralstay", "MainActivity.java"),
+    "utf8"
+  );
+  assert.ok(mainActivity.includes("ViewCompat.setOnApplyWindowInsetsListener"));
+  assert.ok(mainActivity.includes("WindowInsetsCompat.Type.systemBars()"));
+  assert.ok(mainActivity.includes("WindowInsetsCompat.Type.displayCutout()"));
+
+  const landing = readFileSync(path.join(rootDir, "src", "pages", "LandingPage.tsx"), "utf8");
+  assert.ok(landing.includes("safe-area-inset-top"));
+  assert.ok(landing.includes("Toggle navigation menu"));
+
+  const layout = readFileSync(path.join(rootDir, "src", "layouts", "DashboardLayout.tsx"), "utf8");
+  assert.ok(layout.includes("fixed inset-x-3"));
+  assert.ok(layout.includes("flex-1 min-w-0 flex flex-col items-center"));
+});

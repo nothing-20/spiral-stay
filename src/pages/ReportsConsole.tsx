@@ -183,7 +183,7 @@ export const ReportsConsole: React.FC = () => {
             <select
               value={selectedPropertyId}
               onChange={(e) => setSelectedPropertyId(e.target.value)}
-              className="h-9 px-3 rounded-lg border border-border bg-background text-xs font-medium min-w-[190px]"
+              className="h-9 px-3 rounded-lg border border-border bg-background text-xs font-medium w-full sm:w-auto sm:min-w-[190px]"
             >
               <option value="ALL">All Authorized Properties ({report.properties.length})</option>
               {report.properties.map((p) => (

@@ -234,16 +234,16 @@ export const Login: React.FC = () => {
         {showReset && (
           <form onSubmit={(e) => void handlePasswordReset(e)} className="mt-4 p-3 rounded-xl border border-border bg-muted/30 space-y-2">
             <Label htmlFor="reset-email" className="text-xs">Account Recovery Email</Label>
-            <div className="flex gap-2">
+            <div className="flex flex-col sm:flex-row gap-2">
               <Input
                 id="reset-email"
                 type="email"
                 value={resetEmail}
                 onChange={(e) => setResetEmail(e.target.value)}
                 placeholder="you@example.com"
-                className="h-8 text-xs"
+                className="h-9 text-xs"
               />
-              <Button type="submit" size="sm" variant="outline" className="h-8 text-xs shrink-0">
+              <Button type="submit" size="sm" variant="outline" className="h-9 text-xs shrink-0">
                 Send Reset Link
               </Button>
             </div>
