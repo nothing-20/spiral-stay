@@ -1,0 +1,78 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync, existsSync } from "node:fs";
+import path from "node:path";
+import capacitorConfig from "../capacitor.config";
+import { getNativePlatform, isNativePlatform, isRootExitRoute } from "../src/services/nativeMobileService";
+import { isNativeCameraAvailable } from "../src/services/nativeMediaService";
+import { pushNotificationService } from "../src/services/pushNotificationService";
+
+const rootDir = process.cwd();
+
+test("Phase Mobile 1: Capacitor config sets exact package ID, app name, and dist webDir", () => {
+  assert.equal(capacitorConfig.appId, "in.spiralworld.spiralstay");
+  assert.equal(capacitorConfig.appName, "Spiral Stay");
+  assert.equal(capacitorConfig.webDir, "dist");
+});
+
+test("Phase Mobile 1: Android & iOS native projects exist with required permissions", () => {
+  const manifestPath = path.join(rootDir, "android", "app", "src", "main", "AndroidManifest.xml");
+  const plistPath = path.join(rootDir, "ios", "App", "App", "Info.plist");
+  const appBuildGradlePath = path.join(rootDir, "android", "app", "build.gradle");
+
+  assert.equal(existsSync(manifestPath), true);
+  assert.equal(existsSync(plistPath), true);
+  assert.equal(existsSync(appBuildGradlePath), true);
+
+  const manifest = readFileSync(manifestPath, "utf8");
+  assert.ok(manifest.includes("android.permission.CAMERA"));
+  assert.ok(manifest.includes("android.permission.POST_NOTIFICATIONS"));
+  assert.ok(manifest.includes("android.permission.ACCESS_NETWORK_STATE"));
+  assert.ok(manifest.includes('android:windowSoftInputMode="adjustResize"'));
+
+  const gradle = readFileSync(appBuildGradlePath, "utf8");
+  assert.ok(gradle.includes('applicationId "in.spiralworld.spiralstay"'));
+
+  const plist = readFileSync(plistPath, "utf8");
+  assert.ok(plist.includes("NSCameraUsageDescription"));
+  assert.ok(plist.includes("NSPhotoLibraryUsageDescription"));
+  assert.ok(plist.includes("remote-notification"));
+});
+
+test("Phase Mobile 1: isRootExitRoute detects top-level screens vs nested routes", () => {
+  assert.equal(isRootExitRoute("/"), true);
+  assert.equal(isRootExitRoute("/login"), true);
+  assert.equal(isRootExitRoute("/dashboard/owner"), true);
+  assert.equal(isRootExitRoute("/dashboard/operations"), true);
+  assert.equal(isRootExitRoute("/dashboard/finance"), true);
+  assert.equal(isRootExitRoute("/tenant"), true);
+  assert.equal(isRootExitRoute("/super-admin"), true);
+
+  assert.equal(isRootExitRoute("/dashboard/students"), false);
+  assert.equal(isRootExitRoute("/dashboard/admissions"), false);
+  assert.equal(isRootExitRoute("/dashboard/settings"), false);
+});
+
+test("Phase Mobile 1: web runtime keeps safe non-native fallbacks", async () => {
+  assert.equal(isNativePlatform(), false);
+  assert.equal(getNativePlatform(), "web");
+  assert.equal(isNativeCameraAvailable(), false);
+
+  const pushStatus = await pushNotificationService.getStatus();
+  assert.equal(pushStatus.supported, false);
+  assert.equal(pushStatus.platform, "web");
+  assert.equal(pushStatus.permission, "unsupported");
+
+  const regResult = await pushNotificationService.registerDeviceForUser({
+    uid: "test-user",
+    hostelId: "mock-hostel-1",
+  });
+  assert.deepEqual(regResult, { registered: false, permission: "unsupported" });
+});
+
+test("Phase Mobile 1: firestore.rules enforces strict owner isolation on deviceTokens", () => {
+  const rules = readFileSync(path.join(rootDir, "firestore.rules"), "utf8");
+  assert.ok(rules.includes("match /deviceTokens/{tokenId}"));
+  assert.ok(rules.includes("request.auth.uid == uid"));
+  assert.ok(rules.includes("platform in ['android', 'ios', 'web']"));
+});
