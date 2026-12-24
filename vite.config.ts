@@ -42,8 +42,8 @@ export default defineConfig({
         ],
       },
       manifest: {
-        name: 'HostelOS',
-        short_name: 'HostelOS',
+        name: 'Spiral Stay',
+        short_name: 'Spiral Stay',
         description: 'Hostel & PG Management Operating System',
         theme_color: '#09090b',
         background_color: '#09090b',

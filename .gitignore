@@ -39,3 +39,22 @@ functions/lib
 .env.test.local
 .env.production.local
 .env.staging.local
+
+# Capacitor / Native Mobile Build Artifacts & Credentials
+android/.gradle/
+android/build/
+android/app/build/
+android/app/src/main/assets/public/
+android/app/src/main/assets/capacitor.config.json
+android/app/src/main/assets/capacitor.plugins.json
+android/capacitor-cordova-android-plugins/
+android/local.properties
+android/app/google-services.json
+ios/App/Pods/
+ios/DerivedData/
+ios/App/App/public/
+ios/App/App/capacitor.config.json
+ios/App/App/GoogleService-Info.plist
+*.jks
+*.keystore
+
