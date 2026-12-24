@@ -133,7 +133,14 @@ function wrapAdminFirestore(firestore: Firestore): FirestoreLike {
 const dbAdapter = wrapAdminFirestore(adminDb);
 
 const ALLOWED_CORS_ORIGINS = process.env.APP_BASE_URL?.trim()
-  ? [process.env.APP_BASE_URL.trim(), "http://localhost:3000", "http://localhost:4173", "http://localhost:5173"]
+  ? [
+      process.env.APP_BASE_URL.trim(),
+      "https://localhost",
+      "capacitor://localhost",
+      "http://localhost:3000",
+      "http://localhost:4173",
+      "http://localhost:5173",
+    ]
   : true;
 
 async function enforcePublicRateLimit(

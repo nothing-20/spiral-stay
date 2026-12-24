@@ -7,6 +7,7 @@ import { monitoringService } from './monitoringService';
 
 const FCM_TOKEN_KEY = 'hostelos_fcm_token';
 const PUSH_PERMISSION_KEY = 'hostelos_push_permission';
+export const DEFAULT_ANDROID_NOTIFICATION_CHANNEL_ID = 'spiral_stay_alerts';
 
 export interface PushStatusSummary {
   supported: boolean;
@@ -14,6 +15,8 @@ export interface PushStatusSummary {
   permission: 'granted' | 'denied' | 'prompt' | 'unsupported';
   tokenRegistered: boolean;
   tokenPreview?: string;
+  channelId?: string;
+  lastError?: string;
 }
 
 function hashTokenId(token: string): string {
@@ -28,6 +31,15 @@ function hashTokenId(token: string): string {
 
 let activePushHandles: PluginListenerHandle[] = [];
 let activePushUid: string | null = null;
+let lastPushError: string | undefined;
+
+function normalizePushRegistrationError(err: unknown): string {
+  const raw = err instanceof Error ? err.message : String(err || 'Push registration failed');
+  if (/Default FirebaseApp is not initialized/i.test(raw)) {
+    return 'Native Firebase Messaging config (android/app/google-services.json) is not bundled in this APK yet.';
+  }
+  return raw;
+}
 
 export const pushNotificationService = {
   async getStatus(): Promise<PushStatusSummary> {
@@ -58,6 +70,8 @@ export const pushNotificationService = {
         permission: normalized,
         tokenRegistered: Boolean(cachedToken),
         tokenPreview: cachedToken ? `${cachedToken.slice(0, 8)}...${cachedToken.slice(-4)}` : undefined,
+        channelId: platform === 'android' ? DEFAULT_ANDROID_NOTIFICATION_CHANNEL_ID : undefined,
+        lastError: lastPushError,
       };
     } catch {
       return {
@@ -65,6 +79,8 @@ export const pushNotificationService = {
         platform,
         permission: 'prompt',
         tokenRegistered: Boolean(cachedToken),
+        channelId: platform === 'android' ? DEFAULT_ANDROID_NOTIFICATION_CHANNEL_ID : undefined,
+        lastError: lastPushError,
       };
     }
   },
@@ -75,11 +91,12 @@ export const pushNotificationService = {
     organisationId?: string;
     onForegroundAlert?: (title: string, body: string) => void;
     onNotificationRoute?: (route: string) => void;
-  }): Promise<{ registered: boolean; permission: string }> {
+  }): Promise<{ registered: boolean; permission: string; error?: string }> {
     if (!isNativePlatform() || !params.uid) {
       return { registered: false, permission: 'unsupported' };
     }
 
+    lastPushError = undefined;
     await pushNotificationService.cleanupListeners();
     activePushUid = params.uid;
 
@@ -100,7 +117,7 @@ export const pushNotificationService = {
 
     if (getNativePlatform() === 'android') {
       await PushNotifications.createChannel({
-        id: 'spiral_stay_alerts',
+        id: DEFAULT_ANDROID_NOTIFICATION_CHANNEL_ID,
         name: 'Spiral Stay Alerts',
         description: 'Rent dues, approvals, resident requests, and property alerts',
         importance: 4,
@@ -112,6 +129,7 @@ export const pushNotificationService = {
 
     const regHandle = await PushNotifications.addListener('registration', (token: Token) => {
       if (!token.value || activePushUid !== params.uid) return;
+      lastPushError = undefined;
       const previousToken =
         typeof localStorage !== 'undefined' ? localStorage.getItem(FCM_TOKEN_KEY) : null;
       if (typeof localStorage !== 'undefined') {
@@ -145,7 +163,9 @@ export const pushNotificationService = {
     });
 
     const errHandle = await PushNotifications.addListener('registrationError', (error) => {
-      monitoringService.captureException(error.error || 'Push registration failed', 'push-register');
+      const msg = normalizePushRegistrationError(error.error || 'Push registration failed');
+      lastPushError = msg;
+      monitoringService.captureException(msg, 'push-register');
     });
 
     const recvHandle = await PushNotifications.addListener(
@@ -178,8 +198,16 @@ export const pushNotificationService = {
     );
 
     activePushHandles = [regHandle, errHandle, recvHandle, actionHandle];
-    await PushNotifications.register();
-    return { registered: true, permission: receiveStatus };
+    try {
+      await PushNotifications.register();
+      return { registered: true, permission: receiveStatus };
+    } catch (err) {
+      const message = normalizePushRegistrationError(err);
+      lastPushError = message;
+      await pushNotificationService.cleanupListeners();
+      monitoringService.captureException(message, 'push-register');
+      return { registered: false, permission: receiveStatus, error: message };
+    }
   },
 
   async unregisterDeviceForUser(uid?: string | null): Promise<void> {
