@@ -13,6 +13,7 @@ import { cloudSyncService, COLLECTION_CACHE_MAP } from "./cloudSyncService";
 import { entitlementService } from "./entitlementService";
 import { eventBus } from "./eventBus";
 import { financeService } from "./financeService";
+import { propertyService } from "./propertyService";
 
 const MOCK_INVITES_KEY = "hostelos_db_mock_invites";
 const STAFF_PROFILES_KEY = COLLECTION_CACHE_MAP.staffProfiles;
@@ -75,16 +76,26 @@ export const staffService = {
     createdBy: string,
     createdByUid: string,
     role: StaffInvite["role"] = "operations",
-    linkedStudentId?: string
+    linkedStudentId?: string,
+    options?: { organisationId?: string; hostelName?: string }
   ): Promise<StaffInvite> {
     if (role === "tenant") {
+      if (!linkedStudentId || !linkedStudentId.trim()) {
+        throw new Error("Tenant portal invite requires selecting an active resident.");
+      }
       entitlementService.assertFeature(undefined, "tenant_portal", "Tenant Portal Invitations");
     } else {
       entitlementService.assertStaffQuota(undefined, 1);
     }
+    const matchedHostel = propertyService.getHostels().find((h) => h.id === hostelId);
+    const resolvedOrgId = options?.organisationId || matchedHostel?.organisationId;
+    const resolvedHostelName = options?.hostelName || matchedHostel?.name;
+
     const invite: StaffInvite = {
       id: generateInviteCode(),
+      ...(resolvedOrgId ? { organisationId: resolvedOrgId } : {}),
       hostelId,
+      ...(resolvedHostelName ? { hostelName: resolvedHostelName } : {}),
       email: email.trim().toLowerCase(),
       role,
       ...(linkedStudentId ? { linkedStudentId } : {}),

@@ -1,4 +1,5 @@
 import React, { useState, useMemo, useEffect, useCallback } from "react";
+import { useSearchParams } from "react-router-dom";
 import { configService } from "../services/configService";
 import { cloudSyncService } from "../services/cloudSyncService";
 import { migrationService } from "../services/migrationService";
@@ -59,14 +60,19 @@ import { StaffInvite, UserProfile } from "../types/user";
 type SettingsTab = "profile" | "property" | "billing" | "kitchen" | "staff" | "categories" | "templates" | "system";
 
 export const SystemSettings: React.FC = () => {
+  const [searchParams] = useSearchParams();
   const toast = useToast();
   const dialog = useDialog();
   const { user: currentUser } = useAuth();
   const activeHostelId = currentUser?.hostelId || cloudSyncService.getActiveHostelId() || "mock-hostel-1";
   const actorName = currentUser?.displayName || currentUser?.email || "Owner";
 
+  const requestedTab = searchParams.get("tab") as SettingsTab | null;
+  const validTabs: SettingsTab[] = ["profile", "property", "billing", "kitchen", "staff", "categories", "templates", "system"];
+  const initialTab: SettingsTab = requestedTab && validTabs.includes(requestedTab) ? requestedTab : "profile";
+
   const [settings, setSettings] = useState<HostelSettings | null>(() => configService.getSettings());
-  const [activeTab, setActiveTab] = useState<SettingsTab>("profile");
+  const [activeTab, setActiveTab] = useState<SettingsTab>(initialTab);
   const [settingsSearch, setSettingsSearch] = useState("");
   const [invites, setInvites] = useState<StaffInvite[]>([]);
   const [staffMembers, setStaffMembers] = useState<UserProfile[]>([]);

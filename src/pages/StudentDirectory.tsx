@@ -3,6 +3,8 @@ import { useNavigate } from "react-router-dom";
 import { studentService } from "../services/studentService";
 import { propertyService } from "../services/propertyService";
 import { documentService } from "../services/documentService";
+import { staffService } from "../services/staffService";
+import { cloudSyncService } from "../services/cloudSyncService";
 import { useAuth } from "../hooks/useAuth";
 import { usePermission } from "../hooks/usePermission";
 import { useToast } from "../hooks/useToast";
@@ -66,6 +68,8 @@ export const StudentDirectory: React.FC = () => {
 
   // Notes state buffer
   const [noteInput, setNoteInput] = useState("");
+  const [portalInvite, setPortalInvite] = useState<{ studentId: string; code: string; url: string } | null>(null);
+  const [invitingTenant, setInvitingTenant] = useState(false);
 
   const loadStudents = () => {
     setStudents(studentService.getStudents());
@@ -233,6 +237,35 @@ export const StudentDirectory: React.FC = () => {
     toast.success("Note saved.");
     setNoteInput("");
     loadStudents();
+  };
+
+  const handleGenerateTenantInvite = async (stu: Student) => {
+    if (invitingTenant) return;
+    setInvitingTenant(true);
+    try {
+      const hostelId = currentUser?.hostelId || cloudSyncService.getActiveHostelId() || "H-101";
+      const created = await staffService.createInvite(
+        hostelId,
+        stu.email || "",
+        currentUser?.displayName || currentUser?.email || "Operator",
+        currentUser?.uid || "operator",
+        "tenant",
+        stu.id,
+        {
+          organisationId: currentUser?.organisationId,
+          hostelName: currentUser?.hostelName,
+        }
+      );
+      const originUrl = typeof window !== "undefined" ? window.location.origin : "";
+      const url = `${originUrl}/register?hostelId=${encodeURIComponent(hostelId)}&invite=${encodeURIComponent(created.id)}`;
+      setPortalInvite({ studentId: stu.id, code: created.id, url });
+      void navigator.clipboard?.writeText(`Tenant Portal Invite\nLink: ${url}\nHostel ID: ${hostelId}\nInvite Code: ${created.id}`);
+      toast.success(`Tenant portal invite ${created.id} created and link copied.`);
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Could not generate tenant portal invite.");
+    } finally {
+      setInvitingTenant(false);
+    }
   };
 
   return (
@@ -556,12 +589,34 @@ export const StudentDirectory: React.FC = () => {
                 <FolderSync className="h-4 w-4" />
                 <span>Shift Bed</span>
               </Button>
+
+              {activeStudent.status === "Active" && (
+                <Button
+                  variant="outline"
+                  disabled={invitingTenant}
+                  onClick={() => {
+                    if (activeStudent) void handleGenerateTenantInvite(activeStudent);
+                  }}
+                  className="h-11 text-xs font-semibold px-3"
+                >
+                  Portal Invite
+                </Button>
+              )}
             </div>
           )
         }
       >
         {activeStudent && (
           <div className="space-y-4">
+            {portalInvite && portalInvite.studentId === activeStudent.id && (
+              <div className="p-3 rounded-xl bg-emerald-500/10 border border-emerald-500/30 text-xs space-y-1">
+                <div className="flex items-center justify-between font-bold text-emerald-700 dark:text-emerald-300">
+                  <span>Tenant Portal Onboarding Ready</span>
+                  <span className="font-mono">{portalInvite.code}</span>
+                </div>
+                <p className="text-[11px] text-muted-foreground break-all">{portalInvite.url}</p>
+              </div>
+            )}
             
             {/* Quick Profile Summary Box */}
             <div className="p-3.5 rounded-2xl bg-neutral-100/70 dark:bg-neutral-800/50 border border-border/60 flex items-center justify-between">

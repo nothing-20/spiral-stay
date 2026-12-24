@@ -21,6 +21,7 @@ import { saasSubscriptionService } from "../services/saasSubscriptionService";
 import { onboardingService } from "../services/onboardingService";
 import { organisationService } from "../services/organisationService";
 import { cloudSyncService } from "../services/cloudSyncService";
+import { staffService } from "../services/staffService";
 
 const registerSchema = zod.object({
   name: zod.string().min(2, "Full name must be at least 2 characters"),
@@ -56,6 +57,9 @@ export const Register: React.FC = () => {
   const availablePlans = saasPlanService.getVisibleWebsitePlans();
   const defaultPlanId =
     searchParams.get("plan") || saasPlanService.getDefaultTrialPlan().id;
+  const urlHostelId = searchParams.get("hostelId") || "";
+  const urlInviteCode = (searchParams.get("invite") || "").toUpperCase();
+  const hasInviteParam = Boolean(urlHostelId || urlInviteCode);
 
   const {
     register,
@@ -72,10 +76,10 @@ export const Register: React.FC = () => {
       orgPhone: "",
       propertyAddress: "",
       planId: defaultPlanId,
-      hostelId: "",
-      inviteCode: "",
+      hostelId: urlHostelId,
+      inviteCode: urlInviteCode,
       password: "",
-      role: "owner",
+      role: hasInviteParam ? "operations" : "owner",
     },
   });
 
@@ -120,6 +124,9 @@ export const Register: React.FC = () => {
 
         let targetHostelId = data.hostelId?.trim() || "H-101";
         let targetOrgId: string | undefined;
+        let resolvedMockRole: UserProfile["role"] = data.role === "owner" ? "org_owner" : "operations";
+        let resolvedLinkedStudentId: string | undefined;
+        let resolvedHostelName = orgName;
 
         if (data.role === "owner") {
           const org = await organisationService.saveOrganisation(
@@ -155,16 +162,49 @@ export const Register: React.FC = () => {
             hostelId: targetHostelId,
             planId: data.planId || defaultPlanId,
           });
+        } else if (data.inviteCode?.trim()) {
+          const cleanCode = data.inviteCode.trim().toUpperCase();
+          const localInvites = await staffService.listInvites(targetHostelId);
+          const matchedInvite = localInvites.find((inv) => inv.id === cleanCode);
+          if (!matchedInvite) {
+            setErrorMsg("Invite code not found for this Hostel ID.");
+            return;
+          }
+          if (matchedInvite.status !== "active") {
+            setErrorMsg("This invite code has already been redeemed or revoked.");
+            return;
+          }
+          if (matchedInvite.email && matchedInvite.email.toLowerCase() !== cleanEmail) {
+            setErrorMsg("This invite code is restricted to a different email address.");
+            return;
+          }
+          resolvedMockRole = matchedInvite.role;
+          resolvedLinkedStudentId = matchedInvite.linkedStudentId;
+          targetOrgId = matchedInvite.organisationId;
+          resolvedHostelName = matchedInvite.hostelName || targetHostelId;
+          const rawInvites = localStorage.getItem("hostelos_db_mock_invites");
+          const parsedInv = rawInvites ? (JSON.parse(rawInvites) as Array<Record<string, unknown>>) : [];
+          localStorage.setItem(
+            "hostelos_db_mock_invites",
+            JSON.stringify(
+              parsedInv.map((item) =>
+                item.id === cleanCode
+                  ? { ...item, status: "redeemed", redeemedByUid: mockUid, redeemedAt: now }
+                  : item
+              )
+            )
+          );
         }
 
         const mockUser: UserProfile = {
           uid: mockUid,
           email: cleanEmail,
-          role: data.role === "owner" ? "org_owner" : "operations",
+          role: resolvedMockRole,
           displayName: data.name.trim(),
           organisationId: targetOrgId,
+          ...(resolvedLinkedStudentId ? { linkedStudentId: resolvedLinkedStudentId } : {}),
           hostelId: targetHostelId,
-          hostelName: orgName,
+          hostelName: resolvedHostelName,
           status: "active",
           createdAt: now,
         };
@@ -173,6 +213,7 @@ export const Register: React.FC = () => {
           email: cleanEmail,
           role: mockUser.role,
           displayName: data.name.trim(),
+          ...(resolvedLinkedStudentId ? { linkedStudentId: resolvedLinkedStudentId } : {}),
           createdAt: now,
         });
         setSessionUser(mockUser);
@@ -206,6 +247,7 @@ export const Register: React.FC = () => {
       // 1. Create account with Firebase Auth
       const userCredential = await createUserWithEmailAndPassword(auth, cleanEmail, data.password);
       const firebaseUser = userCredential.user;
+      let resolvedRole: UserProfile["role"] = "org_owner";
 
       try {
         await updateProfile(firebaseUser, {
@@ -284,6 +326,7 @@ export const Register: React.FC = () => {
           };
           batch.set(doc(db, "users", firebaseUser.uid), ownerProfile);
           await batch.commit();
+          resolvedRole = ownerProfile.role;
           setSessionUser(ownerProfile);
         } else {
           const inviteRef = doc(db, "hostels", cleanHostelId, "invites", cleanInviteCode);
@@ -343,6 +386,7 @@ export const Register: React.FC = () => {
             redeemedAt: now,
           });
           await batch.commit();
+          resolvedRole = staffProfile.role;
           setSessionUser(staffProfile);
         }
       } catch (innerErr) {
@@ -353,7 +397,7 @@ export const Register: React.FC = () => {
         localStorage.removeItem(REGISTRATION_LOCK_KEY);
       }
 
-      navigate(getDashboardRoute(data.role), { replace: true });
+      navigate(getDashboardRoute(resolvedRole), { replace: true });
     } catch (err: unknown) {
       localStorage.removeItem(REGISTRATION_LOCK_KEY);
       console.error(err);
@@ -407,7 +451,7 @@ export const Register: React.FC = () => {
                 )}
                 onClick={() => setValue("role", "operations")}
               >
-                Operations Staff
+                Join via Invite (Staff / Tenant)
               </button>
             </div>
           </div>
