@@ -2,6 +2,7 @@ import React, { useEffect, useState } from "react";
 import { useParams } from "react-router-dom";
 import { paymentGatewayService } from "../services/paymentGatewayService";
 import { isFirebaseConfigured } from "../firebase/config";
+import { isNativePlatform } from "../services/nativeMobileService";
 import { Button } from "../components/ui/Button";
 import { Card, CardContent } from "../components/ui/Card";
 import {
@@ -125,7 +126,7 @@ export const PublicPaymentPage: React.FC = () => {
 
   if (loading) {
     return (
-      <div className="min-h-screen bg-neutral-50 dark:bg-neutral-950 flex flex-col items-center justify-center p-4 space-y-3">
+      <div className="app-viewport-shell w-full bg-neutral-50 dark:bg-neutral-950 flex flex-col items-center justify-center p-4 space-y-3">
         <Loader2 className="h-8 w-8 animate-spin text-primary" />
         <p className="text-xs font-medium text-muted-foreground">
           Loading verified rent invoice...
@@ -136,7 +137,7 @@ export const PublicPaymentPage: React.FC = () => {
 
   if (!linkView) {
     return (
-      <div className="min-h-screen bg-neutral-50 dark:bg-neutral-950 flex items-center justify-center p-4">
+      <div className="app-viewport-shell w-full bg-neutral-50 dark:bg-neutral-950 flex items-center justify-center p-4">
         <Card className="max-w-md w-full border-border/70">
           <CardContent className="p-6 text-center space-y-3">
             <AlertTriangle className="h-10 w-10 text-amber-500 mx-auto" />
@@ -153,9 +154,17 @@ export const PublicPaymentPage: React.FC = () => {
   const isRevoked = linkView.status === "Revoked";
   const isExpired = linkView.status === "Expired";
   const isPaid = linkView.status === "Paid";
+  const isNative = isNativePlatform();
 
   return (
-    <div className="min-h-screen bg-neutral-50 dark:bg-neutral-950 py-6 px-4">
+    <div
+      data-app-scroll-region={isNative ? "payment" : undefined}
+      className={
+        isNative
+          ? "app-viewport-shell w-full bg-neutral-50 dark:bg-neutral-950 overflow-y-auto overscroll-y-contain py-6 px-4 safe-area-inset-top safe-area-inset-bottom"
+          : "min-h-screen bg-neutral-50 dark:bg-neutral-950 py-6 px-4"
+      }
+    >
       <div className="max-w-lg mx-auto space-y-4">
         {/* Header Brand */}
         <div className="flex items-center justify-between px-1">

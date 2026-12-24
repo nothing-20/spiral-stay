@@ -283,8 +283,8 @@ export const SuperAdminConsole: React.FC = () => {
   };
 
   return (
-    <div className="min-h-screen bg-background text-foreground flex flex-col overflow-x-hidden">
-      <header className="sticky top-0 z-30 border-b border-border bg-neutral-950 text-white px-3 sm:px-4 py-2.5 sm:py-3 safe-area-inset-top">
+    <div className="app-viewport-shell w-full bg-background text-foreground flex flex-col overflow-hidden">
+      <header className="shrink-0 z-30 border-b border-border bg-neutral-950 text-white px-3 sm:px-4 py-2.5 sm:py-3 safe-area-inset-top">
         <div className="max-w-7xl mx-auto flex items-center justify-between gap-3">
           <div className="flex items-center gap-2.5 min-w-0">
             <div className="h-9 w-9 rounded-xl bg-primary text-primary-foreground flex items-center justify-center shrink-0">
@@ -351,7 +351,11 @@ export const SuperAdminConsole: React.FC = () => {
         </nav>
       </header>
 
-      <main className="flex-1 max-w-7xl w-full mx-auto px-4 py-5 space-y-5">
+      <main
+        data-app-scroll-region="super-admin"
+        className="flex-1 min-h-0 overflow-y-auto overscroll-y-contain w-full px-3 sm:px-4 py-4 sm:py-5 pb-[calc(1.25rem+env(safe-area-inset-bottom,0px)+var(--keyboard-height,0px))]"
+      >
+        <div className="max-w-7xl w-full mx-auto space-y-5">
         {toast && (
           <div
             className={`p-3 rounded-xl border text-xs font-semibold flex items-center gap-2 ${
@@ -786,7 +790,7 @@ export const SuperAdminConsole: React.FC = () => {
         {/* TAB 4: PLATFORM SUPPORT CONSOLE */}
         {activeTab === "support" && (
           <div className="grid grid-cols-1 lg:grid-cols-3 gap-4 text-xs">
-            <div className="bg-card border border-border rounded-xl p-4 space-y-2 max-h-[540px] overflow-y-auto">
+            <div className="bg-card border border-border rounded-xl p-4 space-y-2 md:max-h-[540px] md:overflow-y-auto">
               <h3 className="font-bold text-sm">Organization Support Queue ({tickets.length})</h3>
               {tickets.length === 0 ? (
                 <p className="text-muted-foreground">No support tickets logged yet.</p>
@@ -837,7 +841,7 @@ export const SuperAdminConsole: React.FC = () => {
                     </div>
                   </div>
 
-                  <div className="space-y-2 max-h-60 overflow-y-auto pr-1">
+                  <div className="space-y-2 md:max-h-60 md:overflow-y-auto md:pr-1">
                     {activeTicket.messages.map((m) => (
                       <div
                         key={m.id}
@@ -984,7 +988,7 @@ export const SuperAdminConsole: React.FC = () => {
               </button>
             </form>
 
-            <div className="bg-card border border-border rounded-xl p-4 space-y-2 max-h-96 overflow-y-auto">
+            <div className="bg-card border border-border rounded-xl p-4 space-y-2 md:max-h-96 md:overflow-y-auto">
               <h3 className="font-bold text-sm flex items-center gap-2">
                 <Activity className="h-4 w-4 text-primary" /> Platform Audit Logs ({platformLogs.length})
               </h3>
@@ -1048,6 +1052,7 @@ export const SuperAdminConsole: React.FC = () => {
             </form>
           </div>
         )}
+        </div>
       </main>
     </div>
   );

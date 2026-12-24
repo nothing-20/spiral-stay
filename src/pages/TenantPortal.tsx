@@ -81,6 +81,23 @@ export const TenantPortal: React.FC = () => {
   const [profileSaving, setProfileSaving] = useState(false);
 
   const forceReload = useCallback(() => setTick((t) => t + 1), []);
+  const mainScrollRef = React.useRef<HTMLElement | null>(null);
+
+  useEffect(() => {
+    if (mainScrollRef.current) {
+      mainScrollRef.current.scrollTop = 0;
+    }
+  }, [activeTab]);
+
+  useEffect(() => {
+    if (activeTab === "overview") return;
+    const handleHardwareBack = (event: Event) => {
+      event.preventDefault();
+      setActiveTab("overview");
+    };
+    window.addEventListener("hostelos_hardware_back", handleHardwareBack);
+    return () => window.removeEventListener("hostelos_hardware_back", handleHardwareBack);
+  }, [activeTab]);
 
   useEffect(() => {
     const handleSyncEvent = () => forceReload();
@@ -433,7 +450,7 @@ export const TenantPortal: React.FC = () => {
 
   if (!student || !tenantData) {
     return (
-      <div className="min-h-screen bg-background flex flex-col items-center justify-center p-6 text-center">
+      <div className="app-viewport-shell w-full bg-background flex flex-col items-center justify-center p-6 text-center overflow-hidden">
         <div className="max-w-md w-full bg-card border border-border rounded-2xl p-6 shadow-sm space-y-4">
           <div className="h-12 w-12 rounded-xl bg-amber-500/10 text-amber-600 mx-auto flex items-center justify-center">
             <AlertCircle className="h-6 w-6" />
@@ -455,26 +472,26 @@ export const TenantPortal: React.FC = () => {
   }
 
   return (
-    <div className="min-h-screen bg-background text-foreground flex flex-col overflow-x-hidden">
-      {/* Top Mobile-First Bar */}
-      <header className="sticky top-0 z-30 border-b border-border bg-card/95 backdrop-blur px-4 py-3 safe-area-inset-top">
+    <div className="app-viewport-shell w-full bg-background text-foreground flex flex-col overflow-hidden">
+      {/* Stationary Application Top Header */}
+      <header className="shrink-0 z-30 border-b border-border bg-card/95 backdrop-blur px-3 sm:px-4 py-2.5 sm:py-3 safe-area-inset-top">
         <div className="max-w-5xl mx-auto flex items-center justify-between gap-3">
           <div className="flex items-center gap-2.5 min-w-0">
-            <div className="h-9 w-9 rounded-xl bg-primary text-primary-foreground flex items-center justify-center shrink-0 font-bold">
+            <div className="h-8 w-8 sm:h-9 sm:w-9 rounded-xl bg-primary text-primary-foreground flex items-center justify-center shrink-0 font-bold">
               S
             </div>
             <div className="min-w-0">
               <div className="font-bold text-sm sm:text-base truncate">
                 {tenantData.property?.name || "Spiral Stay"} — Tenant Portal
               </div>
-              <div className="text-xs text-muted-foreground truncate">
+              <div className="text-[11px] sm:text-xs text-muted-foreground truncate">
                 {student.name} • Room {tenantData.room?.roomNumber || "Unassigned"}
                 {tenantData.bed ? ` (Bed ${tenantData.bed.bedNumber})` : ""}
               </div>
             </div>
           </div>
 
-          <div className="flex items-center gap-2 shrink-0">
+          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
             <button
               onClick={forceReload}
               title="Refresh Portal"
@@ -484,7 +501,7 @@ export const TenantPortal: React.FC = () => {
             </button>
             <button
               onClick={handleLogout}
-              className="px-3 py-1.5 rounded-lg border border-border hover:bg-muted text-xs font-semibold flex items-center gap-1.5"
+              className="px-2.5 sm:px-3 py-1.5 rounded-lg border border-border hover:bg-muted text-xs font-semibold flex items-center gap-1.5"
             >
               <LogOut className="h-3.5 w-3.5" />
               <span className="hidden sm:inline">Sign Out</span>
@@ -492,8 +509,8 @@ export const TenantPortal: React.FC = () => {
           </div>
         </div>
 
-        {/* Responsive Tab Strip */}
-        <nav className="max-w-5xl mx-auto mt-3 flex items-center gap-1.5 overflow-x-auto pb-1">
+        {/* Desktop Tab Strip (mobile uses stationary bottom bar) */}
+        <nav className="hidden md:flex max-w-5xl mx-auto mt-3 items-center gap-1.5 overflow-x-auto pb-1">
           {[
             { id: "overview" as TenantTab, label: "Overview", icon: Home },
             { id: "payments" as TenantTab, label: "Rent, NEFT & Wallet", icon: CreditCard },
@@ -520,7 +537,12 @@ export const TenantPortal: React.FC = () => {
         </nav>
       </header>
 
-      <main className="flex-1 max-w-5xl w-full mx-auto px-3 sm:px-4 py-4 sm:py-5 pb-8 space-y-4 sm:space-y-5 safe-area-inset-bottom">
+      <main
+        ref={mainScrollRef}
+        data-app-scroll-region="tenant"
+        className="flex-1 min-h-0 overflow-y-auto overscroll-y-contain w-full px-3 sm:px-4 py-4 sm:py-5 pb-[calc(1rem+var(--keyboard-height,0px))] md:pb-8"
+      >
+        <div className="max-w-5xl w-full mx-auto space-y-4 sm:space-y-5">
         {toast && (
           <div
             className={`p-3 rounded-xl border text-xs sm:text-sm font-medium flex items-center gap-2 ${
@@ -896,7 +918,7 @@ export const TenantPortal: React.FC = () => {
                     No NEFT/IMPS transfers submitted yet.
                   </p>
                 ) : (
-                  <div className="space-y-2 max-h-80 overflow-y-auto pr-1">
+                  <div className="space-y-2 md:max-h-80 md:overflow-y-auto md:pr-1">
                     {tenantData.bankTransfers.map((tr) => (
                       <div
                         key={tr.id}
@@ -957,7 +979,7 @@ export const TenantPortal: React.FC = () => {
                 {tenantData.walletEntries.length === 0 ? (
                   <p className="text-xs text-muted-foreground">No advance wallet activity recorded.</p>
                 ) : (
-                  <div className="space-y-2 max-h-64 overflow-y-auto pr-1">
+                  <div className="space-y-2 md:max-h-64 md:overflow-y-auto md:pr-1">
                     {tenantData.walletEntries.map((entry) => (
                       <div
                         key={entry.id}
@@ -1163,7 +1185,7 @@ export const TenantPortal: React.FC = () => {
                 {tenantData.complaints.length === 0 ? (
                   <p className="text-xs text-muted-foreground">No maintenance tickets submitted.</p>
                 ) : (
-                  <div className="space-y-2 max-h-80 overflow-y-auto pr-1">
+                  <div className="space-y-2 md:max-h-80 md:overflow-y-auto md:pr-1">
                     {tenantData.complaints.map((c) => (
                       <div key={c.id} className="p-3 rounded-lg border border-border bg-muted/20 space-y-1">
                         <div className="flex items-center justify-between gap-2">
@@ -1194,7 +1216,7 @@ export const TenantPortal: React.FC = () => {
                 {tenantData.weeklyMenu.length === 0 ? (
                   <p className="text-xs text-muted-foreground">Weekly menu not configured yet.</p>
                 ) : (
-                  <div className="space-y-2 max-h-72 overflow-y-auto pr-1">
+                  <div className="space-y-2 md:max-h-72 md:overflow-y-auto md:pr-1">
                     {tenantData.weeklyMenu.map((m) => (
                       <div key={m.id} className="p-2.5 rounded-lg border border-border bg-muted/20 text-xs">
                         <div className="font-bold flex justify-between">
@@ -1218,7 +1240,7 @@ export const TenantPortal: React.FC = () => {
                 {tenantData.visitors.length === 0 ? (
                   <p className="text-xs text-muted-foreground">No visitor entries linked to your profile.</p>
                 ) : (
-                  <div className="space-y-2 max-h-72 overflow-y-auto pr-1">
+                  <div className="space-y-2 md:max-h-72 md:overflow-y-auto md:pr-1">
                     {tenantData.visitors.map((v) => (
                       <div key={v.id} className="p-2.5 rounded-lg border border-border bg-muted/20 text-xs flex justify-between gap-2">
                         <div>
@@ -1345,7 +1367,7 @@ export const TenantPortal: React.FC = () => {
                 {tenantData.notifications.length === 0 && tenantData.announcements.length === 0 ? (
                   <p className="text-xs text-muted-foreground">No notifications yet.</p>
                 ) : (
-                  <div className="space-y-2 max-h-96 overflow-y-auto pr-1">
+                  <div className="space-y-2 md:max-h-96 md:overflow-y-auto md:pr-1">
                     {tenantData.announcements.map((a) => (
                       <div key={a.id} className="p-3 rounded-lg border border-border bg-muted/20 text-xs">
                         <div className="font-bold">{a.title}</div>
@@ -1364,7 +1386,39 @@ export const TenantPortal: React.FC = () => {
             </div>
           </div>
         )}
+        </div>
       </main>
+
+      {/* Stationary Bottom Mobile Navigation for Tenant Portal */}
+      <nav
+        aria-label="Tenant navigation"
+        className="md:hidden shrink-0 z-30 border-t border-border/80 bg-card/95 backdrop-blur-lg px-1.5 py-1 flex items-center justify-between gap-0.5 shadow-[0_-4px_16px_rgba(0,0,0,0.06)] safe-area-inset-bottom"
+      >
+        {[
+          { id: "overview" as TenantTab, label: "Home", icon: Home },
+          { id: "payments" as TenantTab, label: "Payments", icon: CreditCard },
+          { id: "living" as TenantTab, label: "Living", icon: Utensils },
+          { id: "profile" as TenantTab, label: "Profile", icon: User },
+        ].map((tab) => {
+          const Icon = tab.icon;
+          const active = activeTab === tab.id;
+          return (
+            <button
+              key={tab.id}
+              type="button"
+              onClick={() => setActiveTab(tab.id)}
+              className={`flex-1 min-w-0 flex flex-col items-center justify-center py-1 px-1 rounded-xl transition-all touch-manipulation min-h-[48px] ${
+                active
+                  ? "text-primary font-bold bg-primary/10"
+                  : "text-muted-foreground hover:text-foreground"
+              }`}
+            >
+              <Icon className="h-5 w-5" />
+              <span className="text-[10px] mt-0.5 truncate max-w-full">{tab.label}</span>
+            </button>
+          );
+        })}
+      </nav>
     </div>
   );
 };

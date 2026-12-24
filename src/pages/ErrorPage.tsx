@@ -65,7 +65,7 @@ export const ErrorBoundaryFallback: React.FC<{ error: Error; resetErrorBoundary:
   resetErrorBoundary,
 }) => {
   return (
-    <div className="min-h-screen w-screen flex flex-col items-center justify-center bg-background text-foreground p-6 text-center select-none">
+    <div className="app-viewport-shell w-full flex flex-col items-center justify-center bg-background text-foreground p-6 text-center select-none overflow-y-auto">
       <div className="max-w-md border border-border rounded-xl p-8 bg-card shadow-lg space-y-6">
         <div className="h-12 w-12 bg-destructive/10 text-destructive rounded-full flex items-center justify-center mx-auto">
           <AlertCircle className="h-6 w-6" />

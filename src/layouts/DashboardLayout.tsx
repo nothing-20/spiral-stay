@@ -65,6 +65,13 @@ export const DashboardLayout: React.FC = () => {
   const [isSidebarOpen, setIsSidebarOpen] = useState(true);
   const [isMoreSheetOpen, setIsMoreSheetOpen] = useState(false);
   const [moreSearchQuery, setMoreSearchQuery] = useState("");
+  const mainScrollRef = React.useRef<HTMLElement | null>(null);
+
+  React.useEffect(() => {
+    if (mainScrollRef.current) {
+      mainScrollRef.current.scrollTop = 0;
+    }
+  }, [location.pathname]);
 
   const handleLogout = async () => {
     try {
@@ -99,7 +106,7 @@ export const DashboardLayout: React.FC = () => {
 
   if (loading || profileLoading) {
     return (
-      <div className="h-screen w-screen flex flex-col items-center justify-center bg-background space-y-4">
+      <div className="app-viewport-shell w-full flex flex-col items-center justify-center bg-background space-y-4">
         <Loader2 className="h-8 w-8 animate-spin text-primary" />
         <span className="font-display font-medium text-sm text-muted-foreground animate-pulse">Initializing HostelOS...</span>
       </div>
@@ -331,7 +338,7 @@ export const DashboardLayout: React.FC = () => {
   );
 
   return (
-    <div className="flex h-screen w-screen overflow-hidden bg-background text-foreground transition-colors duration-200">
+    <div className="flex app-viewport-shell w-full overflow-hidden bg-background text-foreground transition-colors duration-200">
       
       {/* Desktop Sidebar (Collapsible) */}
       {isDesktop && (
@@ -353,7 +360,7 @@ export const DashboardLayout: React.FC = () => {
       )}
 
       {/* Right Side Application Workspace */}
-      <div className="flex-1 flex flex-col h-full overflow-hidden relative">
+      <div className="flex-1 min-w-0 min-h-0 flex flex-col h-full overflow-hidden relative">
         
         {/* Top Navbar Header */}
         <header className="min-h-14 border-b border-border/80 flex items-center justify-between gap-2 px-3 sm:px-6 bg-card/90 backdrop-blur-md select-none shrink-0 z-10 safe-area-inset-top">
@@ -649,8 +656,12 @@ export const DashboardLayout: React.FC = () => {
           </div>
         )}
 
-        {/* Main Work Area Container (Responsive Padding & Scroll) */}
-        <main className="flex-1 overflow-y-auto p-3 sm:p-6 lg:p-8 pb-[calc(5.25rem+env(safe-area-inset-bottom,0px))] lg:pb-8 bg-neutral-50/60 dark:bg-neutral-900/20">
+        {/* Main Work Area Container (Dedicated Independently Scrollable App Viewport) */}
+        <main
+          ref={mainScrollRef}
+          data-app-scroll-region="dashboard"
+          className="flex-1 min-h-0 overflow-y-auto overscroll-y-contain p-3 sm:p-6 lg:p-8 pb-[calc(1rem+var(--keyboard-height,0px))] lg:pb-8 bg-neutral-50/60 dark:bg-neutral-900/20"
+        >
           <div className="max-w-7xl mx-auto space-y-6 animate-fade-in">
             {hasPendingMigrationReview && isOwner && (
               <div className="rounded-xl border border-amber-500/30 bg-amber-500/10 px-4 py-3 text-xs flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
@@ -686,11 +697,11 @@ export const DashboardLayout: React.FC = () => {
           </div>
         </main>
 
-        {/* ROLE-AWARE PRIMARY MOBILE BOTTOM NAVIGATION BAR */}
+        {/* ROLE-AWARE STATIONARY MOBILE BOTTOM NAVIGATION BAR */}
         {!isDesktop && (
           <nav
             aria-label="Mobile navigation"
-            className="fixed bottom-0 left-0 right-0 z-40 bg-card/95 backdrop-blur-lg border-t border-border/80 px-1.5 py-1.5 flex items-center justify-between gap-0.5 shadow-2xl safe-area-inset-bottom"
+            className="shrink-0 z-30 bg-card/95 backdrop-blur-lg border-t border-border/80 px-1.5 py-1 flex items-center justify-between gap-0.5 shadow-[0_-4px_16px_rgba(0,0,0,0.06)] safe-area-inset-bottom"
           >
             {mobilePrimaryTabs.map((tab) => {
               const Icon = tab.icon;

@@ -128,9 +128,21 @@ export const LandingPage: React.FC = () => {
   };
 
   return (
-    <div className="min-h-screen bg-background text-foreground overflow-x-hidden">
+    <div
+      className={
+        isNative
+          ? "app-viewport-shell w-full bg-background text-foreground flex flex-col overflow-hidden"
+          : "min-h-screen bg-background text-foreground overflow-x-hidden"
+      }
+    >
       {/* Header Navigation */}
-      <header className="sticky top-0 z-30 border-b border-border bg-card/95 backdrop-blur safe-area-inset-top">
+      <header
+        className={
+          isNative
+            ? "shrink-0 z-30 border-b border-border bg-card/95 backdrop-blur safe-area-inset-top"
+            : "sticky top-0 z-30 border-b border-border bg-card/95 backdrop-blur safe-area-inset-top"
+        }
+      >
         <div className="max-w-6xl mx-auto px-3 sm:px-6 h-14 sm:h-16 flex items-center justify-between gap-2 sm:gap-3">
           <div className="flex items-center gap-2 min-w-0">
             {isNative && (
@@ -238,6 +250,10 @@ export const LandingPage: React.FC = () => {
         )}
       </header>
 
+      <div
+        data-app-scroll-region={isNative ? "about" : undefined}
+        className={isNative ? "flex-1 min-h-0 overflow-y-auto overscroll-y-contain" : undefined}
+      >
       {/* Hero Section */}
       <section className="max-w-6xl mx-auto px-3 sm:px-6 py-6 sm:py-16">
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 lg:gap-10 items-center">
@@ -644,6 +660,7 @@ export const LandingPage: React.FC = () => {
           </div>
         </div>
       </footer>
+      </div>
     </div>
   );
 };

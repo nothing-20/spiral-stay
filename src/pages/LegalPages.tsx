@@ -1,13 +1,29 @@
 import React from "react";
 import { Link } from "react-router-dom";
 import { AlertTriangle, ArrowLeft } from "lucide-react";
+import { isNativePlatform } from "../services/nativeMobileService";
 
 export const LegalPage: React.FC<{ docType: "privacy" | "terms" }> = ({ docType }) => {
   const isPrivacy = docType === "privacy";
+  const isNative = isNativePlatform();
 
   return (
-    <div className="min-h-screen bg-background text-foreground px-4 py-8 sm:py-12">
-      <div className="max-w-3xl mx-auto space-y-6">
+    <div
+      className={
+        isNative
+          ? "app-viewport-shell w-full bg-background text-foreground flex flex-col overflow-hidden"
+          : "min-h-screen bg-background text-foreground"
+      }
+    >
+      <div
+        data-app-scroll-region={isNative ? "legal" : undefined}
+        className={
+          isNative
+            ? "flex-1 min-h-0 overflow-y-auto overscroll-y-contain px-4 py-6 safe-area-inset-top safe-area-inset-bottom"
+            : "px-4 py-8 sm:py-12"
+        }
+      >
+        <div className="max-w-3xl mx-auto space-y-6">
         <Link
           to="/"
           className="inline-flex items-center gap-1.5 text-xs font-semibold text-primary hover:underline"
@@ -71,6 +87,7 @@ export const LegalPage: React.FC<{ docType: "privacy" | "terms" }> = ({ docType 
             </>
           )}
         </article>
+        </div>
       </div>
     </div>
   );
