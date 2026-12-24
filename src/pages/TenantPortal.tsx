@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from "react";
-import { useNavigate } from "react-router-dom";
+import { Link, useNavigate } from "react-router-dom";
 import {
   AlertCircle,
   Bell,
@@ -35,6 +35,7 @@ import { mealService } from "../services/mealService";
 import { notificationService } from "../services/notificationService";
 import { organisationService } from "../services/organisationService";
 import { storageService } from "../services/storageService";
+import { documentService } from "../services/documentService";
 import { downloadPaymentReceiptPdf } from "../utils/receiptPdfGenerator";
 import { ComplaintCategory, ComplaintPriority } from "../types/maintenance";
 
@@ -180,6 +181,12 @@ export const TenantPortal: React.FC = () => {
     );
 
     const monthlyRent = invoiceService.resolveResidentMonthlyRent(student.id);
+    const activePaymentLinks = paymentGatewayService
+      .getPaymentLinks()
+      .filter((l) => l.studentId === student.id && l.status === "Active");
+    const documents = documentService
+      .getDocuments()
+      .filter((d) => d.entityType === "Student" && d.entityId === student.id && !d.archived);
 
     return {
       org,
@@ -191,6 +198,8 @@ export const TenantPortal: React.FC = () => {
       invoices,
       openInvoices,
       outstandingBalance,
+      activePaymentLinks,
+      documents,
       payments,
       bankTransfers,
       lateFeePolicy,
@@ -676,6 +685,10 @@ export const TenantPortal: React.FC = () => {
                       .filter((c) => c.status === "Applied")
                       .reduce((s, c) => s + c.amount, 0);
 
+                    const activeLink = tenantData.activePaymentLinks.find(
+                      (l) => l.invoiceId === inv.id
+                    );
+
                     return (
                       <div
                         key={inv.id}
@@ -721,13 +734,41 @@ export const TenantPortal: React.FC = () => {
                           )}
                         </div>
 
-                        <div className="text-left sm:text-right shrink-0">
-                          <div className="text-sm font-bold">
-                            Balance: {CURRENCY_FMT(inv.balanceDue)}
+                        <div className="text-left sm:text-right shrink-0 space-y-1.5">
+                          <div>
+                            <div className="text-sm font-bold">
+                              Balance: {CURRENCY_FMT(inv.balanceDue)}
+                            </div>
+                            <div className="text-xs text-muted-foreground">
+                              Paid {CURRENCY_FMT(inv.paidAmount)} of {CURRENCY_FMT(inv.totalAmount)}
+                            </div>
                           </div>
-                          <div className="text-xs text-muted-foreground">
-                            Paid {CURRENCY_FMT(inv.paidAmount)} of {CURRENCY_FMT(inv.totalAmount)}
-                          </div>
+                          {inv.balanceDue > 0 &&
+                            inv.status !== "Paid" &&
+                            inv.status !== "Cancelled" &&
+                            inv.status !== "Refunded" && (
+                              <div className="flex flex-wrap sm:justify-end gap-1.5">
+                                {activeLink && (
+                                  <Link
+                                    to={`/pay/${activeLink.token}`}
+                                    className="px-3 py-1 rounded-lg bg-primary text-primary-foreground text-xs font-semibold hover:opacity-95"
+                                  >
+                                    Pay Online
+                                  </Link>
+                                )}
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setBtrInvoiceId(inv.id);
+                                    setBtrAmount(String(inv.balanceDue));
+                                    setBtrPeriod(inv.billingPeriod);
+                                  }}
+                                  className="px-2.5 py-1 rounded-lg border border-border text-xs font-semibold hover:bg-muted"
+                                >
+                                  Submit UTR
+                                </button>
+                              </div>
+                            )}
                         </div>
                       </div>
                     );
@@ -1264,28 +1305,62 @@ export const TenantPortal: React.FC = () => {
               </button>
             </form>
 
-            <div className="bg-card border border-border rounded-xl p-4 space-y-3">
-              <h3 className="font-bold text-sm flex items-center gap-2">
-                <Bell className="h-4 w-4 text-primary" /> Notifications & Notices
-              </h3>
-              {tenantData.notifications.length === 0 && tenantData.announcements.length === 0 ? (
-                <p className="text-xs text-muted-foreground">No notifications yet.</p>
-              ) : (
-                <div className="space-y-2 max-h-96 overflow-y-auto pr-1">
-                  {tenantData.announcements.map((a) => (
-                    <div key={a.id} className="p-3 rounded-lg border border-border bg-muted/20 text-xs">
-                      <div className="font-bold">{a.title}</div>
-                      <p className="text-muted-foreground mt-0.5">{a.body}</p>
-                    </div>
-                  ))}
-                  {tenantData.notifications.map((n) => (
-                    <div key={n.id} className="p-3 rounded-lg border border-border bg-muted/10 text-xs">
-                      <div className="font-semibold">{n.title}</div>
-                      <p className="text-muted-foreground mt-0.5">{n.message}</p>
-                    </div>
-                  ))}
-                </div>
-              )}
+            <div className="space-y-4">
+              <div className="bg-card border border-border rounded-xl p-4 space-y-3">
+                <h3 className="font-bold text-sm flex items-center gap-2">
+                  <FileText className="h-4 w-4 text-primary" /> KYC &amp; Admission Documents ({tenantData.documents.length})
+                </h3>
+                {tenantData.documents.length === 0 ? (
+                  <p className="text-xs text-muted-foreground">No digital KYC or agreement files uploaded yet.</p>
+                ) : (
+                  <div className="space-y-2">
+                    {tenantData.documents.map((doc) => (
+                      <div key={doc.id} className="p-2.5 rounded-lg border border-border bg-muted/20 text-xs flex items-center justify-between gap-2">
+                        <div>
+                          <div className="font-semibold">{doc.name}</div>
+                          <div className="text-muted-foreground">
+                            {doc.type} · {doc.verificationStatus}
+                          </div>
+                        </div>
+                        {doc.downloadURL && (
+                          <a
+                            href={doc.downloadURL}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="text-primary font-semibold hover:underline shrink-0"
+                          >
+                            View
+                          </a>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              <div className="bg-card border border-border rounded-xl p-4 space-y-3">
+                <h3 className="font-bold text-sm flex items-center gap-2">
+                  <Bell className="h-4 w-4 text-primary" /> Notifications & Notices
+                </h3>
+                {tenantData.notifications.length === 0 && tenantData.announcements.length === 0 ? (
+                  <p className="text-xs text-muted-foreground">No notifications yet.</p>
+                ) : (
+                  <div className="space-y-2 max-h-96 overflow-y-auto pr-1">
+                    {tenantData.announcements.map((a) => (
+                      <div key={a.id} className="p-3 rounded-lg border border-border bg-muted/20 text-xs">
+                        <div className="font-bold">{a.title}</div>
+                        <p className="text-muted-foreground mt-0.5">{a.body}</p>
+                      </div>
+                    ))}
+                    {tenantData.notifications.map((n) => (
+                      <div key={n.id} className="p-3 rounded-lg border border-border bg-muted/10 text-xs">
+                        <div className="font-semibold">{n.title}</div>
+                        <p className="text-muted-foreground mt-0.5">{n.message}</p>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
             </div>
           </div>
         )}

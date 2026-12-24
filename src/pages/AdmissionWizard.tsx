@@ -5,6 +5,11 @@ import { studentService } from "../services/studentService";
 import { configService } from "../services/configService";
 import { eventBus } from "../services/eventBus";
 import { storageService } from "../services/storageService";
+import { documentService } from "../services/documentService";
+import { invoiceService } from "../services/invoiceService";
+import { staffService } from "../services/staffService";
+import { cloudSyncService } from "../services/cloudSyncService";
+import { useAuth } from "../hooks/useAuth";
 import { useToast } from "../hooks/useToast";
 import { Card, CardContent } from "../components/ui/Card";
 import { Button } from "../components/ui/Button";
@@ -31,11 +36,15 @@ import {
 type WizardStep = 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8;
 
 export const AdmissionWizard: React.FC = () => {
+  const { user: currentUser } = useAuth();
   const toast = useToast();
   const navigate = useNavigate();
 
   const [currentStep, setCurrentStep] = useState<WizardStep>(1);
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [admittedStudent, setAdmittedStudent] = useState<{ id: string; name: string; email: string } | null>(null);
+  const [generatedInvite, setGeneratedInvite] = useState<{ code: string; url: string } | null>(null);
+  const [invitingPortal, setInvitingPortal] = useState(false);
 
   // --- WIZARD FORM STATE ---
   // Step 1: Identity
@@ -58,9 +67,11 @@ export const AdmissionWizard: React.FC = () => {
   // Step 2: Documents
   const [aadhaarUploaded, setAadhaarUploaded] = useState(false);
   const [agreementUploaded, setAgreementUploaded] = useState(false);
+  const [aadhaarFile, setAadhaarFile] = useState<File | null>(null);
+  const [agreementFile, setAgreementFile] = useState<File | null>(null);
 
   // Step 3: Accommodation
-  const [selectedBuilding, setSelectedBuilding] = useState("");
+  const [selectedBuilding, setSelectedBuilding] = useState(() => propertyService.getBuildings()[0]?.id ?? "");
   const [selectedRoom, setSelectedRoom] = useState("");
   const [selectedBed, setSelectedBed] = useState("");
 
@@ -68,6 +79,7 @@ export const AdmissionWizard: React.FC = () => {
   const [selectedPlanId, setSelectedPlanId] = useState(() => configService.getRentPlans()[0]?.id ?? "");
   const [discountAmount, setDiscountAmount] = useState<number>(0);
   const [additionalMealCharges, setAdditionalMealCharges] = useState(false);
+  const [generateFirstInvoice, setGenerateFirstInvoice] = useState(true);
 
   // Step 5: Agreement
   const [digitalAcceptance, setDigitalAcceptance] = useState(false);
@@ -243,25 +255,91 @@ export const AdmissionWizard: React.FC = () => {
   };
 
   const handleNextStep = () => {
-    setCurrentStep(prev => (prev < 8 ? (prev + 1) : prev) as WizardStep);
+    if (currentStep === 1) {
+      if (studentName.trim().length < 2) {
+        toast.warning("Please enter the resident's full name (at least 2 characters).");
+        return;
+      }
+      if (phone.replace(/\D/g, "").length < 7) {
+        toast.warning("Please enter a valid contact phone number.");
+        return;
+      }
+    }
+    if (currentStep === 3 && !selectedBed) {
+      toast.warning("Please select an available bed before proceeding.");
+      return;
+    }
+    if (currentStep === 5 && (!digitalAcceptance || typedSignature.trim().length < 2)) {
+      toast.warning("Please capture typed resident signature and acceptance before proceeding.");
+      return;
+    }
+    setCurrentStep((prev) => (prev < 8 ? (prev + 1) : prev) as WizardStep);
   };
 
   const handlePrevStep = () => {
-    setCurrentStep(prev => (prev > 1 ? (prev - 1) : prev) as WizardStep);
+    setCurrentStep((prev) => (prev > 1 ? (prev - 1) : prev) as WizardStep);
+  };
+
+  const handleGenerateAdmissionPortalInvite = async () => {
+    if (!admittedStudent || invitingPortal) return;
+    setInvitingPortal(true);
+    try {
+      const hostelId = currentUser?.hostelId || cloudSyncService.getActiveHostelId() || "H-101";
+      const created = await staffService.createInvite(
+        hostelId,
+        admittedStudent.email,
+        currentUser?.displayName || currentUser?.email || "Operator",
+        currentUser?.uid || "operator",
+        "tenant",
+        admittedStudent.id,
+        {
+          organisationId: currentUser?.organisationId,
+          hostelName: currentUser?.hostelName,
+        }
+      );
+      const originUrl = typeof window !== "undefined" ? window.location.origin : "";
+      const url = `${originUrl}/register?hostelId=${encodeURIComponent(hostelId)}&invite=${encodeURIComponent(created.id)}`;
+      setGeneratedInvite({ code: created.id, url });
+      void navigator.clipboard?.writeText(`Tenant Portal Link: ${url}\nHostel ID: ${hostelId}\nInvite Code: ${created.id}`);
+      toast.success(`Tenant Portal Invite ${created.id} created & copied.`);
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Could not generate tenant portal invite.");
+    } finally {
+      setInvitingPortal(false);
+    }
   };
 
   // AUTHORIZE ADMISSION SUBMIT
   const handleAuthorizeAdmission = async () => {
     if (isSubmitting) return;
+    if (studentName.trim().length < 2 || phone.replace(/\D/g, "").length < 7) {
+      toast.warning("Resident name and valid phone number are required.");
+      setCurrentStep(1);
+      return;
+    }
+    if (!selectedBed) {
+      toast.warning("Please select an available bed for this resident.");
+      setCurrentStep(3);
+      return;
+    }
+
     setIsSubmitting(true);
     toast.info("Registering profile databases, occupying beds, and generating financial ledger...");
 
-    const targetBed = selectedBed || "BD-102-A";
-    const targetRoom = selectedRoom || propertyService.getBeds().find(b => b.id === targetBed)?.roomId || "RM-102";
-    const targetFloor = floors.find(f => f.id === rooms.find(r => r.id === targetRoom)?.floorId);
-    const targetBuilding = selectedBuilding || targetFloor?.buildingId || "BLD-A";
+    const targetBedObj = propertyService.getBeds().find((b) => b.id === selectedBed);
+    if (!targetBedObj || targetBedObj.status !== "Available") {
+      setIsSubmitting(false);
+      toast.error("Selected bed is no longer available. Please choose another vacant bed.");
+      setCurrentStep(3);
+      return;
+    }
+    const targetBed = targetBedObj.id;
+    const targetRoom = selectedRoom || targetBedObj.roomId;
+    const targetFloor = floors.find((f) => f.id === rooms.find((r) => r.id === targetRoom)?.floorId);
+    const targetBuilding = selectedBuilding || targetFloor?.buildingId || "";
     const normalizedGender: "Male" | "Female" | "Other" =
       gender === "Female" || gender === "Other" ? gender : "Male";
+    const actorName = currentUser?.displayName || currentUser?.email || "Receptionist Warden";
 
     try {
       let resolvedPhotoUrl = photoData || undefined;
@@ -274,34 +352,95 @@ export const AdmissionWizard: React.FC = () => {
 
       // 1. Atomically admit resident and claim target bed
       const createdStudent = await studentService.admitStudentAtomic({
-        name: studentName || "Resident Tenant",
+        name: studentName.trim(),
         photo: resolvedPhotoUrl,
-        email: email || "resident@hostelos.com",
-        phone: phone || "+91 99000 00000",
+        email: email.trim() || `${studentName.trim().toLowerCase().replace(/\s+/g, ".")}@resident.local`,
+        phone: phone.trim(),
         dob: dob || "2003-08-15",
         gender: normalizedGender,
-        parentName: guardian || "Guardian",
-        parentPhone: emergencyContact || phone || "+91 99000 00000",
+        parentName: guardian.trim() || "Guardian",
+        parentPhone: emergencyContact.trim() || phone.trim(),
         parentRelation: "Guardian",
-        emergencyContactName: guardian || undefined,
-        emergencyContactPhone: emergencyContact || undefined,
+        emergencyContactName: guardian.trim() || undefined,
+        emergencyContactPhone: emergencyContact.trim() || undefined,
         stage: "Active Resident",
         status: "Active",
-        aadhaarUploaded,
-        collegeIdUploaded: agreementUploaded,
-        agreementUploaded,
+        aadhaarUploaded: aadhaarUploaded || Boolean(aadhaarFile),
+        collegeIdUploaded: agreementUploaded || Boolean(agreementFile),
+        agreementUploaded: agreementUploaded || Boolean(agreementFile) || Boolean(typedSignature.trim()),
         buildingId: targetBuilding,
         roomId: targetRoom,
         bedId: targetBed,
-        rentPlanId: selectedPlanId || "RP-1",
+        rentPlanId: selectedPlanId || rentPlans[0]?.id || "RP-1",
         depositPaid: Number(depositAmountCollected || 0),
         outstandingBalance: 0,
       });
 
-      // 2. Dispatch StudentAdmitted Event (eventRegistrar skips duplicate student creation when studentId exists)
+      // 2. Upload KYC / Agreement documents into Document Vault + Firebase Storage
+      if (aadhaarFile) {
+        const uploaded = await storageService.uploadDocumentFile(
+          "Student",
+          createdStudent.id,
+          `DOC-${Date.now()}-AADHAAR`,
+          aadhaarFile
+        );
+        await documentService.addDocument({
+          name: `${createdStudent.name} - Aadhaar ID`,
+          entityType: "Student",
+          entityId: createdStudent.id,
+          entityName: createdStudent.name,
+          type: "Identity Proof",
+          fileName: uploaded.fileName,
+          fileSize: uploaded.fileSize,
+          downloadURL: uploaded.downloadURL,
+          storagePath: uploaded.storagePath,
+          mimeType: uploaded.mimeType,
+          uploadedBy: actorName,
+          tags: ["KYC", "Aadhaar", "Admission"],
+        });
+      }
+      if (agreementFile || typedSignature.trim()) {
+        if (agreementFile) {
+          const uploadedAgr = await storageService.uploadDocumentFile(
+            "Student",
+            createdStudent.id,
+            `DOC-${Date.now()}-AGR`,
+            agreementFile
+          );
+          await documentService.addDocument({
+            name: `${createdStudent.name} - Signed Agreement`,
+            entityType: "Student",
+            entityId: createdStudent.id,
+            entityName: createdStudent.name,
+            type: "Agreement",
+            fileName: uploadedAgr.fileName,
+            fileSize: uploadedAgr.fileSize,
+            downloadURL: uploadedAgr.downloadURL,
+            storagePath: uploadedAgr.storagePath,
+            mimeType: uploadedAgr.mimeType,
+            uploadedBy: actorName,
+            tags: ["Agreement", "Admission"],
+          });
+        } else {
+          await documentService.addDocument({
+            name: `${createdStudent.name} - Digital Admission Agreement`,
+            entityType: "Student",
+            entityId: createdStudent.id,
+            entityName: createdStudent.name,
+            type: "Agreement",
+            fileName: `digital_agreement_${createdStudent.id}.txt`,
+            fileSize: "4 KB",
+            notes: `Digitally signed by '${typedSignature.trim()}' during admission.`,
+            uploadedBy: actorName,
+            tags: ["Digital-Signed", "Agreement"],
+          });
+        }
+      }
+
+      // 3. Dispatch StudentAdmitted Event (initializes Ledger + Deposit transaction)
       await eventBus.publish({
         eventType: "StudentAdmitted",
-        user: "Receptionist Warden",
+        user: actorName,
         module: "student",
         entityId: createdStudent.id,
         payloadSummary: `Guided Admission complete: ${createdStudent.name} allocated Bed ${targetBed}`,
@@ -315,10 +454,34 @@ export const AdmissionWizard: React.FC = () => {
           rentPlanId: createdStudent.rentPlanId,
           depositPaid: depositAmountCollected,
           depositCollected: depositAmountCollected,
-          paymentMethod
-        }
+          paymentMethod,
+        },
       });
 
+      // 4. Generate initial Monthly Rent Invoice if enabled
+      if (generateFirstInvoice && ledgerPreview.totalMonthly > 0) {
+        const currentPeriod = new Date().toISOString().slice(0, 7);
+        const dueDay = rentPlans.find((p) => p.id === selectedPlanId)?.dueDay || 5;
+        const dueDate = `${currentPeriod}-${String(Math.min(28, Math.max(1, dueDay))).padStart(2, "0")}`;
+        await invoiceService.createCustomInvoice({
+          studentId: createdStudent.id,
+          kind: "Monthly Rent",
+          amount: ledgerPreview.totalMonthly,
+          label: `Initial Monthly Rent (${currentPeriod})`,
+          dueDate,
+          periodKey: currentPeriod,
+          operator: actorName,
+          clientRequestId: `ADM-RENT-${createdStudent.id}-${currentPeriod}`,
+          notes: paymentRef ? `Ref at admission: ${paymentRef}` : "Generated on admission",
+        });
+      }
+
+      setAdmittedStudent({
+        id: createdStudent.id,
+        name: createdStudent.name,
+        email: createdStudent.email,
+      });
+      setGeneratedInvite(null);
       toast.success("Hostel admission authorized successfully!");
       setCurrentStep(8); // completed
     } catch (err: unknown) {
@@ -443,7 +606,7 @@ export const AdmissionWizard: React.FC = () => {
                     </div>
                   </div>
 
-                  <div className="grid grid-cols-3 gap-4">
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
                     <div className="space-y-1.5">
                       <Label htmlFor="id-gender">Gender</Label>
                       <select id="id-gender" value={gender} onChange={(e) => setGender(e.target.value)} className="flex h-9 w-full rounded-md border border-input bg-transparent px-3 py-1 text-sm focus-visible:outline-none">
@@ -571,50 +734,88 @@ export const AdmissionWizard: React.FC = () => {
                   </div>
 
                   <div className="space-y-3">
-                    <div className="border rounded-xl p-4 flex justify-between items-center bg-neutral-50/20 border-border/80">
+                    <div className="border rounded-xl p-4 flex flex-col sm:flex-row sm:justify-between sm:items-center gap-3 bg-neutral-50/20 border-border/80">
                       <div>
-                        <span className="font-semibold block text-neutral-800">Aadhaar National ID Card Copy</span>
-                        <span className="text-[10px] text-muted-foreground font-normal">Accepts scan pdf, jpg copy</span>
+                        <span className="font-semibold block">Aadhaar National ID Card Copy</span>
+                        <span className="text-[10px] text-muted-foreground font-normal">
+                          Upload scan (PDF/JPG/PNG) or verify physical copy
+                        </span>
                       </div>
-                      <label className="flex items-center space-x-2.5 cursor-pointer text-xs font-semibold">
-                        <input type="checkbox" checked={aadhaarUploaded} onChange={(e) => setAadhaarUploaded(e.target.checked)} className="rounded border-border text-primary focus:ring-primary h-4.5 w-4.5" />
-                        <span>Aadhaar Uploaded</span>
-                      </label>
+                      <div className="flex flex-wrap items-center gap-3">
+                        <input
+                          type="file"
+                          accept=".pdf,image/*"
+                          onChange={(e) => {
+                            const f = e.target.files?.[0] || null;
+                            setAadhaarFile(f);
+                            if (f) setAadhaarUploaded(true);
+                          }}
+                          className="text-[11px] max-w-[200px]"
+                        />
+                        <label className="flex items-center space-x-2 cursor-pointer text-xs font-semibold">
+                          <input
+                            type="checkbox"
+                            checked={aadhaarUploaded}
+                            onChange={(e) => setAadhaarUploaded(e.target.checked)}
+                            className="rounded border-border text-primary focus:ring-primary h-4 w-4"
+                          />
+                          <span>Verified Copy</span>
+                        </label>
+                      </div>
                     </div>
 
-                    <div className="border rounded-xl p-4 flex justify-between items-center bg-neutral-50/20 border-border/80">
+                    <div className="border rounded-xl p-4 flex flex-col sm:flex-row sm:justify-between sm:items-center gap-3 bg-neutral-50/20 border-border/80">
                       <div>
-                        <span className="font-semibold block text-neutral-800">College Admission Letter / Internship Signatures</span>
-                        <span className="text-[10px] text-muted-foreground font-normal">Accepts verification file proof</span>
+                        <span className="font-semibold block">College / Admission Agreement Document</span>
+                        <span className="text-[10px] text-muted-foreground font-normal">
+                          Upload signed proof or collect digital signature in Step 5
+                        </span>
                       </div>
-                      <label className="flex items-center space-x-2.5 cursor-pointer text-xs font-semibold">
-                        <input type="checkbox" checked={agreementUploaded} onChange={(e) => setAgreementUploaded(e.target.checked)} className="rounded border-border text-primary focus:ring-primary h-4.5 w-4.5" />
-                        <span>Lease Signed Agreement Uploaded</span>
-                      </label>
+                      <div className="flex flex-wrap items-center gap-3">
+                        <input
+                          type="file"
+                          accept=".pdf,image/*"
+                          onChange={(e) => {
+                            const f = e.target.files?.[0] || null;
+                            setAgreementFile(f);
+                            if (f) setAgreementUploaded(true);
+                          }}
+                          className="text-[11px] max-w-[200px]"
+                        />
+                        <label className="flex items-center space-x-2 cursor-pointer text-xs font-semibold">
+                          <input
+                            type="checkbox"
+                            checked={agreementUploaded}
+                            onChange={(e) => setAgreementUploaded(e.target.checked)}
+                            className="rounded border-border text-primary focus:ring-primary h-4 w-4"
+                          />
+                          <span>Verified Copy</span>
+                        </label>
+                      </div>
                     </div>
                   </div>
 
                   {/* Document preview frames */}
-                  <div className="grid grid-cols-2 gap-4">
-                    <div className="border rounded-xl p-3 h-32 flex flex-col justify-center items-center text-center bg-neutral-100/50">
-                      {aadhaarUploaded ? (
-                        <div className="text-[10px] text-neutral-800 font-mono space-y-1">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                    <div className="border rounded-xl p-3 h-28 flex flex-col justify-center items-center text-center bg-muted/30">
+                      {aadhaarFile || aadhaarUploaded ? (
+                        <div className="text-[10px] font-mono space-y-1">
                           <CheckCircle className="h-5 w-5 mx-auto text-emerald-600 mb-1" />
-                          <span>AADHAAR_PREVIEW.PDF</span>
+                          <span>{aadhaarFile ? aadhaarFile.name : "Physical Copy Verified"}</span>
                         </div>
                       ) : (
-                        <span className="text-[10px] text-muted-foreground italic">Aadhaar Preview empty.</span>
+                        <span className="text-[10px] text-muted-foreground italic">No Aadhaar file selected yet.</span>
                       )}
                     </div>
 
-                    <div className="border rounded-xl p-3 h-32 flex flex-col justify-center items-center text-center bg-neutral-100/50">
-                      {agreementUploaded ? (
-                        <div className="text-[10px] text-neutral-800 font-mono space-y-1">
+                    <div className="border rounded-xl p-3 h-28 flex flex-col justify-center items-center text-center bg-muted/30">
+                      {agreementFile || agreementUploaded ? (
+                        <div className="text-[10px] font-mono space-y-1">
                           <CheckCircle className="h-5 w-5 mx-auto text-emerald-600 mb-1" />
-                          <span>AGREEMENT_SIGN.PDF</span>
+                          <span>{agreementFile ? agreementFile.name : "Physical Agreement Verified"}</span>
                         </div>
                       ) : (
-                        <span className="text-[10px] text-muted-foreground italic">Agreement Preview empty.</span>
+                        <span className="text-[10px] text-muted-foreground italic">No agreement file selected yet.</span>
                       )}
                     </div>
                   </div>
@@ -630,7 +831,7 @@ export const AdmissionWizard: React.FC = () => {
                     <Building className="h-4 w-4 text-muted-foreground" />
                   </div>
 
-                  <div className="grid grid-cols-2 gap-4">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                     <div className="space-y-1.5">
                       <Label htmlFor="acc-bld">Select Building Block</Label>
                       <select id="acc-bld" value={selectedBuilding} onChange={(e) => setSelectedBuilding(e.target.value)} className="flex h-9 w-full rounded-md border border-input bg-transparent px-3 py-1 text-sm focus-visible:outline-none">
@@ -700,7 +901,7 @@ export const AdmissionWizard: React.FC = () => {
                     <CreditCard className="h-4 w-4 text-muted-foreground" />
                   </div>
 
-                  <div className="grid grid-cols-2 gap-4">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                     <div className="space-y-1.5">
                       <Label htmlFor="fin-plan">Select Rent Plan structure</Label>
                       <select id="fin-plan" value={selectedPlanId} onChange={(e) => handlePlanChange(e.target.value)} className="flex h-9 w-full rounded-md border border-input bg-transparent px-3 py-1 text-sm focus-visible:outline-none">
@@ -722,6 +923,15 @@ export const AdmissionWizard: React.FC = () => {
                     <label className="flex items-center space-x-2.5 cursor-pointer text-xs font-semibold">
                       <input type="checkbox" checked={additionalMealCharges} onChange={(e) => setAdditionalMealCharges(e.target.checked)} className="rounded border-border text-primary focus:ring-primary h-4.5 w-4.5" />
                       <span>Include monthly kitchen meal plans (+₹2,500/mo)</span>
+                    </label>
+                    <label className="flex items-center space-x-2.5 cursor-pointer text-xs font-semibold">
+                      <input
+                        type="checkbox"
+                        checked={generateFirstInvoice}
+                        onChange={(e) => setGenerateFirstInvoice(e.target.checked)}
+                        className="rounded border-border text-primary focus:ring-primary h-4.5 w-4.5"
+                      />
+                      <span>Generate current month Rent Invoice on admission completion</span>
                     </label>
                   </div>
 
@@ -769,7 +979,7 @@ export const AdmissionWizard: React.FC = () => {
                     </div>
                   </div>
 
-                  <div className="grid grid-cols-2 gap-4">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                     <div className="space-y-1.5">
                       <Label htmlFor="agr-sig">Type Student Name to sign</Label>
                       <Input id="agr-sig" placeholder="e.g. Ramesh Kumar" value={typedSignature} onChange={(e) => setTypedSignature(e.target.value)} />
@@ -794,7 +1004,7 @@ export const AdmissionWizard: React.FC = () => {
                     <CreditCard className="h-4 w-4 text-muted-foreground" />
                   </div>
 
-                  <div className="grid grid-cols-3 gap-4">
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
                     <div className="space-y-1.5">
                       <Label htmlFor="pay-amt">Collect Deposit Amount (₹)</Label>
                       <Input id="pay-amt" type="number" value={depositAmountCollected || ""} onChange={(e) => setDepositAmountCollected(Number(e.target.value))} />
@@ -874,30 +1084,62 @@ export const AdmissionWizard: React.FC = () => {
 
               {/* STEP 8: COMPLETE SUCCESS */}
               {currentStep === 8 && (
-                <div className="flex flex-col justify-center items-center text-center space-y-4 pt-10 min-h-[300px]">
+                <div className="flex flex-col justify-center items-center text-center space-y-4 py-8 min-h-[300px]">
                   <div className="h-16 w-16 rounded-full bg-emerald-100 flex justify-center items-center text-emerald-600">
                     <Sparkles className="h-8 w-8 animate-pulse" />
                   </div>
-                  <div className="space-y-1 max-w-sm">
-                    <h3 className="font-display font-bold text-lg text-neutral-900">Hostel Onboarding Complete!</h3>
+                  <div className="space-y-1 max-w-md">
+                    <h3 className="font-display font-bold text-lg text-foreground">Hostel Onboarding Complete!</h3>
                     <p className="text-xs text-muted-foreground">
-                      Bed status has cascade locked to occupied. Rent Ledger generated and first credit transaction logged.
+                      Bed allocated, deposit ledger posted{generateFirstInvoice ? ", initial rent invoice generated" : ""}, and KYC records filed in Document Vault.
                     </p>
                   </div>
-                  <div className="pt-4 flex space-x-2">
+                  {generatedInvite && (
+                    <div className="w-full max-w-md p-3 rounded-xl bg-emerald-500/10 border border-emerald-500/30 text-left space-y-1">
+                      <div className="flex items-center justify-between font-bold text-emerald-700 dark:text-emerald-300">
+                        <span>Tenant Portal Invite Ready</span>
+                        <span className="font-mono">{generatedInvite.code}</span>
+                      </div>
+                      <p className="text-[11px] text-muted-foreground break-all">{generatedInvite.url}</p>
+                    </div>
+                  )}
+                  <div className="pt-2 flex flex-wrap justify-center gap-2">
                     <Button size="sm" onClick={() => navigate("/dashboard/owner/residents")}>
-                      View Resident directory
+                      View Resident Directory
                     </Button>
-                    <Button size="sm" variant="outline" className="border-border/80 text-neutral-800 font-bold" onClick={() => {
-                      // reset wizard
-                      setCurrentStep(1);
-                      setStudentName("");
-                      setPhone("");
-                      clearPhoto();
-                      setAadhaarUploaded(false);
-                      setAgreementUploaded(false);
-                    }}>
-                      Onboard another
+                    {admittedStudent && !generatedInvite && (
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        disabled={invitingPortal}
+                        onClick={() => void handleGenerateAdmissionPortalInvite()}
+                        className="border-primary/40 text-primary font-bold"
+                      >
+                        {invitingPortal ? "Creating Invite..." : "Issue Tenant Portal Invite"}
+                      </Button>
+                    )}
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      className="font-bold"
+                      onClick={() => {
+                        setCurrentStep(1);
+                        setStudentName("");
+                        setPhone("");
+                        setEmail("");
+                        clearPhoto();
+                        setAadhaarUploaded(false);
+                        setAgreementUploaded(false);
+                        setAadhaarFile(null);
+                        setAgreementFile(null);
+                        setSelectedBed("");
+                        setTypedSignature("");
+                        setDigitalAcceptance(false);
+                        setAdmittedStudent(null);
+                        setGeneratedInvite(null);
+                      }}
+                    >
+                      Onboard Another
                     </Button>
                   </div>
                 </div>

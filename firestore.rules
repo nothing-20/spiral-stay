@@ -719,7 +719,16 @@ service cloud.firestore {
       }
 
       match /buildings/{buildingId} {
-        allow read, create, update: if isOpsOrOwner(hostelId);
+        allow get: if isOpsOrOwner(hostelId)
+          || (
+            isActiveMember(hostelId)
+            && currentUser().role in ['tenant', 'customer']
+            && ('linkedStudentId' in currentUser())
+            && exists(/databases/$(database)/documents/hostels/$(hostelId)/students/$(currentUser().linkedStudentId))
+            && get(/databases/$(database)/documents/hostels/$(hostelId)/students/$(currentUser().linkedStudentId)).data.buildingId == buildingId
+          );
+        allow list: if isOpsOrOwner(hostelId);
+        allow create, update: if isOpsOrOwner(hostelId);
         allow delete: if isOwner(hostelId);
       }
 
@@ -734,14 +743,30 @@ service cloud.firestore {
       }
 
       match /rooms/{roomId} {
-        allow read: if isOpsOrOwner(hostelId);
+        allow get: if isOpsOrOwner(hostelId)
+          || (
+            isActiveMember(hostelId)
+            && currentUser().role in ['tenant', 'customer']
+            && ('linkedStudentId' in currentUser())
+            && exists(/databases/$(database)/documents/hostels/$(hostelId)/students/$(currentUser().linkedStudentId))
+            && get(/databases/$(database)/documents/hostels/$(hostelId)/students/$(currentUser().linkedStudentId)).data.roomId == roomId
+          );
+        allow list: if isOpsOrOwner(hostelId);
         allow create: if isOpsOrOwner(hostelId) && validRoomCreate(roomId);
         allow update: if isOpsOrOwner(hostelId) && validRoomUpdate(hostelId, roomId);
         allow delete: if isOwner(hostelId);
       }
 
       match /beds/{bedId} {
-        allow read: if isOpsOrOwner(hostelId);
+        allow get: if isOpsOrOwner(hostelId)
+          || (
+            isActiveMember(hostelId)
+            && currentUser().role in ['tenant', 'customer']
+            && ('linkedStudentId' in currentUser())
+            && exists(/databases/$(database)/documents/hostels/$(hostelId)/students/$(currentUser().linkedStudentId))
+            && get(/databases/$(database)/documents/hostels/$(hostelId)/students/$(currentUser().linkedStudentId)).data.bedId == bedId
+          );
+        allow list: if isOpsOrOwner(hostelId);
         allow create: if isOpsOrOwner(hostelId) && validBedCreate(hostelId, bedId);
         allow update: if isOpsOrOwner(hostelId)
           && request.resource.data.id == resource.data.id
@@ -937,7 +962,8 @@ service cloud.firestore {
       }
 
       match /paymentLinks/{linkId} {
-        allow read: if isOpsOrOwner(hostelId);
+        allow read: if isOpsOrOwner(hostelId)
+          || isTenantSelf(hostelId, resource.data.studentId);
         allow create, update: if isOpsOrOwner(hostelId)
           && request.resource.data.id == linkId
           && request.resource.data.invoiceId is string

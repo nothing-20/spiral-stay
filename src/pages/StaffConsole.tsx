@@ -1,5 +1,7 @@
 import React, { useEffect, useState } from "react";
+import { useSearchParams } from "react-router-dom";
 import { staffService } from "../services/staffService";
+import { studentService } from "../services/studentService";
 import { opsTaskService, OpsTaskItem, OpsTaskStatus } from "../services/opsTaskService";
 import { auditService, AuditLogEntry } from "../services/auditService";
 import {
@@ -40,6 +42,7 @@ export interface StaffConsoleProps {
 }
 
 export const StaffConsole: React.FC<StaffConsoleProps> = ({ defaultTab }) => {
+  const [searchParams] = useSearchParams();
   const { user, updateUser } = useAuth();
   const { hasPermission } = usePermission();
   const toast = useToast();
@@ -49,8 +52,13 @@ export const StaffConsole: React.FC<StaffConsoleProps> = ({ defaultTab }) => {
   const hostelId = user?.hostelId || cloudSyncService.getActiveHostelId() || "mock-hostel-1";
   const actorName = user?.displayName || user?.email || "Operator";
 
+  const urlTab = searchParams.get("tab") as StaffConsoleProps["defaultTab"] | null;
+  const validStaffTabs = ["roster", "attendance", "payroll", "tasks", "invites", "activity"];
+  const initialTab =
+    defaultTab || (urlTab && validStaffTabs.includes(urlTab) ? urlTab : "roster");
+
   const [activeTab, setActiveTab] = useState<"roster" | "attendance" | "payroll" | "tasks" | "invites" | "activity">(
-    defaultTab || "roster"
+    initialTab
   );
   const [profiles, setProfiles] = useState<StaffProfileRecord[]>(() => staffService.getStaffProfiles());
   const [attendanceList, setAttendanceList] = useState<StaffAttendanceRecord[]>(() => staffService.getAttendance());
@@ -78,6 +86,7 @@ export const StaffConsole: React.FC<StaffConsoleProps> = ({ defaultTab }) => {
   const [auditLogs, setAuditLogs] = useState<AuditLogEntry[]>(() => auditService.getAuditLogs());
   const [inviteEmail, setInviteEmail] = useState("");
   const [inviteRole, setInviteRole] = useState<StaffInvite["role"]>("receptionist");
+  const [inviteStudentId, setInviteStudentId] = useState("");
   const [busy, setBusy] = useState(false);
 
   // Add/Edit staff roster sheet
@@ -212,9 +221,11 @@ export const StaffConsole: React.FC<StaffConsoleProps> = ({ defaultTab }) => {
         inviteEmail,
         actorName,
         user?.uid || "owner",
-        inviteRole
+        inviteRole,
+        inviteRole === "tenant" ? inviteStudentId : undefined
       );
       setInviteEmail("");
+      setInviteStudentId("");
       toast.success(`Invite code ${created.id} created.`);
       await reloadData();
     } catch (err: unknown) {
@@ -483,6 +494,31 @@ export const StaffConsole: React.FC<StaffConsoleProps> = ({ defaultTab }) => {
                 <option value="operations">Operations (Legacy)</option>
                 <option value="tenant">Tenant Portal</option>
               </select>
+              {inviteRole === "tenant" && (
+                <select
+                  aria-label="Select Resident for Tenant Portal Invite"
+                  value={inviteStudentId}
+                  onChange={(e) => {
+                    const sid = e.target.value;
+                    setInviteStudentId(sid);
+                    const matchedStu = studentService.getStudents().find((s) => s.id === sid);
+                    if (matchedStu?.email && !inviteEmail.trim()) {
+                      setInviteEmail(matchedStu.email);
+                    }
+                  }}
+                  className="h-9 rounded-md border border-input bg-transparent px-2.5 text-xs shrink-0"
+                >
+                  <option value="">Select active resident *</option>
+                  {studentService
+                    .getStudents()
+                    .filter((s) => s.status === "Active")
+                    .map((s) => (
+                      <option key={s.id} value={s.id}>
+                        {s.name} ({s.id})
+                      </option>
+                    ))}
+                </select>
+              )}
               <Button size="sm" onClick={() => void handleCreateInvite()} isLoading={busy} className="h-9 shrink-0">
                 <Plus className="h-3.5 w-3.5 mr-1.5" /> Create Invite
               </Button>
@@ -512,13 +548,17 @@ export const StaffConsole: React.FC<StaffConsoleProps> = ({ defaultTab }) => {
                       <Button
                         size="sm"
                         variant="ghost"
-                        className="h-7 px-2"
+                        className="h-7 px-2 text-[11px]"
                         onClick={() => {
-                          void navigator.clipboard?.writeText(`Hostel ID: ${hostelId}\nInvite Code: ${inv.id}`);
-                          toast.info("Copied invite credentials.");
+                          const originUrl = typeof window !== "undefined" ? window.location.origin : "";
+                          const link = `${originUrl}/register?hostelId=${encodeURIComponent(hostelId)}&invite=${encodeURIComponent(inv.id)}`;
+                          void navigator.clipboard?.writeText(
+                            `Link: ${link}\nHostel ID: ${hostelId}\nInvite Code: ${inv.id}`
+                          );
+                          toast.info("Copied onboarding link & invite credentials.");
                         }}
                       >
-                        <Copy className="h-3 w-3" />
+                        <Copy className="h-3 w-3 mr-1" /> Link
                       </Button>
                       {inv.status === "active" && (
                         <Button

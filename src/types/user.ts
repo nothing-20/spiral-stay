@@ -103,6 +103,7 @@ export interface StaffInvite {
   id: string;
   organisationId?: string;
   hostelId: string;
+  hostelName?: string;
   email: string;
   role:
     | 'org_admin'

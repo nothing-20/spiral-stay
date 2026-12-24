@@ -541,3 +541,28 @@ test("Complete Readiness: toggleOrgSubscriptionRenewalServer handles cancel, rea
     /Super Admin reactivation/i
   );
 });
+
+test("Complete Readiness: staffService.createInvite enforces linkedStudentId for tenant invites and attaches org/hostel metadata", async () => {
+  localStorage.clear();
+  localStorage.setItem(
+    "hostelos_db_hostels",
+    JSON.stringify([{ id: "H-META-1", organisationId: "ORG-META-1", name: "Lotus Residency" }])
+  );
+
+  await assert.rejects(
+    () => staffService.createInvite("H-META-1", "res@example.com", "Owner", "uid-o", "tenant"),
+    /requires selecting an active resident/i
+  );
+
+  const invite = await staffService.createInvite(
+    "H-META-1",
+    "res@example.com",
+    "Owner",
+    "uid-o",
+    "tenant",
+    "STU-991"
+  );
+  assert.equal(invite.organisationId, "ORG-META-1");
+  assert.equal(invite.hostelName, "Lotus Residency");
+  assert.equal(invite.linkedStudentId, "STU-991");
+});

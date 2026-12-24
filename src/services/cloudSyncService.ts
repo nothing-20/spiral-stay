@@ -646,11 +646,59 @@ export const cloudSyncService = {
               const stu = stripCloudMeta({ id: snap.id, ...snap.data() } as Record<string, unknown>);
               localStorage.setItem(COLLECTION_CACHE_MAP.students, JSON.stringify([stu]));
               dispatchDomainSignals("students");
+
+              const assignedFetches: Array<
+                Promise<void>
+              > = [];
+              if (typeof stu.buildingId === "string" && stu.buildingId) {
+                assignedFetches.push(
+                  getDoc(doc(firestore, "hostels", hostelId, "buildings", stu.buildingId))
+                    .then((bSnap) => {
+                      if (!isStillActiveSession() || !bSnap.exists()) return;
+                      localStorage.setItem(
+                        COLLECTION_CACHE_MAP.buildings,
+                        JSON.stringify([stripCloudMeta({ id: bSnap.id, ...bSnap.data() } as Record<string, unknown>)])
+                      );
+                      dispatchDomainSignals("buildings");
+                    })
+                    .catch(() => undefined)
+                );
+              }
+              if (typeof stu.roomId === "string" && stu.roomId) {
+                assignedFetches.push(
+                  getDoc(doc(firestore, "hostels", hostelId, "rooms", stu.roomId))
+                    .then((rSnap) => {
+                      if (!isStillActiveSession() || !rSnap.exists()) return;
+                      localStorage.setItem(
+                        COLLECTION_CACHE_MAP.rooms,
+                        JSON.stringify([stripCloudMeta({ id: rSnap.id, ...rSnap.data() } as Record<string, unknown>)])
+                      );
+                      dispatchDomainSignals("rooms");
+                    })
+                    .catch(() => undefined)
+                );
+              }
+              if (typeof stu.bedId === "string" && stu.bedId) {
+                assignedFetches.push(
+                  getDoc(doc(firestore, "hostels", hostelId, "beds", stu.bedId))
+                    .then((bedSnap) => {
+                      if (!isStillActiveSession() || !bedSnap.exists()) return;
+                      localStorage.setItem(
+                        COLLECTION_CACHE_MAP.beds,
+                        JSON.stringify([stripCloudMeta({ id: bedSnap.id, ...bedSnap.data() } as Record<string, unknown>)])
+                      );
+                      dispatchDomainSignals("beds");
+                    })
+                    .catch(() => undefined)
+                );
+              }
+              void Promise.all(assignedFetches);
             }
           })
         );
         const tenantOwnedCols: SyncedCollectionName[] = [
           "invoices",
+          "paymentLinks",
           "payments",
           "transactions",
           "bankTransfers",
@@ -661,7 +709,6 @@ export const cloudSyncService = {
           "visitors",
           "mealSubscriptions",
           "mealParticipation",
-          "documents",
         ];
         for (const colName of tenantOwnedCols) {
           const storageKey = COLLECTION_CACHE_MAP[colName];
@@ -684,6 +731,24 @@ export const cloudSyncService = {
             )
           );
         }
+        newUnsubs.push(
+          onSnapshot(
+            query(
+              collection(firestore, "hostels", hostelId, "documents"),
+              where("entityType", "==", "Student"),
+              where("entityId", "==", linkedStudentId)
+            ),
+            (snapshot) => {
+              if (!isStillActiveSession()) return;
+              const docs = snapshot.docs.map((d) =>
+                stripCloudMeta({ id: d.id, ...d.data() } as Record<string, unknown>)
+              );
+              localStorage.setItem(COLLECTION_CACHE_MAP.documents, JSON.stringify(docs));
+              dispatchDomainSignals("documents");
+            },
+            () => undefined
+          )
+        );
       }
       const tenantSharedCols: SyncedCollectionName[] = [
         "mealMenus",

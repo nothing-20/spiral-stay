@@ -21,12 +21,12 @@ export const OnboardingChecklistBanner: React.FC<{ organisationId?: string }> = 
     {
       label: "Organization Profile",
       done: checklist.orgProfileCompleted,
-      to: "/dashboard/settings",
+      to: "/dashboard/settings?tab=profile",
     },
     {
       label: "Initial Property Address",
       done: checklist.propertySetupCompleted,
-      to: "/dashboard/settings",
+      to: "/dashboard/settings?tab=profile",
     },
     {
       label: "Rooms & Beds Created",
@@ -36,12 +36,12 @@ export const OnboardingChecklistBanner: React.FC<{ organisationId?: string }> = 
     {
       label: "Invite Staff / Desk",
       done: checklist.initialStaffInvited,
-      to: "/dashboard/settings",
+      to: "/dashboard/owner/staff?tab=invites",
     },
     {
       label: `Plan: ${ent.plan.name}`,
       done: checklist.planSelected,
-      to: "/dashboard/settings",
+      to: "/dashboard/settings?tab=billing",
     },
   ];
 

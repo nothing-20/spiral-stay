@@ -1401,8 +1401,60 @@ async function run() {
     stage: "Active Resident",
     status: "Active",
     hostelId: hostelA,
+    buildingId: "BLD-TEN-A",
+    roomId: "RM-TEN-A",
+    bedId: "BD-TEN-A",
     depositPaid: 10000,
     outstandingBalance: 9500,
+  });
+  await setDoc(doc(ownerA.db, "hostels", hostelA, "buildings", "BLD-TEN-A"), {
+    id: "BLD-TEN-A",
+    name: "Resident Block A",
+  });
+  await setDoc(doc(ownerA.db, "hostels", hostelA, "rooms", "RM-TEN-A"), {
+    id: "RM-TEN-A",
+    roomNumber: "105",
+    capacity: 2,
+    bedCount: 1,
+    floorId: "FLR-TEN-A",
+    status: "active",
+  });
+  await setDoc(doc(ownerA.db, "hostels", hostelA, "rooms", "RM-TEN-OTHER"), {
+    id: "RM-TEN-OTHER",
+    roomNumber: "106",
+    capacity: 2,
+    bedCount: 1,
+    floorId: "FLR-TEN-A",
+    status: "active",
+  });
+  const tenBedBatch = writeBatch(ownerA.db);
+  tenBedBatch.set(doc(ownerA.db, "hostels", hostelA, "beds", "BD-TEN-A"), {
+    id: "BD-TEN-A",
+    roomId: "RM-TEN-A",
+    bedNumber: "A",
+    status: "Occupied",
+    occupiedByStudentId: "STU-TENANT-A",
+  });
+  tenBedBatch.update(doc(ownerA.db, "hostels", hostelA, "rooms", "RM-TEN-A"), {
+    bedCount: 2,
+    lastBedOpId: "BD-TEN-A",
+  });
+  await tenBedBatch.commit();
+  await setDoc(doc(ownerA.db, "hostels", hostelA, "paymentLinks", "PL-TEN-A"), {
+    id: "PL-TEN-A",
+    invoiceId: "INV-TENANT-A",
+    studentId: "STU-TENANT-A",
+    amount: 9500,
+    currency: "INR",
+    status: "Active",
+  });
+  await setDoc(doc(ownerA.db, "hostels", hostelA, "paymentLinks", "PL-TEN-OTHER"), {
+    id: "PL-TEN-OTHER",
+    invoiceId: "INV-TENANT-OTHER",
+    studentId: "STU-TENANT-OTHER",
+    amount: 9500,
+    currency: "INR",
+    status: "Active",
   });
   await setDoc(doc(ownerA.db, "hostels", hostelA, "students", "STU-TENANT-OTHER"), {
     id: "STU-TENANT-OTHER",
@@ -1487,6 +1539,30 @@ async function run() {
     query(collection(tenantA.db, "hostels", hostelA, "walletTransactions"), where("studentId", "==", "STU-TENANT-A"))
   );
   assert.equal(selfWalletSnap.size, 1);
+
+  // Tenant can read own assigned building/room/bed and own payment link, CANNOT list rooms or read other rooms/links
+  const selfBldSnap = await getDoc(doc(tenantA.db, "hostels", hostelA, "buildings", "BLD-TEN-A"));
+  assert.equal(selfBldSnap.exists(), true);
+  const selfRoomSnap = await getDoc(doc(tenantA.db, "hostels", hostelA, "rooms", "RM-TEN-A"));
+  assert.equal(selfRoomSnap.exists(), true);
+  const selfBedSnap = await getDoc(doc(tenantA.db, "hostels", hostelA, "beds", "BD-TEN-A"));
+  assert.equal(selfBedSnap.exists(), true);
+  const selfLinkSnap = await getDocsFromServer(
+    query(collection(tenantA.db, "hostels", hostelA, "paymentLinks"), where("studentId", "==", "STU-TENANT-A"))
+  );
+  assert.equal(selfLinkSnap.size, 1);
+  await expectDenied(
+    "tenant list rooms denied",
+    getDocsFromServer(collection(tenantA.db, "hostels", hostelA, "rooms"))
+  );
+  await expectDenied(
+    "tenant read other resident room denied",
+    getDoc(doc(tenantA.db, "hostels", hostelA, "rooms", "RM-TEN-OTHER"))
+  );
+  await expectDenied(
+    "tenant read other resident paymentLink denied",
+    getDoc(doc(tenantA.db, "hostels", hostelA, "paymentLinks", "PL-TEN-OTHER"))
+  );
 
   // Tenant can update ONLY non-financial contact info on own profile; financial/bed spoofing is denied
   await updateDoc(doc(tenantA.db, "hostels", hostelA, "students", "STU-TENANT-A"), {
