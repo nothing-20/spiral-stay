@@ -36,14 +36,14 @@ export function Dialog({ isOpen, onClose, children }: DialogProps) {
   if (!isOpen) return null;
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-2.5 sm:p-4 safe-area-inset-top safe-area-inset-bottom">
       {/* Overlay */}
       <div
         className="fixed inset-0 bg-neutral-950/40 dark:bg-neutral-950/60 backdrop-blur-sm transition-opacity duration-200"
         onClick={onClose}
       />
       {/* Content Container */}
-      <div className="relative z-50 w-full max-w-lg scale-100 rounded-xl border border-border bg-background p-6 shadow-xl animate-fade-in duration-200 max-h-[90vh] overflow-y-auto">
+      <div className="relative z-50 w-full max-w-lg scale-100 rounded-xl border border-border bg-background p-4 sm:p-6 shadow-xl animate-fade-in duration-200 max-h-[88vh] overflow-y-auto">
         <button
           onClick={onClose}
           className="absolute right-4 top-4 rounded-md p-1 opacity-70 hover:opacity-100 hover:bg-accent transition-all"

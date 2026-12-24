@@ -20,7 +20,7 @@ export const BottomSheet: React.FC<BottomSheetProps> = ({
   description,
   children,
   footer,
-  maxHeight = "max-h-[90vh]",
+  maxHeight = "max-h-[88vh]",
   className,
 }) => {
   useEffect(() => {
@@ -70,7 +70,7 @@ export const BottomSheet: React.FC<BottomSheetProps> = ({
         </div>
 
         {/* Header */}
-        <div className="flex items-center justify-between px-5 py-3.5 border-b border-border/60 shrink-0">
+        <div className="flex items-center justify-between px-4 sm:px-5 py-3 border-b border-border/60 shrink-0">
           <div className="space-y-0.5 pr-6">
             {title && (
               <h3 className="font-display font-bold text-base md:text-lg text-foreground leading-snug">
@@ -91,13 +91,13 @@ export const BottomSheet: React.FC<BottomSheetProps> = ({
         </div>
 
         {/* Body Content (Scrollable) */}
-        <div className="flex-1 overflow-y-auto px-5 py-4 space-y-4">
+        <div className="flex-1 overflow-y-auto px-4 sm:px-5 py-3.5 sm:py-4 space-y-4">
           {children}
         </div>
 
         {/* Sticky Action Footer */}
         {footer && (
-          <div className="border-t border-border/60 px-5 py-3.5 bg-card/90 backdrop-blur-md shrink-0 flex items-center justify-end space-x-2">
+          <div className="border-t border-border/60 px-4 sm:px-5 py-3 bg-card/90 backdrop-blur-md shrink-0 flex items-center justify-end space-x-2">
             {footer}
           </div>
         )}

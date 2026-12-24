@@ -153,8 +153,8 @@ export const DashboardLayout: React.FC = () => {
             </div>
             {isSidebarOpen && (
               <div className="flex flex-col">
-                <span className="font-display font-bold text-base leading-none tracking-tight">HostelOS</span>
-                <span className="text-[10px] text-muted-foreground font-medium mt-0.5">Mobile-First PG Manager</span>
+                <span className="font-display font-bold text-base leading-none tracking-tight">Spiral Stay</span>
+                <span className="text-[10px] text-muted-foreground font-medium mt-0.5">Hostel &amp; PG OS</span>
               </div>
             )}
           </div>
@@ -246,15 +246,15 @@ export const DashboardLayout: React.FC = () => {
       <div className="flex-1 flex flex-col h-full overflow-hidden relative">
         
         {/* Top Navbar Header */}
-        <header className="min-h-14 border-b border-border/80 flex items-center justify-between px-4 sm:px-6 bg-card/70 backdrop-blur-md select-none shrink-0 z-10 safe-area-inset-top">
-          <div className="flex items-center space-x-3">
+        <header className="min-h-14 border-b border-border/80 flex items-center justify-between gap-2 px-3 sm:px-6 bg-card/85 backdrop-blur-md select-none shrink-0 z-10 safe-area-inset-top">
+          <div className="flex items-center gap-2 sm:gap-3 min-w-0">
             {/* Mobile Brand Logo */}
             {!isDesktop && (
-              <div className="flex items-center space-x-2">
-                <div className="bg-primary text-primary-foreground p-1.5 rounded-lg shadow-sm">
+              <div className="flex items-center gap-1.5 min-w-0">
+                <div className="bg-primary text-primary-foreground p-1.5 rounded-lg shadow-sm shrink-0">
                   <Building2 className="h-4 w-4" />
                 </div>
-                <span className="font-display font-bold text-sm tracking-tight">HostelOS</span>
+                <span className="font-display font-bold text-sm tracking-tight truncate">Spiral Stay</span>
               </div>
             )}
             
@@ -302,23 +302,23 @@ export const DashboardLayout: React.FC = () => {
             )}
 
             {/* Network & Cloud Sync Resilience Status Pill */}
-            <div className="flex items-center">
+            <div className="flex items-center shrink-0">
               {!isOnline ? (
-                <div className="flex items-center space-x-1 px-2 py-0.5 rounded-full bg-rose-500/10 text-rose-600 border border-rose-500/20 text-[10px] font-bold">
-                  <WifiOff className="h-3 w-3" />
-                  <span>Offline (Cached)</span>
+                <div className="flex items-center gap-1 px-1.5 sm:px-2 py-0.5 rounded-full bg-rose-500/10 text-rose-600 border border-rose-500/20 text-[10px] font-bold">
+                  <WifiOff className="h-3 w-3 shrink-0" />
+                  <span>Offline</span>
                 </div>
               ) : syncState === "error" ? (
                 <div
                   title={lastError || "Cloud synchronization error"}
-                  className="flex items-center space-x-1 px-2 py-0.5 rounded-full bg-rose-500/10 text-rose-600 border border-rose-500/20 text-[10px] font-bold"
+                  className="flex items-center gap-1 px-1.5 sm:px-2 py-0.5 rounded-full bg-rose-500/10 text-rose-600 border border-rose-500/20 text-[10px] font-bold"
                 >
                   <span>Sync Error</span>
                 </div>
               ) : isSyncing ? (
-                <div className="flex items-center space-x-1 px-2 py-0.5 rounded-full bg-amber-500/10 text-amber-600 border border-amber-500/20 text-[10px] font-bold animate-pulse">
-                  <RefreshCw className="h-3 w-3 animate-spin" />
-                  <span>{pendingWrites > 0 ? `Syncing (${pendingWrites})` : "Syncing"}</span>
+                <div className="flex items-center gap-1 px-1.5 sm:px-2 py-0.5 rounded-full bg-amber-500/10 text-amber-600 border border-amber-500/20 text-[10px] font-bold animate-pulse">
+                  <RefreshCw className="h-3 w-3 animate-spin shrink-0" />
+                  <span>{pendingWrites > 0 ? `(${pendingWrites})` : "Syncing"}</span>
                 </div>
               ) : (
                 <div className="hidden sm:flex items-center space-x-1 px-2 py-0.5 rounded-full bg-emerald-500/10 text-emerald-600 border border-emerald-500/20 text-[10px] font-semibold">
@@ -346,12 +346,17 @@ export const DashboardLayout: React.FC = () => {
           </div>
 
           {/* Quick Actions Bar */}
-          <div className="flex items-center space-x-2">
+          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
             
             {/* Theme Trigger */}
             <Dropdown>
               <DropdownTrigger asChild>
-                <Button variant="ghost" size="icon" className="h-8 w-8 rounded-full border border-border/40">
+                <Button
+                  variant="ghost"
+                  size="icon"
+                  aria-label="Toggle theme"
+                  className="h-8 w-8 rounded-full border border-border/40"
+                >
                   {theme === "dark" ? (
                     <Moon className="h-3.5 w-3.5 text-indigo-400" />
                   ) : theme === "light" ? (
@@ -377,14 +382,22 @@ export const DashboardLayout: React.FC = () => {
             {/* Live Notifications */}
             <Dropdown>
               <DropdownTrigger asChild>
-                <Button variant="ghost" size="icon" className="h-8 w-8 rounded-full border border-border/40 relative">
+                <Button
+                  variant="ghost"
+                  size="icon"
+                  aria-label="Open notifications"
+                  className="h-8 w-8 rounded-full border border-border/40 relative"
+                >
                   <Bell className="h-3.5 w-3.5" />
                   {unreadCount > 0 && (
                     <span className="absolute top-0.5 right-0.5 h-2 w-2 rounded-full bg-rose-500 ring-2 ring-card animate-pulse" />
                   )}
                 </Button>
               </DropdownTrigger>
-              <DropdownMenu align="right" className="w-80 p-0 overflow-hidden shadow-2xl">
+              <DropdownMenu
+                align="right"
+                className="fixed inset-x-3 top-[calc(3.5rem+env(safe-area-inset-top,0px))] w-auto max-w-none sm:inset-x-auto sm:top-auto sm:absolute sm:right-0 sm:mt-2 sm:w-80 p-0 overflow-hidden shadow-2xl"
+              >
                 <div className="flex items-center justify-between p-4 border-b border-border/60">
                   <span className="font-display font-semibold text-sm">Hostel Notifications</span>
                   {unreadCount > 0 && (
@@ -441,14 +454,14 @@ export const DashboardLayout: React.FC = () => {
             {/* Profile Dropdown */}
             <Dropdown>
               <DropdownTrigger asChild>
-                <Button variant="ghost" className="h-8 pl-1.5 pr-2.5 rounded-full border border-border/40 flex items-center space-x-1.5">
+                <Button variant="ghost" className="h-8 pl-1.5 pr-1.5 sm:pr-2.5 rounded-full border border-border/40 flex items-center space-x-1.5">
                   <div className="h-5 w-5 rounded-full bg-primary flex items-center justify-center font-display font-bold text-[10px] text-primary-foreground uppercase">
                     {user.email.substring(0, 2)}
                   </div>
                   <span className="text-xs font-semibold hidden sm:inline-block max-w-[80px] truncate">{user.displayName || 'Operator'}</span>
                 </Button>
               </DropdownTrigger>
-              <DropdownMenu align="right" className="w-56 p-1">
+              <DropdownMenu align="right" className="w-[min(14rem,calc(100vw-1rem))] p-1">
                 <div className="px-3 py-2 text-xs border-b border-border/40">
                   <span className="font-semibold text-foreground block truncate">{user.displayName || 'System User'}</span>
                   <span className="text-muted-foreground block truncate mt-0.5 text-[11px]">{user.email}</span>
@@ -514,76 +527,76 @@ export const DashboardLayout: React.FC = () => {
 
         {/* 5-ITEM PRIMARY MOBILE BOTTOM NAVIGATION BAR */}
         {!isDesktop && (
-          <nav className="fixed bottom-0 left-0 right-0 z-40 bg-card/95 backdrop-blur-lg border-t border-border/80 px-2 py-1.5 flex items-center justify-around shadow-2xl safe-area-inset-bottom">
+          <nav className="fixed bottom-0 left-0 right-0 z-40 bg-card/95 backdrop-blur-lg border-t border-border/80 px-1.5 py-1.5 flex items-center justify-between gap-0.5 shadow-2xl safe-area-inset-bottom">
             
             {/* 1. Home */}
             <Link
               to={homePath}
               className={cn(
-                "flex flex-col items-center justify-center py-1 px-3 rounded-xl transition-all duration-150 touch-manipulation min-w-[56px] min-h-[48px]",
+                "flex-1 min-w-0 flex flex-col items-center justify-center py-1 px-1 rounded-xl transition-all duration-150 touch-manipulation min-h-[48px]",
                 isHomeActive 
                   ? "text-primary font-bold bg-primary/10" 
                   : "text-muted-foreground hover:text-foreground active:scale-95"
               )}
             >
               <LayoutDashboard className={cn("h-5 w-5", isHomeActive && "stroke-[2.5]")} />
-              <span className="text-[10px] mt-0.5">Home</span>
+              <span className="text-[10px] mt-0.5 truncate max-w-full">Home</span>
             </Link>
 
             {/* 2. Residents */}
             <Link
               to={residentsPath}
               className={cn(
-                "flex flex-col items-center justify-center py-1 px-3 rounded-xl transition-all duration-150 touch-manipulation min-w-[56px] min-h-[48px]",
+                "flex-1 min-w-0 flex flex-col items-center justify-center py-1 px-1 rounded-xl transition-all duration-150 touch-manipulation min-h-[48px]",
                 isResidentsActive 
                   ? "text-primary font-bold bg-primary/10" 
                   : "text-muted-foreground hover:text-foreground active:scale-95"
               )}
             >
               <Users className={cn("h-5 w-5", isResidentsActive && "stroke-[2.5]")} />
-              <span className="text-[10px] mt-0.5">Residents</span>
+              <span className="text-[10px] mt-0.5 truncate max-w-full">Residents</span>
             </Link>
 
             {/* 3. Money (Finance) */}
             <Link
               to={moneyPath}
               className={cn(
-                "flex flex-col items-center justify-center py-1 px-3 rounded-xl transition-all duration-150 touch-manipulation min-w-[56px] min-h-[48px]",
+                "flex-1 min-w-0 flex flex-col items-center justify-center py-1 px-1 rounded-xl transition-all duration-150 touch-manipulation min-h-[48px]",
                 isMoneyActive 
                   ? "text-primary font-bold bg-primary/10" 
                   : "text-muted-foreground hover:text-foreground active:scale-95"
               )}
             >
               <IndianRupee className={cn("h-5 w-5", isMoneyActive && "stroke-[2.5]")} />
-              <span className="text-[10px] mt-0.5">Money</span>
+              <span className="text-[10px] mt-0.5 truncate max-w-full">Money</span>
             </Link>
 
             {/* 4. Kitchen */}
             <Link
               to={kitchenPath}
               className={cn(
-                "flex flex-col items-center justify-center py-1 px-3 rounded-xl transition-all duration-150 touch-manipulation min-w-[56px] min-h-[48px]",
+                "flex-1 min-w-0 flex flex-col items-center justify-center py-1 px-1 rounded-xl transition-all duration-150 touch-manipulation min-h-[48px]",
                 isKitchenActive 
                   ? "text-primary font-bold bg-primary/10" 
                   : "text-muted-foreground hover:text-foreground active:scale-95"
               )}
             >
               <Utensils className={cn("h-5 w-5", isKitchenActive && "stroke-[2.5]")} />
-              <span className="text-[10px] mt-0.5">Kitchen</span>
+              <span className="text-[10px] mt-0.5 truncate max-w-full">Kitchen</span>
             </Link>
 
             {/* 5. More Hub */}
             <button
               onClick={() => setIsMoreSheetOpen(true)}
               className={cn(
-                "flex flex-col items-center justify-center py-1 px-3 rounded-xl transition-all duration-150 touch-manipulation min-w-[56px] min-h-[48px] cursor-pointer",
+                "flex-1 min-w-0 flex flex-col items-center justify-center py-1 px-1 rounded-xl transition-all duration-150 touch-manipulation min-h-[48px] cursor-pointer",
                 isMoreActive 
                   ? "text-primary font-bold bg-primary/10" 
                   : "text-muted-foreground hover:text-foreground active:scale-95"
               )}
             >
               <MoreHorizontal className={cn("h-5 w-5", isMoreActive && "stroke-[2.5]")} />
-              <span className="text-[10px] mt-0.5">More</span>
+              <span className="text-[10px] mt-0.5 truncate max-w-full">More</span>
             </button>
 
           </nav>
@@ -595,9 +608,30 @@ export const DashboardLayout: React.FC = () => {
       <BottomSheet
         isOpen={isMoreSheetOpen}
         onClose={() => setIsMoreSheetOpen(false)}
-        title="HostelOS Management Hub"
+        title="Spiral Stay Management Hub"
         description="Access rooms, workflows, automations, vault, and system settings"
       >
+        {orgProperties.length > 0 && (
+          <div className="p-2.5 rounded-xl bg-muted/50 border border-border/60 flex items-center justify-between gap-2">
+            <span className="text-[11px] font-bold text-muted-foreground uppercase shrink-0">Property</span>
+            <select
+              aria-label="Mobile Property Switcher"
+              value={activeProperty?.id || ""}
+              onChange={(e) => {
+                if (e.target.value && e.target.value !== activeProperty?.id) {
+                  organisationService.switchActiveProperty(e.target.value, user, updateUser);
+                }
+              }}
+              className="flex-1 min-w-0 h-8 px-2 rounded-lg border border-border bg-background text-xs font-semibold truncate"
+            >
+              {orgProperties.map((prop) => (
+                <option key={prop.id} value={prop.id}>
+                  {prop.name}
+                </option>
+              ))}
+            </select>
+          </div>
+        )}
         <div className="grid grid-cols-2 gap-3 py-1">
           
           {/* Tile 1: Rooms & Property */}
