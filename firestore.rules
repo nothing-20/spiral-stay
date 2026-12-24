@@ -260,8 +260,16 @@ service cloud.firestore {
         && request.resource.data.status == 'trialing'
         && (!('failedPaymentAttempts' in request.resource.data) || request.resource.data.failedPaymentAttempts == 0)
         && (!('lastPaymentId' in request.resource.data) || request.resource.data.lastPaymentId == null)
-        && exists(/databases/$(database)/documents/organisations/$(orgId))
-        && get(/databases/$(database)/documents/organisations/$(orgId)).data.ownerUid == request.auth.uid
+        && (
+          (
+            exists(/databases/$(database)/documents/organisations/$(orgId))
+            && get(/databases/$(database)/documents/organisations/$(orgId)).data.ownerUid == request.auth.uid
+          )
+          || (
+            existsAfter(/databases/$(database)/documents/organisations/$(orgId))
+            && getAfter(/databases/$(database)/documents/organisations/$(orgId)).data.ownerUid == request.auth.uid
+          )
+        )
         && (
           !('planId' in request.resource.data)
           || !exists(/databases/$(database)/documents/platformPlans/$(request.resource.data.planId))

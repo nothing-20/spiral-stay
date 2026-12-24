@@ -273,7 +273,7 @@ export const Register: React.FC = () => {
             ownerUid: firebaseUser.uid,
             ownerName: data.name.trim(),
             email: cleanEmail,
-            phone: data.orgPhone?.trim() || undefined,
+            ...(data.orgPhone?.trim() ? { phone: data.orgPhone.trim() } : {}),
             defaultCurrency: "INR",
             defaultLanguage: "en",
             propertyIds: [generatedHostelId],

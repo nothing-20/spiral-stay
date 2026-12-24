@@ -18,20 +18,9 @@ export const AuthLayout: React.FC = () => {
   }
 
   return (
-    <div className="app-viewport-shell w-full flex overflow-hidden bg-background text-foreground transition-colors duration-200 safe-area-inset-top">
-      {/* Top-left mobile/compact back button */}
-      <div className="fixed top-3 left-3 z-50 lg:hidden safe-area-inset-top">
-        <Link
-          to="/"
-          aria-label="Back to home"
-          className="h-9 w-9 rounded-full border border-border/60 bg-card/85 backdrop-blur flex items-center justify-center text-foreground hover:bg-muted shadow-sm"
-        >
-          <ArrowLeft className="h-4 w-4" />
-        </Link>
-      </div>
-
-      {/* Top absolute theme button */}
-      <div className="fixed top-3 right-3 sm:top-4 sm:right-4 z-50 safe-area-inset-top">
+    <div className="app-viewport-shell w-full flex overflow-hidden bg-background text-foreground transition-colors duration-200">
+      {/* Top absolute theme button (Desktop only — mobile uses stationary header bar) */}
+      <div className="hidden lg:block fixed top-4 right-4 z-50">
         <Dropdown>
           <DropdownTrigger asChild>
             <Button variant="ghost" size="icon" className="rounded-full bg-card/85 backdrop-blur border border-border/40">
@@ -88,21 +77,54 @@ export const AuthLayout: React.FC = () => {
         </div>
       </div>
 
-      {/* Right side: Keyboard-Aware Independently Scrollable Auth Viewport */}
-      <div
-        data-app-scroll-region="auth"
-        className="w-full lg:w-1/2 h-full min-h-0 overflow-y-auto overscroll-y-contain relative"
-      >
-        {/* Soft Ambient light background element */}
-        <div className="fixed lg:absolute top-[80%] right-[80%] w-[50%] h-[50%] rounded-full bg-neutral-200/40 dark:bg-neutral-800/10 blur-[80px] pointer-events-none" />
+      {/* Right side: Stationary Mobile Auth Header + Keyboard-Aware Independently Scrollable Auth Viewport */}
+      <div className="w-full lg:w-1/2 h-full min-h-0 flex flex-col overflow-hidden relative">
+        <header className="lg:hidden shrink-0 z-20 border-b border-border/60 bg-card/95 backdrop-blur px-3 py-2 flex items-center justify-between gap-2 safe-area-inset-top">
+          <Link
+            to="/"
+            aria-label="Back to home"
+            className="h-8 w-8 rounded-xl border border-border/60 bg-background/70 flex items-center justify-center text-foreground hover:bg-muted shrink-0"
+          >
+            <ArrowLeft className="h-4 w-4" />
+          </Link>
+          <div className="flex items-center gap-2 min-w-0">
+            <Building2 className="h-4 w-4 text-primary shrink-0" />
+            <span className="font-display font-bold text-sm tracking-tight truncate">Spiral Stay</span>
+          </div>
+          <Dropdown>
+            <DropdownTrigger asChild>
+              <Button variant="ghost" size="icon" className="h-8 w-8 rounded-full border border-border/40 shrink-0">
+                {theme === "dark" ? (
+                  <Moon className="h-3.5 w-3.5" />
+                ) : theme === "light" ? (
+                  <Sun className="h-3.5 w-3.5" />
+                ) : (
+                  <Monitor className="h-3.5 w-3.5" />
+                )}
+              </Button>
+            </DropdownTrigger>
+            <DropdownMenu align="right">
+              <DropdownItem onClick={() => setTheme("light")} className="flex items-center space-x-2">
+                <Sun className="h-4 w-4" /> <span>Light</span>
+              </DropdownItem>
+              <DropdownItem onClick={() => setTheme("dark")} className="flex items-center space-x-2">
+                <Moon className="h-4 w-4" /> <span>Dark</span>
+              </DropdownItem>
+              <DropdownItem onClick={() => setTheme("system")} className="flex items-center space-x-2">
+                <Monitor className="h-4 w-4" /> <span>System</span>
+              </DropdownItem>
+            </DropdownMenu>
+          </Dropdown>
+        </header>
 
-        <div className="min-h-full flex flex-col justify-center items-center px-4 py-12 sm:p-10 pb-[calc(2rem+env(safe-area-inset-bottom,0px)+var(--keyboard-height,0px))] relative z-10">
-          <div className="w-full max-w-md my-auto">
-            <div className="flex items-center space-x-2.5 mb-4 sm:mb-8 lg:hidden justify-center">
-              <Building2 className="h-6 w-6 text-primary" />
-              <span className="font-display font-bold text-xl sm:text-2xl tracking-tight">Spiral Stay</span>
+        <div
+          data-app-scroll-region="auth"
+          className="flex-1 min-h-0 overflow-y-auto overscroll-y-contain relative"
+        >
+          <div className="min-h-full flex flex-col justify-center items-center px-4 py-4 sm:p-10 pb-[calc(1.5rem+env(safe-area-inset-bottom,0px)+var(--keyboard-height,0px))] relative z-10">
+            <div className="w-full max-w-md my-auto">
+              <Outlet />
             </div>
-            <Outlet />
           </div>
         </div>
       </div>

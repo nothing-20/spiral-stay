@@ -106,26 +106,66 @@ async function run() {
   );
   console.log("✔ Unauthenticated Firestore & Storage access denied");
 
-  // 2. Owner A provisions Hostel A atomically
+  // 2. Owner A provisions Organisation + Hostel + Trial Subscription + User Profile atomically (matches Register.tsx)
   const ownerACred = await createUserWithEmailAndPassword(ownerA.auth, "ownerA@example.com", "Secret123!");
   const ownerAUid = ownerACred.user.uid;
+  const orgA = `ORG-A-${Date.now()}`;
   const ownerBatch = writeBatch(ownerA.db);
+  ownerBatch.set(doc(ownerA.db, "organisations", orgA), {
+    id: orgA,
+    name: "Hostel Alpha Group",
+    ownerUid: ownerAUid,
+    ownerName: "Owner Alpha",
+    email: "ownerA@example.com",
+    defaultCurrency: "INR",
+    defaultLanguage: "en",
+    propertyIds: [hostelA],
+    dpdpRetentionDays: 1095,
+    createdAt: now,
+    updatedAt: now,
+  });
   ownerBatch.set(doc(ownerA.db, "hostels", hostelA), {
     id: hostelA,
+    organisationId: orgA,
     name: "Hostel Alpha",
     ownerUid: ownerAUid,
+    ownerEmail: "ownerA@example.com",
     createdAt: now,
+    updatedAt: now,
+  });
+  ownerBatch.set(doc(ownerA.db, "orgSubscriptions", orgA), {
+    id: orgA,
+    organisationId: orgA,
+    organisationName: "Hostel Alpha Group",
+    ownerUid: ownerAUid,
+    ownerEmail: "ownerA@example.com",
+    hostelId: hostelA,
+    planId: "starter",
+    planName: "Starter Trial",
+    billingInterval: "monthly",
+    status: "trialing",
+    trialEndsAt: now,
+    currentPeriodStart: now,
+    currentPeriodEnd: now,
+    cancelAtPeriodEnd: false,
+    failedPaymentAttempts: 0,
+    updatedAt: now,
+    updatedBy: "Owner Alpha",
   });
   ownerBatch.set(doc(ownerA.db, "users", ownerAUid), {
     uid: ownerAUid,
     email: "ownerA@example.com",
-    role: "owner",
+    displayName: "Owner Alpha",
+    role: "org_owner",
+    organisationId: orgA,
     hostelId: hostelA,
+    hostelName: "Hostel Alpha",
     status: "active",
     createdAt: now,
+    lastLogin: now,
   });
   await ownerBatch.commit();
-  console.log("✔ Owner A provisioned multi-tenant hostel atomically");
+  console.log("✔ Owner A provisioned multi-tenant org + hostel + trial subscription + profile atomically");
 
   // 3. Attacker cannot self-assign owner role to existing hostel or elevate own role
   const attackerCred = await createUserWithEmailAndPassword(
