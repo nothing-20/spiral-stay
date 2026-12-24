@@ -28,6 +28,7 @@ npm run cap:sync
 ```
 
 > Never commit native credential files (`google-services.json`, `GoogleService-Info.plist`, `.keystore`, `.jks`). All are git-ignored.
+> For the full Windows Android Studio, `keytool` SHA-1/SHA-256, ADB physical device testing, App Check Play Integrity, and backend FCM dispatcher guide, see [`docs/ANDROID_FIREBASE_WINDOWS_GUIDE.md`](./ANDROID_FIREBASE_WINDOWS_GUIDE.md).
 
 ## 3. Manual Configuration Required Before Store Release
 

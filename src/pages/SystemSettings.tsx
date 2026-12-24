@@ -1634,6 +1634,8 @@ export const SystemSettings: React.FC = () => {
                             setPushStatus(latest);
                             if (res.registered) {
                               toast.success("Device registered for push notifications.");
+                            } else if (res.error) {
+                              toast.warning(res.error);
                             } else {
                               toast.warning(`Push permission is ${res.permission}.`);
                             }
