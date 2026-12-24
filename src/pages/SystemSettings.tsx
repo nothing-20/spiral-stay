@@ -190,6 +190,8 @@ export const SystemSettings: React.FC = () => {
       setStaffMembers(members);
       setAuditLogs(auditService.getAuditLogs());
       setSyncStatus(cloudSyncService.getStatus());
+      const latestPush = await pushNotificationService.getStatus();
+      setPushStatus(latestPush);
     } catch (err) {
       console.error("[SETTINGS] Failed refreshing team/cloud panels:", err);
     }

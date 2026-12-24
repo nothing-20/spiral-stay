@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useState, useCallback } from "react";
+import React, { createContext, useContext, useState, useCallback, useEffect } from "react";
 import { AlertCircle, CheckCircle, Info, TriangleAlert, X } from "lucide-react";
 import { cn } from "../utils/cn";
 
@@ -38,6 +38,17 @@ export const ToastProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     },
     [dismiss]
   );
+
+  useEffect(() => {
+    const handleForegroundPush = (event: Event) => {
+      const custom = event as CustomEvent<{ title?: string; body?: string }>;
+      const title = custom.detail?.title || "Spiral Stay Update";
+      const message = custom.detail?.body || "You have a new notification.";
+      toast({ type: "info", title, message, duration: 5000 });
+    };
+    window.addEventListener("hostelos_push_foreground", handleForegroundPush);
+    return () => window.removeEventListener("hostelos_push_foreground", handleForegroundPush);
+  }, [toast]);
 
   return (
     <ToastContext.Provider value={{ toast, toasts, dismiss }}>

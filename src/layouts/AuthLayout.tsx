@@ -18,9 +18,9 @@ export const AuthLayout: React.FC = () => {
   }
 
   return (
-    <div className="min-h-screen flex bg-background text-foreground transition-colors duration-200">
+    <div className="min-h-screen flex bg-background text-foreground transition-colors duration-200 safe-area-inset-top safe-area-inset-bottom">
       {/* Top absolute theme button */}
-      <div className="absolute top-4 right-4 z-50">
+      <div className="fixed top-4 right-4 z-50 safe-area-inset-top">
         <Dropdown>
           <DropdownTrigger asChild>
             <Button variant="ghost" size="icon" className="rounded-full">

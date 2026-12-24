@@ -14,6 +14,7 @@ import { getStorage, connectStorageEmulator, FirebaseStorage } from 'firebase/st
 import { getFunctions, connectFunctionsEmulator, Functions } from 'firebase/functions';
 import { getAnalytics, isSupported, Analytics } from 'firebase/analytics';
 import { initializeAppCheck, ReCaptchaEnterpriseProvider, AppCheck } from 'firebase/app-check';
+import { Capacitor } from '@capacitor/core';
 
 const PLACEHOLDER_VALUES = new Set([
   '',
@@ -119,10 +120,13 @@ function initializeFirebaseInstances(): void {
     connectFunctionsEmulator(functions, '127.0.0.1', 5001);
   }
 
+  // Web ReCaptchaEnterpriseProvider rejects Capacitor WebView origins (https://localhost / capacitor://localhost);
+  // native App Check requires Play Integrity / DeviceCheck when enabled.
   if (
     typeof window !== 'undefined' &&
     isFirstInit &&
     !useFirebaseEmulators &&
+    !Capacitor.isNativePlatform() &&
     hasRealValue(appCheckSiteKey)
   ) {
     try {

@@ -2010,6 +2010,15 @@ async function run() {
       platform: "desktop_invalid",
     })
   );
+  await expectDenied(
+    "unexpected extra field rejected on deviceToken",
+    setDoc(doc(ownerA.db, "users", ownerAUid, "deviceTokens", "tok_extra_key"), {
+      uid: ownerAUid,
+      token: "fcm_valid_length_1234567890",
+      platform: "android",
+      spoofAdminPayload: "arbitrary_data",
+    })
+  );
   await deleteDoc(doc(ownerA.db, "users", ownerAUid, "deviceTokens", "tok_android_1"));
 
   console.log("✔ Phase E/F SaaS governance, billing immutability, invite locks & support isolation verified");

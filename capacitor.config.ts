@@ -23,7 +23,7 @@ const config: CapacitorConfig = {
     StatusBar: {
       overlaysWebView: false,
       backgroundColor: '#09090b',
-      style: 'LIGHT',
+      style: 'DARK',
     },
     PushNotifications: {
       presentationOptions: ['badge', 'sound', 'alert'],
