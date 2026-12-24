@@ -12,7 +12,6 @@ const ROOT_EXIT_ROUTES = new Set([
   '/register',
   '/dashboard/owner',
   '/dashboard/operations',
-  '/dashboard/finance',
   '/tenant',
   '/super-admin',
 ]);

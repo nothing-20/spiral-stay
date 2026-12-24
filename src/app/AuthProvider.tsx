@@ -394,6 +394,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
           }
 
           if (!userDoc.exists()) {
+            if (isNativePlatform()) {
+              await pushNotificationService.unregisterDeviceForUser(firebaseUser.uid).catch(() => undefined);
+            }
             clearClientSessionState(
               'No hostel membership profile was found for this account. Please register a new Hostel/PG or sign up with a staff invite code.'
             );
@@ -403,6 +406,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
           const profileData = userDoc.data() as Omit<UserProfile, 'uid'>;
           if (profileData.status === 'disabled') {
+            if (isNativePlatform()) {
+              await pushNotificationService.unregisterDeviceForUser(firebaseUser.uid).catch(() => undefined);
+            }
             clearClientSessionState('This operator account has been disabled by the hostel owner.');
             await signOut(firebaseAuth);
             await purgeFirestorePersistenceAndReset({ reinitialize: true });
@@ -446,6 +452,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
           // Live listener on users/{uid}: immediately revoke access if owner disables this account mid-session
           activeProfileUnsubRef.current = onSnapshot(userDocRef, async (snap) => {
             if (!snap.exists()) {
+              if (isNativePlatform()) {
+                await pushNotificationService.unregisterDeviceForUser(firebaseUser.uid).catch(() => undefined);
+              }
               clearClientSessionState('Your operator profile was removed by the administrator.');
               await signOut(firebaseAuth).catch(() => undefined);
               await purgeFirestorePersistenceAndReset({ reinitialize: true });
@@ -453,6 +462,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
             }
             const liveData = snap.data() as Omit<UserProfile, 'uid'>;
             if (liveData.status === 'disabled') {
+              if (isNativePlatform()) {
+                await pushNotificationService.unregisterDeviceForUser(firebaseUser.uid).catch(() => undefined);
+              }
               clearClientSessionState('Your operator account has been disabled by the hostel owner.');
               await signOut(firebaseAuth).catch(() => undefined);
               await purgeFirestorePersistenceAndReset({ reinitialize: true });
@@ -509,6 +521,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
           setLoading(false);
         }
       } else {
+        if (isNativePlatform()) {
+          void pushNotificationService.unregisterDeviceForUser(null);
+        }
         cloudSyncService.stopRealtimeSync();
         activeSessionRef.current = null;
         setUser(null);

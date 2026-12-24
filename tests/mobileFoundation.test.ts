@@ -9,10 +9,11 @@ import { pushNotificationService } from "../src/services/pushNotificationService
 
 const rootDir = process.cwd();
 
-test("Phase Mobile 1: Capacitor config sets exact package ID, app name, and dist webDir", () => {
+test("Phase Mobile 1: Capacitor config sets exact package ID, app name, StatusBar style, and dist webDir", () => {
   assert.equal(capacitorConfig.appId, "in.spiralworld.spiralstay");
   assert.equal(capacitorConfig.appName, "Spiral Stay");
   assert.equal(capacitorConfig.webDir, "dist");
+  assert.equal(capacitorConfig.plugins?.StatusBar?.style, "DARK");
 });
 
 test("Phase Mobile 1: Android & iOS native projects exist with required permissions", () => {
@@ -44,13 +45,13 @@ test("Phase Mobile 1: isRootExitRoute detects top-level screens vs nested routes
   assert.equal(isRootExitRoute("/login"), true);
   assert.equal(isRootExitRoute("/dashboard/owner"), true);
   assert.equal(isRootExitRoute("/dashboard/operations"), true);
-  assert.equal(isRootExitRoute("/dashboard/finance"), true);
   assert.equal(isRootExitRoute("/tenant"), true);
   assert.equal(isRootExitRoute("/super-admin"), true);
 
   assert.equal(isRootExitRoute("/dashboard/students"), false);
   assert.equal(isRootExitRoute("/dashboard/admissions"), false);
   assert.equal(isRootExitRoute("/dashboard/settings"), false);
+  assert.equal(isRootExitRoute("/dashboard/finance"), false);
 });
 
 test("Phase Mobile 1: web runtime keeps safe non-native fallbacks", async () => {
@@ -70,9 +71,16 @@ test("Phase Mobile 1: web runtime keeps safe non-native fallbacks", async () => 
   assert.deepEqual(regResult, { registered: false, permission: "unsupported" });
 });
 
-test("Phase Mobile 1: firestore.rules enforces strict owner isolation on deviceTokens", () => {
+test("Phase Mobile 1: firestore.rules enforces strict owner isolation & field bounds on deviceTokens, and App Check skips Web reCAPTCHA on native", () => {
   const rules = readFileSync(path.join(rootDir, "firestore.rules"), "utf8");
   assert.ok(rules.includes("match /deviceTokens/{tokenId}"));
   assert.ok(rules.includes("request.auth.uid == uid"));
   assert.ok(rules.includes("platform in ['android', 'ios', 'web']"));
+  assert.ok(rules.includes("request.resource.data.keys().hasOnly(["));
+
+  const fbConfig = readFileSync(path.join(rootDir, "src", "firebase", "config.ts"), "utf8");
+  assert.ok(fbConfig.includes("!Capacitor.isNativePlatform()"));
+
+  const pushSvc = readFileSync(path.join(rootDir, "src", "services", "pushNotificationService.ts"), "utf8");
+  assert.ok(pushSvc.includes("PushNotifications.unregister()"));
 });

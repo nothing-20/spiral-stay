@@ -98,12 +98,32 @@ export const pushNotificationService = {
       return { registered: false, permission: receiveStatus };
     }
 
+    if (getNativePlatform() === 'android') {
+      await PushNotifications.createChannel({
+        id: 'spiral_stay_alerts',
+        name: 'Spiral Stay Alerts',
+        description: 'Rent dues, approvals, resident requests, and property alerts',
+        importance: 4,
+        visibility: 1,
+        sound: 'default',
+        vibration: true,
+      }).catch(() => undefined);
+    }
+
     const regHandle = await PushNotifications.addListener('registration', (token: Token) => {
       if (!token.value || activePushUid !== params.uid) return;
+      const previousToken =
+        typeof localStorage !== 'undefined' ? localStorage.getItem(FCM_TOKEN_KEY) : null;
       if (typeof localStorage !== 'undefined') {
         localStorage.setItem(FCM_TOKEN_KEY, token.value);
       }
       if (isFirebaseConfigured && db) {
+        if (previousToken && previousToken !== token.value) {
+          const oldTokenDocId = hashTokenId(previousToken);
+          void deleteDoc(doc(db, 'users', params.uid, 'deviceTokens', oldTokenDocId)).catch(
+            () => undefined
+          );
+        }
         const tokenDocId = hashTokenId(token.value);
         void setDoc(
           doc(db, 'users', params.uid, 'deviceTokens', tokenDocId),
@@ -131,11 +151,14 @@ export const pushNotificationService = {
     const recvHandle = await PushNotifications.addListener(
       'pushNotificationReceived',
       (notification: PushNotificationSchema) => {
-        if (typeof window !== 'undefined') {
-          window.dispatchEvent(new Event('hostelos_notifications_updated'));
-        }
         const title = notification.title || 'Spiral Stay Update';
         const body = notification.body || '';
+        if (typeof window !== 'undefined') {
+          window.dispatchEvent(new Event('hostelos_notifications_updated'));
+          window.dispatchEvent(
+            new CustomEvent('hostelos_push_foreground', { detail: { title, body } })
+          );
+        }
         params.onForegroundAlert?.(title, body);
       }
     );
@@ -146,6 +169,7 @@ export const pushNotificationService = {
         const route = action.notification?.data?.route;
         if (
           typeof route === 'string' &&
+          !route.startsWith('//') &&
           (route.startsWith('/dashboard') || route.startsWith('/tenant') || route.startsWith('/super-admin'))
         ) {
           params.onNotificationRoute?.(route);
@@ -166,6 +190,9 @@ export const pushNotificationService = {
     if (uid && cachedToken && isFirebaseConfigured && db) {
       const tokenDocId = hashTokenId(cachedToken);
       await deleteDoc(doc(db, 'users', uid, 'deviceTokens', tokenDocId)).catch(() => undefined);
+    }
+    if (isNativePlatform()) {
+      await PushNotifications.unregister().catch(() => undefined);
     }
     if (typeof localStorage !== 'undefined') {
       localStorage.removeItem(FCM_TOKEN_KEY);

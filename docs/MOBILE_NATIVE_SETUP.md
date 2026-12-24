@@ -58,3 +58,8 @@ npm run cap:sync
 - **iOS (App Store `.ipa` — requires macOS + Xcode):**
   1. Install Xcode and Swift Package Manager / CocoaPods dependencies on macOS (`npx cap sync ios`).
   2. Open `npm run cap:ios` in Xcode, configure signing team + provisioning profile for `in.spiralworld.spiralstay`, and Archive for TestFlight / App Store Connect.
+
+### D. Native App Check & Backend Push Dispatch
+
+- **Firebase App Check:** Web `ReCaptchaEnterpriseProvider` is skipped automatically on native Capacitor origins (`https://localhost` / `capacitor://localhost`). If enabling `ENFORCE_APP_CHECK=true` on Cloud Functions for native apps, register Play Integrity (Android) and DeviceCheck / App Attest (iOS) providers in Firebase Console and attach a native App Check token plugin before enforcement.
+- **Backend FCM Dispatch:** Client registration persists active tokens under `users/{uid}/deviceTokens/{tokenId}` and revokes them on sign out or account disablement; Cloud Functions notification triggers are required to dispatch live FCM messages to stored tokens.
