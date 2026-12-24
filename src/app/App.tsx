@@ -10,6 +10,7 @@ import { ErrorBoundary } from "../components/ErrorBoundary";
 import { router } from "./routes";
 import { initEventSubscriptions } from "./eventRegistrar";
 import { monitoringService } from "../services/monitoringService";
+import { initNativeShell } from "../services/nativeMobileService";
 
 // Setup global TanStack Query Client for REST/Firebase states sync
 const queryClient = new QueryClient({
@@ -23,10 +24,33 @@ const queryClient = new QueryClient({
 });
 
 export const App: React.FC = () => {
-  // Initialize Enterprise Event Bus subscriptions & global client error capture
+  // Initialize Enterprise Event Bus subscriptions, global error capture, and Capacitor native shell
   useEffect(() => {
     initEventSubscriptions();
-    return monitoringService.installGlobalHandlers();
+    const uninstallErrors = monitoringService.installGlobalHandlers();
+    const uninstallNative = initNativeShell({
+      getCurrentPathname: () => router.state.location.pathname,
+      onNavigateBack: () => {
+        void router.navigate(-1);
+      },
+      onDismissOverlay: () => {
+        const backEvent = new CustomEvent("hostelos_hardware_back", { cancelable: true });
+        window.dispatchEvent(backEvent);
+        return backEvent.defaultPrevented;
+      },
+    });
+    const handlePushRoute = (event: Event) => {
+      const custom = event as CustomEvent<string>;
+      if (typeof custom.detail === "string" && custom.detail.startsWith("/")) {
+        void router.navigate(custom.detail);
+      }
+    };
+    window.addEventListener("hostelos_push_route", handlePushRoute);
+    return () => {
+      window.removeEventListener("hostelos_push_route", handlePushRoute);
+      uninstallNative();
+      uninstallErrors();
+    };
   }, []);
 
   return (

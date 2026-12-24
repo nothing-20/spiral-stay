@@ -246,7 +246,7 @@ export const DashboardLayout: React.FC = () => {
       <div className="flex-1 flex flex-col h-full overflow-hidden relative">
         
         {/* Top Navbar Header */}
-        <header className="h-14 border-b border-border/80 flex items-center justify-between px-4 sm:px-6 bg-card/70 backdrop-blur-md select-none shrink-0 z-10">
+        <header className="min-h-14 border-b border-border/80 flex items-center justify-between px-4 sm:px-6 bg-card/70 backdrop-blur-md select-none shrink-0 z-10 safe-area-inset-top">
           <div className="flex items-center space-x-3">
             {/* Mobile Brand Logo */}
             {!isDesktop && (

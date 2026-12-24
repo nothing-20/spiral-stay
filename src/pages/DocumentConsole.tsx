@@ -3,6 +3,7 @@ import { documentService } from "../services/documentService";
 import { studentService } from "../services/studentService";
 import { propertyService } from "../services/propertyService";
 import { storageService } from "../services/storageService";
+import { captureDocumentFile, isNativeCameraAvailable } from "../services/nativeMediaService";
 import { useToast } from "../hooks/useToast";
 import { useDialog } from "../hooks/useDialog";
 import { useAuth } from "../hooks/useAuth";
@@ -30,7 +31,8 @@ import {
   Archive,
   Upload,
   ShieldCheck,
-  Settings
+  Settings,
+  Camera
 } from "lucide-react";
 import { HostelDocument, DocEntityType } from "../types/document";
 
@@ -673,7 +675,34 @@ export const DocumentConsole: React.FC = () => {
           </div>
 
           <div className="space-y-1.5">
-            <Label htmlFor="upl-real-file">Attach PDF or Image File (Max 10 MB)</Label>
+            <div className="flex items-center justify-between gap-2">
+              <Label htmlFor="upl-real-file">Attach PDF or Image File (Max 10 MB)</Label>
+              {isNativeCameraAvailable() && (
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  className="h-7 text-xs"
+                  onClick={async () => {
+                    try {
+                      const captured = await captureDocumentFile(uploadType.toLowerCase().replace(/[^a-z0-9]+/g, "-"));
+                      setSelectedUploadFile(captured);
+                      setUploadFileName(captured.name);
+                      setUploadFileSize(
+                        captured.size < 1024 * 1024
+                          ? `${Math.max(1, Math.round(captured.size / 1024))} KB`
+                          : `${(captured.size / (1024 * 1024)).toFixed(2)} MB`
+                      );
+                      toast.success("Document photo ready for upload.");
+                    } catch (err: unknown) {
+                      toast.error(err instanceof Error ? err.message : "Camera scan cancelled.");
+                    }
+                  }}
+                >
+                  <Camera className="h-3.5 w-3.5 mr-1" /> Capture Photo
+                </Button>
+              )}
+            </div>
             <Input
               id="upl-real-file"
               type="file"

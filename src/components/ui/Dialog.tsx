@@ -21,6 +21,18 @@ export function Dialog({ isOpen, onClose, children }: DialogProps) {
     };
   }, [isOpen]);
 
+  useEffect(() => {
+    if (!isOpen) return;
+    const handleHardwareBack = (event: Event) => {
+      event.preventDefault();
+      onClose();
+    };
+    window.addEventListener("hostelos_hardware_back", handleHardwareBack);
+    return () => {
+      window.removeEventListener("hostelos_hardware_back", handleHardwareBack);
+    };
+  }, [isOpen, onClose]);
+
   if (!isOpen) return null;
 
   return (

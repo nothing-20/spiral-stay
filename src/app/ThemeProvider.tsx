@@ -1,4 +1,5 @@
 import { createContext, useContext, useEffect, useState } from "react";
+import { syncStatusBarTheme } from "../services/nativeMobileService";
 
 type Theme = "light" | "dark" | "system";
 
@@ -40,10 +41,12 @@ export function ThemeProvider({
         : "light";
 
       root.classList.add(systemTheme);
+      void syncStatusBarTheme(systemTheme);
       return;
     }
 
     root.classList.add(theme);
+    void syncStatusBarTheme(theme);
   }, [theme]);
 
   const value = {

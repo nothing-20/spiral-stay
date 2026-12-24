@@ -12,6 +12,8 @@ import {
 import { UserProfile, UserRole } from '../types/user';
 import { cloudSyncService } from '../services/cloudSyncService';
 import { migrationService } from '../services/migrationService';
+import { pushNotificationService } from '../services/pushNotificationService';
+import { isNativePlatform } from '../services/nativeMobileService';
 
 const MOCK_USER_KEY = 'hostelos_mock_user';
 const MOCK_ACCOUNTS_KEY = 'hostelos_mock_accounts';
@@ -262,6 +264,10 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   const logout = async () => {
     try {
+      const activeUid = activeSessionRef.current?.uid || user?.uid;
+      if (activeUid && isNativePlatform() && !isMockMode) {
+        await pushNotificationService.unregisterDeviceForUser(activeUid).catch(() => {});
+      }
       broadcastSessionEvent({ type: 'SESSION_LOGOUT' });
       clearClientSessionState(null);
       if (auth) {
@@ -477,6 +483,21 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
           setUser(resolvedProfile);
           localStorage.removeItem('pending_registration_role');
+
+          if (isNativePlatform() && !isMockMode) {
+            void pushNotificationService
+              .registerDeviceForUser({
+                uid: resolvedProfile.uid,
+                hostelId: resolvedProfile.hostelId,
+                organisationId: resolvedProfile.organisationId,
+                onNotificationRoute: (route) => {
+                  if (route && route.startsWith('/')) {
+                    window.dispatchEvent(new CustomEvent('hostelos_push_route', { detail: route }));
+                  }
+                },
+              })
+              .catch(() => {});
+          }
         } catch (err) {
           console.error('[AUTH] Error loading profile from Firestore:', err);
           setAuthError(

@@ -1,4 +1,6 @@
 import { useState, useEffect } from "react";
+import { Network } from "@capacitor/network";
+import { Capacitor } from "@capacitor/core";
 import { cloudSyncService, SyncState } from "../services/cloudSyncService";
 
 export interface NetworkStatus {
@@ -36,10 +38,27 @@ export function useNetworkStatus(): NetworkStatus {
     window.addEventListener("offline", handleOffline);
     window.addEventListener("hostelos_sync_status", syncListener);
 
+    let networkHandlePromise: Promise<{ remove: () => Promise<void> }> | null = null;
+    if (Capacitor.isNativePlatform()) {
+      void Network.getStatus()
+        .then((status) => {
+          setIsOnline(status.connected);
+          syncListener();
+        })
+        .catch(() => {});
+      networkHandlePromise = Network.addListener("networkStatusChange", (status) => {
+        setIsOnline(status.connected);
+        syncListener();
+      });
+    }
+
     return () => {
       window.removeEventListener("online", handleOnline);
       window.removeEventListener("offline", handleOffline);
       window.removeEventListener("hostelos_sync_status", syncListener);
+      if (networkHandlePromise) {
+        void networkHandlePromise.then((h) => h.remove()).catch(() => {});
+      }
     };
   }, []);
 

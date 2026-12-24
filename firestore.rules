@@ -363,6 +363,16 @@ service cloud.firestore {
           || request.resource.data.propertyIds.size() <= get(/databases/$(database)/documents/platformPlans/$(get(/databases/$(database)/documents/orgSubscriptions/$(orgId)).data.planId)).data.maxProperties
         );
       allow delete: if false;
+
+      match /deviceTokens/{tokenId} {
+        allow read, delete: if isSignedIn() && request.auth.uid == uid;
+        allow create, update: if isSignedIn()
+          && request.auth.uid == uid
+          && request.resource.data.uid == uid
+          && request.resource.data.token is string
+          && request.resource.data.token.size() >= 10
+          && request.resource.data.platform in ['android', 'ios', 'web'];
+      }
     }
 
     // =========================================================
@@ -434,6 +444,16 @@ service cloud.firestore {
       );
 
       allow delete: if false;
+
+      match /deviceTokens/{tokenId} {
+        allow read, delete: if isSignedIn() && request.auth.uid == uid;
+        allow create, update: if isSignedIn()
+          && request.auth.uid == uid
+          && request.resource.data.uid == uid
+          && request.resource.data.token is string
+          && request.resource.data.token.size() >= 10
+          && request.resource.data.platform in ['android', 'ios', 'web'];
+      }
     }
 
     // =========================================================

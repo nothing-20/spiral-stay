@@ -6,6 +6,9 @@ import { migrationService } from "../services/migrationService";
 import { backupService } from "../services/backupService";
 import { staffService } from "../services/staffService";
 import { auditService, AuditLogEntry } from "../services/auditService";
+import { pushNotificationService, PushStatusSummary } from "../services/pushNotificationService";
+import { isNativePlatform } from "../services/nativeMobileService";
+import { useNetworkStatus } from "../hooks/useNetworkStatus";
 import {
   ALL_CANONICAL_ROLES,
   CONFIGURABLE_PERMISSIONS,
@@ -52,7 +55,9 @@ import {
   Copy,
   RefreshCw,
   ShieldCheck,
-  History
+  History,
+  Smartphone,
+  BellRing
 } from "lucide-react";
 import { HostelSettings, RentPlan, MealTiming, StaffRoleConfig } from "../types/config";
 import { StaffInvite, UserProfile } from "../types/user";
@@ -81,6 +86,17 @@ export const SystemSettings: React.FC = () => {
   const [auditLogs, setAuditLogs] = useState<AuditLogEntry[]>(() => auditService.getAuditLogs());
   const [syncStatus, setSyncStatus] = useState(() => cloudSyncService.getStatus());
   const [matrixTick, setMatrixTick] = useState(0);
+  const { isOnline } = useNetworkStatus();
+  const [pushStatus, setPushStatus] = useState<PushStatusSummary>({
+    supported: false,
+    platform: "web",
+    permission: "unsupported",
+    tokenRegistered: false,
+  });
+
+  useEffect(() => {
+    void pushNotificationService.getStatus().then(setPushStatus);
+  }, []);
 
   const handleToggleRoleMatrixPermission = async (
     targetRole: CanonicalSaasRole,
@@ -1555,6 +1571,80 @@ export const SystemSettings: React.FC = () => {
                         <ShieldCheck className="h-3.5 w-3.5 mr-1.5" /> Merge Local Records to Cloud
                       </Button>
                     </HasPermission>
+                  </div>
+                </CardContent>
+              </Card>
+
+              {/* Native Mobile App & Push Notifications Card */}
+              <Card className="border-border/60">
+                <CardHeader className="flex flex-row items-center justify-between pb-3">
+                  <div>
+                    <CardTitle className="flex items-center gap-2">
+                      <Smartphone className="h-4 w-4 text-primary" />
+                      <span>Mobile App &amp; Push Notifications</span>
+                    </CardTitle>
+                    <CardDescription>
+                      Capacitor native runtime status and Firebase Cloud Messaging (FCM) device token registration.
+                    </CardDescription>
+                  </div>
+                </CardHeader>
+                <CardContent className="space-y-4 text-xs">
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                    <div className="p-3 rounded-lg border bg-neutral-50/40 dark:bg-neutral-900/20">
+                      <div className="text-[10px] text-muted-foreground uppercase font-bold">Platform</div>
+                      <div className="font-semibold mt-0.5 uppercase">{pushStatus.platform}</div>
+                    </div>
+                    <div className="p-3 rounded-lg border bg-neutral-50/40 dark:bg-neutral-900/20">
+                      <div className="text-[10px] text-muted-foreground uppercase font-bold">Connectivity</div>
+                      <div className="font-semibold mt-0.5">{isOnline ? "Online" : "Offline"}</div>
+                    </div>
+                    <div className="p-3 rounded-lg border bg-neutral-50/40 dark:bg-neutral-900/20">
+                      <div className="text-[10px] text-muted-foreground uppercase font-bold">Push Permission</div>
+                      <div className="font-semibold mt-0.5 uppercase">{pushStatus.permission}</div>
+                    </div>
+                    <div className="p-3 rounded-lg border bg-neutral-50/40 dark:bg-neutral-900/20">
+                      <div className="text-[10px] text-muted-foreground uppercase font-bold">FCM Token</div>
+                      <div className="font-semibold mt-0.5 font-mono truncate">
+                        {pushStatus.tokenRegistered ? pushStatus.tokenPreview || "Registered" : "Not Registered"}
+                      </div>
+                    </div>
+                  </div>
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="text-muted-foreground">
+                      {isNativePlatform()
+                        ? "Device tokens are stored under your account profile and removed automatically on sign out."
+                        : "Running in web browser mode. Native FCM push registration activates inside the Android/iOS apps."}
+                    </span>
+                    {isNativePlatform() && currentUser?.uid && (
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        disabled={cloudBusy}
+                        onClick={async () => {
+                          setCloudBusy(true);
+                          try {
+                            const res = await pushNotificationService.registerDeviceForUser({
+                              uid: currentUser.uid,
+                              hostelId: currentUser.hostelId,
+                              organisationId: currentUser.organisationId,
+                            });
+                            const latest = await pushNotificationService.getStatus();
+                            setPushStatus(latest);
+                            if (res.registered) {
+                              toast.success("Device registered for push notifications.");
+                            } else {
+                              toast.warning(`Push permission is ${res.permission}.`);
+                            }
+                          } catch (err: unknown) {
+                            toast.error(err instanceof Error ? err.message : "Push registration failed.");
+                          } finally {
+                            setCloudBusy(false);
+                          }
+                        }}
+                      >
+                        <BellRing className="h-3.5 w-3.5 mr-1.5" /> Register Device for Push
+                      </Button>
+                    )}
                   </div>
                 </CardContent>
               </Card>

@@ -34,6 +34,18 @@ export const BottomSheet: React.FC<BottomSheetProps> = ({
     };
   }, [isOpen]);
 
+  useEffect(() => {
+    if (!isOpen) return;
+    const handleHardwareBack = (event: Event) => {
+      event.preventDefault();
+      onClose();
+    };
+    window.addEventListener("hostelos_hardware_back", handleHardwareBack);
+    return () => {
+      window.removeEventListener("hostelos_hardware_back", handleHardwareBack);
+    };
+  }, [isOpen, onClose]);
+
   if (!isOpen) return null;
 
   return (
@@ -47,7 +59,7 @@ export const BottomSheet: React.FC<BottomSheetProps> = ({
       {/* Sheet Container */}
       <div
         className={cn(
-          "relative w-full md:max-w-xl bg-card border-t md:border border-border/80 rounded-t-3xl md:rounded-2xl shadow-2xl z-10 flex flex-col overflow-hidden animate-in slide-in-from-bottom duration-300",
+          "relative w-full md:max-w-xl bg-card border-t md:border border-border/80 rounded-t-3xl md:rounded-2xl shadow-2xl z-10 flex flex-col overflow-hidden animate-in slide-in-from-bottom duration-300 safe-area-inset-bottom",
           maxHeight,
           className
         )}
