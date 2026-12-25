@@ -6,6 +6,7 @@ import {
   getFunctionsRuntimeConfig,
   resolveAllowedCorsOrigins,
 } from "../functions/src/config/runtimeConfig";
+import { resolveServerGatewayCredentials } from "../functions/src/gateways/gatewayRegistry";
 import {
   dispatchAuthorizedPushNotification,
   type FcmMessagingLike,
@@ -413,5 +414,27 @@ test("Phase 7 — Infrastructure preflight, 18 Cloud Functions & 29 indexes read
     "healthCheck",
   ]) {
     assert.ok(fnSrc.includes(`export const ${fnName}`), `Missing Cloud Function export: ${fnName}`);
+  }
+});
+
+test("Phase 7 — Cashfree sandbox ceiling cannot be bypassed by CASHFREE_ENV=live", () => {
+  const prevCashfreeEnv = process.env.CASHFREE_ENV;
+  try {
+    process.env.CASHFREE_ENV = "live";
+    const sandboxCreds = resolveServerGatewayCredentials("cashfree", "sandbox");
+    assert.equal(sandboxCreds.mode, "sandbox");
+
+    const liveCreds = resolveServerGatewayCredentials("cashfree", "live");
+    assert.equal(liveCreds.mode, "live");
+
+    process.env.CASHFREE_ENV = "sandbox";
+    const guardedLive = resolveServerGatewayCredentials("cashfree", "live");
+    assert.equal(guardedLive.mode, "sandbox");
+  } finally {
+    if (prevCashfreeEnv === undefined) {
+      delete process.env.CASHFREE_ENV;
+    } else {
+      process.env.CASHFREE_ENV = prevCashfreeEnv;
+    }
   }
 });

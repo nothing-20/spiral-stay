@@ -1191,8 +1191,31 @@ service cloud.firestore {
 
       match /inAppNotifications/{notifId} {
         allow read: if isActiveMember(hostelId);
-        allow create: if isStaffMember(hostelId) && request.resource.data.id == notifId;
-        allow update: if isActiveMember(hostelId) && request.resource.data.id == resource.data.id;
+        allow create: if isStaffMember(hostelId)
+          && request.resource.data.id == notifId
+          && (!('hostelId' in request.resource.data) || request.resource.data.hostelId == hostelId)
+          && request.resource.data.title is string
+          && request.resource.data.title.size() > 0
+          && request.resource.data.title.size() <= 160
+          && request.resource.data.message is string
+          && request.resource.data.message.size() <= 1000
+          && (
+            !('linkPath' in request.resource.data)
+            || request.resource.data.linkPath == null
+            || (
+              request.resource.data.linkPath is string
+              && request.resource.data.linkPath.matches('^/(dashboard|tenant)(/.*)?$')
+            )
+          );
+        allow update: if (
+            isOwner(hostelId)
+            && request.resource.data.id == resource.data.id
+          ) || (
+            isActiveMember(hostelId)
+            && request.resource.data.id == resource.data.id
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['readByUids'])
+            && request.resource.data.readByUids is list
+          );
         allow delete: if isOwner(hostelId);
       }
 

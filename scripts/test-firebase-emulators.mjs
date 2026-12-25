@@ -2270,6 +2270,77 @@ async function run() {
     const verifiedDocSnap = await getDoc(doc(ownerA.db, "hostels", hostelA, "documents", "DOC-UX4-1"));
     assert.equal(verifiedDocSnap.data().verificationStatus, "Verified");
     console.log("✔ UX-4 Quick Check-In, Document KYC privacy & Owner-only verification verified");
+
+    // ── Phase 7 PR Review Hardening: inAppNotifications Tamper & Link Validation ─
+    await setDoc(doc(mgrA.db, "hostels", hostelA, "inAppNotifications", "NTF-SEC-1"), {
+      id: "NTF-SEC-1",
+      hostelId: hostelA,
+      title: "Evening Notice",
+      message: "Water maintenance at 5 PM.",
+      category: "operations",
+      readByUids: [],
+      createdBy: mgrCred.user.uid,
+      createdAt: now,
+      linkPath: "/dashboard/operations/notifications",
+    });
+    await expectDenied(
+      "Unsafe external linkPath rejected on inAppNotifications create",
+      setDoc(doc(mgrA.db, "hostels", hostelA, "inAppNotifications", "NTF-EVIL-LINK"), {
+        id: "NTF-EVIL-LINK",
+        hostelId: hostelA,
+        title: "Click Now",
+        message: "Phishing link",
+        category: "system",
+        readByUids: [],
+        createdBy: mgrCred.user.uid,
+        createdAt: now,
+        linkPath: "https://evil.example/phish",
+      })
+    );
+    await expectDenied(
+      "Cross-hostel hostelId spoof rejected on inAppNotifications create",
+      setDoc(doc(mgrA.db, "hostels", hostelA, "inAppNotifications", "NTF-BAD-HOSTEL"), {
+        id: "NTF-BAD-HOSTEL",
+        hostelId: hostelB,
+        title: "Spoof",
+        message: "Cross-tenant hostelId",
+        category: "system",
+        readByUids: [],
+        createdBy: mgrCred.user.uid,
+        createdAt: now,
+      })
+    );
+    await expectDenied(
+      "Tenant cannot create inAppNotifications broadcast",
+      setDoc(doc(tenantA.db, "hostels", hostelA, "inAppNotifications", "NTF-TEN-SPOOF"), {
+        id: "NTF-TEN-SPOOF",
+        hostelId: hostelA,
+        title: "Tenant Spoof",
+        message: "Unauthorized broadcast",
+        category: "system",
+        readByUids: [],
+        createdBy: tenantAUid,
+        createdAt: now,
+      })
+    );
+    await updateDoc(doc(tenantA.db, "hostels", hostelA, "inAppNotifications", "NTF-SEC-1"), {
+      readByUids: [tenantAUid],
+    });
+    await expectDenied(
+      "Tenant cannot tamper title or linkPath on inAppNotifications update",
+      updateDoc(doc(tenantA.db, "hostels", hostelA, "inAppNotifications", "NTF-SEC-1"), {
+        title: "Fake Urgency",
+        linkPath: "https://evil.example",
+      })
+    );
+    await expectDenied(
+      "Non-owner manager cannot mutate message on existing inAppNotifications doc",
+      updateDoc(doc(mgrA.db, "hostels", hostelA, "inAppNotifications", "NTF-SEC-1"), {
+        message: "Altered message",
+      })
+    );
+    await deleteDoc(doc(ownerA.db, "hostels", hostelA, "inAppNotifications", "NTF-SEC-1"));
+    console.log("✔ Phase 7 inAppNotifications readByUids-only update & safe create rules verified");
   }
 
   // ── Phase 7: Repo Rules Audit Parity (platformPlans public read, _systemDiagnostics, platformBackupLogs) ──
