@@ -114,6 +114,7 @@ export const OwnerDashboard: React.FC = () => {
     }).filter(r => r.vacantCount > 0);
 
     return {
+      totalRooms: rooms.length,
       totalBeds,
       occupiedBeds,
       maintenanceBeds,
@@ -464,7 +465,29 @@ export const OwnerDashboard: React.FC = () => {
         </div>
       </div>
 
-      {/* 2. SAAS LAUNCH CHECKLIST */}
+      {/* 2. FIRST-TIME PROPERTY SETUP CALLOUT (shown only when rooms or beds are not configured yet) */}
+      {(propertyStats.totalRooms === 0 || propertyStats.totalBeds === 0) && (
+        <div className="rounded-2xl border border-primary/30 bg-primary/5 p-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+          <div className="space-y-1">
+            <div className="text-sm font-bold text-foreground flex items-center gap-2">
+              <Building2 className="h-4 w-4 text-primary shrink-0" />
+              <span>Set Up Your Hostel Buildings, Rooms &amp; Beds</span>
+            </div>
+            <p className="text-xs text-muted-foreground">
+              Add your property details, floors, rooms, and beds in one guided Quick Builder so you can start admitting residents right away.
+            </p>
+          </div>
+          <Button
+            size="sm"
+            onClick={() => navigate("/dashboard/owner/rooms?setup=quick")}
+            className="shrink-0 font-bold"
+          >
+            Start Property Setup
+          </Button>
+        </div>
+      )}
+
+      {/* 3. SAAS LAUNCH CHECKLIST */}
       <OnboardingChecklistBanner organisationId={user?.organisationId} />
 
       {/* 3. FAST ACTION SPEED DIAL BAR (1-THUMB ACCESS) */}
