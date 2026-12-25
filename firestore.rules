@@ -239,6 +239,16 @@ service cloud.firestore {
       allow update, delete: if false;
     }
 
+    match /platformBackupLogs/{backupId} {
+      allow read: if isPlatformSuperAdmin();
+      allow write: if false;
+    }
+
+    // Isolated system diagnostic probe scope (Admin SDK / CLI verified only; never client-writable)
+    match /_systemDiagnostics/{probeId} {
+      allow read, write: if false;
+    }
+
     match /orgSubscriptions/{orgId} {
       allow get: if isPlatformSuperAdmin()
         || (
@@ -363,20 +373,6 @@ service cloud.firestore {
           || request.resource.data.propertyIds.size() <= get(/databases/$(database)/documents/platformPlans/$(get(/databases/$(database)/documents/orgSubscriptions/$(orgId)).data.planId)).data.maxProperties
         );
       allow delete: if false;
-
-      match /deviceTokens/{tokenId} {
-        allow read, delete: if isSignedIn() && request.auth.uid == uid;
-        allow create, update: if isSignedIn()
-          && request.auth.uid == uid
-          && request.resource.data.uid == uid
-          && request.resource.data.token is string
-          && request.resource.data.token.size() >= 10
-          && request.resource.data.token.size() <= 4096
-          && request.resource.data.platform in ['android', 'ios', 'web']
-          && request.resource.data.keys().hasOnly([
-            'id', 'uid', 'token', 'platform', 'hostelId', 'organisationId', 'updatedAt', 'cloudUpdatedAt'
-          ]);
-      }
     }
 
     // =========================================================

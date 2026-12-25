@@ -369,7 +369,15 @@ export async function runScheduledRemindersForHostel(
   db: FirestoreLike,
   hostelId: string,
   now = new Date(),
-  notifier: NotificationProviderAdapter = serverNotificationAdapter
+  notifier: NotificationProviderAdapter = serverNotificationAdapter,
+  onReminderTriggered?: (params: {
+    hostelId: string;
+    studentId: string;
+    invoiceId: string;
+    invoiceNumber: string;
+    reminderType: "upcoming_due" | "due_date" | "overdue_followup" | "promise_followup";
+    messageBody: string;
+  }) => Promise<void>
 ): Promise<{ sent: number; failed: number; skippedRateLimitOrDuplicate: number; deferredQuietHours: boolean }> {
   const [invoices, students, hostelSettingsSnap, paymentSettingsSnap, existingReminders, commitments] =
     await Promise.all([
@@ -509,6 +517,17 @@ export async function runScheduledRemindersForHostel(
       messagePreview: messageBody,
       retryCount: nextRetry,
     });
+
+    if (onReminderTriggered) {
+      await onReminderTriggered({
+        hostelId,
+        studentId,
+        invoiceId: invSnap.id,
+        invoiceNumber: String(inv.invoiceNumber || invSnap.id),
+        reminderType,
+        messageBody,
+      }).catch(() => undefined);
+    }
 
     if (result.status === "Sent") {
       sent++;

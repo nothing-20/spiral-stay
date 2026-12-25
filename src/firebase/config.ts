@@ -232,5 +232,39 @@ export async function purgeFirestorePersistenceAndReset(options?: {
   }
 }
 
+export interface AppCheckStatusSummary {
+  platform: 'web' | 'native';
+  webProviderConfigured: boolean;
+  webActive: boolean;
+  nativeProviderRequired: 'play-integrity-android' | 'app-attest-ios' | 'none';
+  enforcementReadyForWebOnly: boolean;
+  note: string;
+}
+
+export function getAppCheckStatusSummary(): AppCheckStatusSummary {
+  const isNative = Capacitor.isNativePlatform();
+  const webConfigured = hasRealValue(appCheckSiteKey);
+  if (isNative) {
+    return {
+      platform: 'native',
+      webProviderConfigured: webConfigured,
+      webActive: false,
+      nativeProviderRequired: Capacitor.getPlatform() === 'ios' ? 'app-attest-ios' : 'play-integrity-android',
+      enforcementReadyForWebOnly: false,
+      note: 'Native App Check requires Play Integrity (Android) / App Attest (iOS) native provider before enabling ENFORCE_APP_CHECK=true.',
+    };
+  }
+  return {
+    platform: 'web',
+    webProviderConfigured: webConfigured,
+    webActive: Boolean(appCheck),
+    nativeProviderRequired: 'none',
+    enforcementReadyForWebOnly: webConfigured && !useFirebaseEmulators,
+    note: webConfigured
+      ? 'Web reCAPTCHA Enterprise App Check provider initialized.'
+      : 'Set VITE_FIREBASE_APPCHECK_SITE_KEY in Vercel/.env to activate Web reCAPTCHA Enterprise App Check.',
+  };
+}
+
 export { auth, db, storage, functions, appCheck };
 export default app;
