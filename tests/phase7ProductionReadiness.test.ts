@@ -17,6 +17,7 @@ import {
 } from "../functions/src/services/backupSchedulerService";
 import { evaluateProductionReadiness } from "../scripts/check-production-readiness.mjs";
 import { backupService } from "../src/services/backupService";
+import { getPublicAppOrigin, DEFAULT_PRODUCTION_APP_URL } from "../src/utils/appUrl";
 import type { FirestoreLike, TransactionLike } from "../functions/src/services/firestoreTypes";
 
 const rootDir = process.cwd();
@@ -353,6 +354,17 @@ test("Phase 7 — Infrastructure preflight, 18 Cloud Functions & 29 indexes read
 
   const idxCount = (JSON.parse(readFileSync(path.join(rootDir, "firestore.indexes.json"), "utf8")).indexes || []).length;
   assert.equal(idxCount, 29);
+
+  assert.equal(DEFAULT_PRODUCTION_APP_URL, "https://app.stay.spiralworld.in");
+  assert.equal(getPublicAppOrigin("https://app.stay.spiralworld.in/"), "https://app.stay.spiralworld.in");
+  const origins = resolveAllowedCorsOrigins(
+    "https://app.stay.spiralworld.in",
+    "https://stay.spiralworld.in,https://spiralworld.in"
+  );
+  assert.ok(Array.isArray(origins));
+  assert.ok(origins.includes("https://app.stay.spiralworld.in"));
+  assert.ok(origins.includes("https://stay.spiralworld.in"));
+  assert.ok(origins.includes("https://spiralworld.in"));
 
   const fnSrc = readFileSync(path.join(rootDir, "functions/src/index.ts"), "utf8");
   for (const fnName of [

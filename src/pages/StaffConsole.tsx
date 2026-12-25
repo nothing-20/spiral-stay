@@ -6,6 +6,7 @@ import { opsTaskService, OpsTaskItem } from "../services/opsTaskService";
 import { auditService, AuditLogEntry } from "../services/auditService";
 import { CanonicalTasksView } from "../components/staff/CanonicalTasksView";
 import { ROLE_LABELS } from "../types/user";
+import { getPublicAppOrigin } from "../utils/appUrl";
 import {
   AttendanceStatus,
   StaffAttendanceRecord,
@@ -754,7 +755,7 @@ export const StaffConsole: React.FC<StaffConsoleProps> = ({ defaultTab }) => {
                         variant="ghost"
                         className="h-7 px-2 text-[11px]"
                         onClick={() => {
-                          const originUrl = typeof window !== "undefined" ? window.location.origin : "";
+                          const originUrl = getPublicAppOrigin();
                           const link = `${originUrl}/register?hostelId=${encodeURIComponent(hostelId)}&invite=${encodeURIComponent(inv.id)}`;
                           void navigator.clipboard?.writeText(
                             `Link: ${link}\nHostel ID: ${hostelId}\nInvite Code: ${inv.id}`

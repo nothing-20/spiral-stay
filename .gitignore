@@ -39,6 +39,9 @@ functions/lib
 .env.test.local
 .env.production.local
 .env.staging.local
+functions/.env
+functions/.env.*
+!functions/.env.example
 
 # Capacitor / Native Mobile Build Artifacts & Credentials
 android/.gradle/

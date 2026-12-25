@@ -11,6 +11,7 @@ import {
   UserPlus,
 } from "lucide-react";
 import { useAuth } from "../../hooks/useAuth";
+import { getPublicAppOrigin } from "../../utils/appUrl";
 import { useToast } from "../../hooks/useToast";
 import { admissionService, QuickCheckInResult } from "../../services/admissionService";
 import { configService } from "../../services/configService";
@@ -218,7 +219,7 @@ export const QuickCheckInForm: React.FC<QuickCheckInFormProps> = ({
           hostelName: user?.hostelName,
         }
       );
-      const originUrl = typeof window !== "undefined" ? window.location.origin : "";
+      const originUrl = getPublicAppOrigin();
       const url = `${originUrl}/register?hostelId=${encodeURIComponent(hostelId)}&invite=${encodeURIComponent(created.id)}`;
       setPortalInvite({ code: created.id, url });
       toast.success(`Resident portal invite ${created.id} ready.`);
