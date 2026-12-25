@@ -12,6 +12,9 @@ export interface OpsTaskItem {
   priority: "High" | "Medium" | "Low";
   status?: OpsTaskStatus;
   completed: boolean;
+  propertyId?: string;
+  createdByUid?: string;
+  createdByName?: string;
   assignedToUid?: string;
   assignedToName?: string;
   completionNotes?: string;
@@ -70,8 +73,11 @@ export const opsTaskService = {
   },
 
   addTask(input: Omit<OpsTaskItem, "id">, actorName = "Manager"): OpsTaskItem {
+    const activePropertyId = input.propertyId || cloudSyncService.getActiveHostelId() || undefined;
     const newTask: OpsTaskItem = {
       ...input,
+      propertyId: activePropertyId,
+      createdByName: input.createdByName || actorName,
       status: input.status || (input.completed ? "Completed" : "Pending"),
       id: `TSK-${Math.floor(Math.random() * 900) + 100}`,
     };
@@ -86,7 +92,7 @@ export const opsTaskService = {
         category: "staff",
         targetUid: newTask.assignedToUid,
         createdBy: actorName,
-        linkPath: "/dashboard/owner/staff",
+        linkPath: "/dashboard/operations/tasks",
       });
     }
     auditService.recordAudit({
