@@ -1,11 +1,22 @@
-import { initializeApp } from "firebase-admin/app";
+import { initializeApp, applicationDefault } from "firebase-admin/app";
 import { getAppCheck } from "firebase-admin/app-check";
 import { getAuth } from "firebase-admin/auth";
 import { getFirestore, type Firestore } from "firebase-admin/firestore";
+import { getMessaging } from "firebase-admin/messaging";
 import { setGlobalOptions } from "firebase-functions/v2";
+import { onDocumentCreated } from "firebase-functions/v2/firestore";
 import { HttpsError, onCall, onRequest } from "firebase-functions/v2/https";
 import { onSchedule } from "firebase-functions/v2/scheduler";
 import * as logger from "firebase-functions/logger";
+import { getFunctionsRuntimeConfig, resolveAllowedCorsOrigins } from "./config/runtimeConfig";
+import {
+  dispatchAuthorizedPushNotification,
+  type FcmMessagingLike,
+} from "./notifications/fcmDispatchService";
+import {
+  runScheduledFirestoreExport,
+  type BackupExecutor,
+} from "./services/backupSchedulerService";
 import type { PaymentGatewayProvider } from "./gateways/types";
 import { getGatewayAdapter, resolveServerGatewayCredentials } from "./gateways/gatewayRegistry";
 import type { DocSnapshotLike, FirestoreLike, TransactionLike } from "./services/firestoreTypes";
@@ -39,11 +50,13 @@ import {
 
 initializeApp();
 setGlobalOptions({ region: "asia-south1", maxInstances: 20 });
-const firestoreDatabaseId = process.env.FIRESTORE_DATABASE_ID?.trim() || "default";
+const runtimeCfg = getFunctionsRuntimeConfig();
+const rawEnvDb = process.env.FIRESTORE_DATABASE_ID?.trim() || "default";
+const firestoreDatabaseId = rawEnvDb === "(default)" ? runtimeCfg.firestoreDatabaseId : rawEnvDb;
 const adminDb = getFirestore(firestoreDatabaseId);
 const adminAuth = getAuth();
-const ENFORCE_APP_CHECK = process.env.ENFORCE_APP_CHECK === "true";
-const ENFORCE_PUBLIC_APP_CHECK = process.env.ENFORCE_PUBLIC_APP_CHECK === "true";
+const ENFORCE_APP_CHECK = runtimeCfg.enforceAppCheck;
+const ENFORCE_PUBLIC_APP_CHECK = runtimeCfg.enforcePublicAppCheck;
 
 const SENSITIVE_KEY_RE = /(secret|token|key|signature|password|aadhaar|phone|email)/i;
 function logStructured(
@@ -132,16 +145,68 @@ function wrapAdminFirestore(firestore: Firestore): FirestoreLike {
 
 const dbAdapter = wrapAdminFirestore(adminDb);
 
-const ALLOWED_CORS_ORIGINS = process.env.APP_BASE_URL?.trim()
-  ? [
-      process.env.APP_BASE_URL.trim(),
-      "https://localhost",
-      "capacitor://localhost",
-      "http://localhost:3000",
-      "http://localhost:4173",
-      "http://localhost:5173",
-    ]
-  : true;
+const fcmAdapter: FcmMessagingLike = {
+  async sendEachForMulticast(message) {
+    const res = await getMessaging().sendEachForMulticast(message);
+    return {
+      successCount: res.successCount,
+      failureCount: res.failureCount,
+      responses: res.responses.map((r) => ({
+        success: r.success,
+        messageId: r.messageId,
+        error: r.error ? { code: r.error.code, message: r.error.message } : undefined,
+      })),
+    };
+  },
+  async deleteUserTokenDoc(uid, tokenDocId) {
+    await adminDb.doc(`users/${uid}/deviceTokens/${tokenDocId}`).delete();
+  },
+};
+
+const backupExecutor: BackupExecutor = {
+  async startFirestoreExport(req) {
+    const tokenRes = await applicationDefault().getAccessToken();
+    const url = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(req.projectId)}/databases/${encodeURIComponent(req.databaseId)}:exportDocuments`;
+    const resp = await fetch(url, {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${tokenRes.access_token}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({ outputUriPrefix: req.outputUriPrefix }),
+    });
+    const payload = (await resp.json().catch(() => ({}))) as { name?: string; done?: boolean; error?: { message?: string } };
+    if (!resp.ok || !payload.name) {
+      throw new Error(payload.error?.message || `Firestore export request failed with HTTP ${resp.status}`);
+    }
+    return { operationName: payload.name, done: payload.done };
+  },
+  async getOperationStatus(operationName) {
+    const tokenRes = await applicationDefault().getAccessToken();
+    const url = `https://firestore.googleapis.com/v1/${operationName}`;
+    const resp = await fetch(url, {
+      method: "GET",
+      headers: { Authorization: `Bearer ${tokenRes.access_token}` },
+    });
+    const payload = (await resp.json().catch(() => ({}))) as { name?: string; done?: boolean; error?: { message?: string } };
+    if (!resp.ok) {
+      throw new Error(payload.error?.message || `Operation status lookup failed with HTTP ${resp.status}`);
+    }
+    return {
+      operationName: payload.name || operationName,
+      done: Boolean(payload.done),
+      errorMessage: payload.error?.message,
+    };
+  },
+};
+
+const resolvedOrigins = resolveAllowedCorsOrigins(
+  runtimeCfg.appBaseUrl,
+  runtimeCfg.additionalAllowedOrigins
+);
+const ALLOWED_CORS_ORIGINS = Array.isArray(resolvedOrigins)
+  ? Array.from(new Set([...resolvedOrigins, "https://localhost", "capacitor://localhost"]))
+  : resolvedOrigins;
 
 async function enforcePublicRateLimit(
   bucketKey: string,
@@ -525,7 +590,31 @@ export const runScheduledRentReminders = onSchedule(
     const now = new Date();
     for (const h of hostelsSnap.docs) {
       try {
-        await runScheduledRemindersForHostel(dbAdapter, h.id, now);
+        await runScheduledRemindersForHostel(
+          dbAdapter,
+          h.id,
+          now,
+          undefined,
+          async (rem) => {
+            if (!rem.studentId) return;
+            const tenantUsers = await adminDb
+              .collection("users")
+              .where("linkedStudentId", "==", rem.studentId)
+              .get();
+            const uids = tenantUsers.docs
+              .filter((d) => d.data()?.hostelId === rem.hostelId)
+              .map((d) => d.id);
+            if (uids.length === 0) return;
+            await dispatchAuthorizedPushNotification(dbAdapter, fcmAdapter, {
+              hostelId: rem.hostelId,
+              targetUids: uids,
+              targetRoles: ["tenant"],
+              title: "Rent Payment Reminder",
+              body: rem.messageBody,
+              route: "/tenant",
+            });
+          }
+        );
       } catch (err) {
         logStructured("error", "reminder-scheduler", "Reminder run failed for hostel", {
           hostelId: h.id,
@@ -715,6 +804,144 @@ export const runScheduledSaasRenewals = onSchedule(
   }
 );
 
+export const sendAuthorizedNotification = onCall(
+  { enforceAppCheck: ENFORCE_APP_CHECK },
+  async (request) => {
+    const data = (request.data || {}) as Record<string, unknown>;
+    const hostelId = String(data.hostelId || "");
+    await requireHostelRole(request.auth?.uid, hostelId, false);
+
+    const title = String(data.title || "").trim();
+    const body = String(data.body || "").trim();
+    if (!title || !body) {
+      throw new HttpsError("invalid-argument", "Notification title and body are required.");
+    }
+
+    const targetUids = Array.isArray(data.targetUids)
+      ? data.targetUids.map(String)
+      : undefined;
+    const targetRoles = Array.isArray(data.targetRoles)
+      ? data.targetRoles.map(String)
+      : undefined;
+    const route = typeof data.route === "string" ? data.route : undefined;
+    const notificationId = typeof data.notificationId === "string" ? data.notificationId : undefined;
+    const dryRun = data.dryRun === true;
+
+    const result = await dispatchAuthorizedPushNotification(dbAdapter, fcmAdapter, {
+      hostelId,
+      title,
+      body,
+      targetUids,
+      targetRoles,
+      route,
+      notificationId,
+      dryRun,
+    });
+    logStructured("info", "push-dispatch", "Authorized push dispatch finished", {
+      hostelId,
+      targetedUsers: result.targetedUsers,
+      sentCount: result.sentCount,
+      prunedTokenCount: result.prunedTokenCount,
+    });
+    return result;
+  }
+);
+
+export const onInAppNotificationCreated = onDocumentCreated(
+  {
+    document: "hostels/{hostelId}/inAppNotifications/{notifId}",
+    database: firestoreDatabaseId,
+    region: "asia-south1",
+  },
+  async (event) => {
+    const hostelId = event.params.hostelId;
+    const data = event.data?.data() as Record<string, unknown> | undefined;
+    if (!data || !hostelId) return;
+
+    const title = String(data.title || "").trim();
+    const body = String(data.message || "").trim();
+    if (!title || !body) return;
+
+    const targetUid = typeof data.targetUid === "string" && data.targetUid.trim()
+      ? [data.targetUid.trim()]
+      : undefined;
+    const targetRoles = Array.isArray(data.targetRoles)
+      ? data.targetRoles.map(String)
+      : undefined;
+    const route = typeof data.linkPath === "string" ? data.linkPath : undefined;
+
+    await dispatchAuthorizedPushNotification(dbAdapter, fcmAdapter, {
+      hostelId,
+      title,
+      body,
+      targetUids: targetUid,
+      targetRoles,
+      route,
+      notificationId: event.params.notifId,
+    });
+  }
+);
+
+export const runScheduledFirestoreBackup = onSchedule(
+  { schedule: "30 20 * * *", timeZone: "UTC" }, // 02:00 IST daily
+  async () => {
+    const summary = await runScheduledFirestoreExport(dbAdapter, backupExecutor, {
+      projectId: runtimeCfg.projectId,
+      databaseId: firestoreDatabaseId,
+      backupBucket: runtimeCfg.backupBucket,
+    });
+    if (summary.status === "Failed") {
+      logStructured("error", "backup-scheduler", "Scheduled Firestore backup export failed", {
+        backupRunId: summary.backupRunId,
+        databaseId: firestoreDatabaseId,
+        reason: summary.error,
+      });
+    } else {
+      logStructured("info", "backup-scheduler", "Scheduled Firestore backup export started", {
+        backupRunId: summary.backupRunId,
+        databaseId: firestoreDatabaseId,
+      });
+    }
+  }
+);
+
+export const verifyLatestBackupStatus = onCall(
+  { enforceAppCheck: ENFORCE_APP_CHECK },
+  async (request) => {
+    const uid = request.auth?.uid;
+    if (!uid) throw new HttpsError("unauthenticated", "Authentication required.");
+    const userSnap = await adminDb.doc(`users/${uid}`).get();
+    const role = String(userSnap.data()?.role || "");
+    if (!userSnap.exists || role !== "super_admin" || userSnap.data()?.status === "disabled") {
+      throw new HttpsError("permission-denied", "Only Platform Super Admin can verify backup operations.");
+    }
+
+    const recentSnap = await adminDb
+      .collection("platformBackupLogs")
+      .orderBy("requestedAt", "desc")
+      .limit(1)
+      .get();
+    if (recentSnap.empty) {
+      return { found: false, message: "No scheduled backup records logged yet." };
+    }
+    const latest = recentSnap.docs[0].data();
+    let liveStatus: { done?: boolean; errorMessage?: string } | null = null;
+    if (typeof latest.operationName === "string" && latest.operationName) {
+      liveStatus = await backupExecutor.getOperationStatus(latest.operationName).catch((err) => ({
+        done: false,
+        errorMessage: err instanceof Error ? err.message : "Operation status unavailable",
+      }));
+    }
+    return {
+      found: true,
+      backupRunId: latest.id,
+      status: liveStatus?.errorMessage ? "Failed" : liveStatus?.done ? "Succeeded" : latest.status,
+      requestedAt: latest.requestedAt,
+      outputUriPrefix: latest.outputUriPrefix,
+    };
+  }
+);
+
 export const healthCheck = onRequest({ cors: ALLOWED_CORS_ORIGINS }, async (_req, res) => {
   try {
     // Non-PII lightweight Firestore ping
@@ -722,8 +949,11 @@ export const healthCheck = onRequest({ cors: ALLOWED_CORS_ORIGINS }, async (_req
     res.status(200).json({
       ok: true,
       service: "spiral-stay-backend",
-      region: "asia-south1",
+      region: runtimeCfg.region,
+      databaseId: firestoreDatabaseId,
+      gatewayMode: runtimeCfg.gatewayMode,
       appCheckEnforced: ENFORCE_APP_CHECK,
+      publicAppCheckEnforced: ENFORCE_PUBLIC_APP_CHECK,
       timestamp: new Date().toISOString(),
     });
   } catch (err) {
