@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useMemo } from "react";
+import { useSearchParams } from "react-router-dom";
 import { financeService } from "../services/financeService";
 import { studentService } from "../services/studentService";
 import { configService } from "../services/configService";
@@ -14,8 +15,10 @@ import { BottomSheet } from "../components/ui/BottomSheet";
 import { Table, TableHeader, TableBody, TableHead, TableRow, TableCell } from "../components/ui/Table";
 import { EmptyState } from "../components/ui/EmptyState";
 import { HasPermission } from "../components/HasPermission";
+import { AccountantHomeView } from "../components/dashboard/home/AccountantHomeView";
 import { usePermission } from "../hooks/usePermission";
 import { usePaymentSubmissionKey } from "../utils/paymentRequestKey";
+import { resolveRoleHomeVariant } from "../utils/roleHomeConfig";
 import {
   IndianRupee,
   Search,
@@ -33,9 +36,11 @@ import { HostelExpense, RecurringExpenseSchedule, Transaction, StudentLedger, Tr
 
 export const FinanceConsole: React.FC = () => {
   const { user } = useAuth();
+  const [searchParams, setSearchParams] = useSearchParams();
   const toast = useToast();
   const dialog = useDialog();
   const { hasPermission } = usePermission();
+  const isAccountantRole = resolveRoleHomeVariant(user?.role) === "accountant";
 
   const [ledgers, setLedgers] = useState<StudentLedger[]>(() => financeService.getLedgers());
   const [transactions, setTransactions] = useState<Transaction[]>(() => financeService.getTransactions());
@@ -44,7 +49,19 @@ export const FinanceConsole: React.FC = () => {
     financeService.getRecurringExpenses()
   );
   const [selectedTx, setSelectedTx] = useState<Transaction | null>(null);
-  const [sectionTab, setSectionTab] = useState<"transactions" | "expenses" | "overdue">("transactions");
+  const [manualTab, setManualTab] = useState<"home" | "transactions" | "expenses" | "overdue" | null>(null);
+  const tabParam = searchParams.get("tab");
+  const sectionTab: "home" | "transactions" | "expenses" | "overdue" =
+    tabParam === "home" || tabParam === "transactions" || tabParam === "expenses" || tabParam === "overdue"
+      ? tabParam
+      : manualTab || (isAccountantRole ? "home" : "transactions");
+  const setSectionTab = (nextTab: "home" | "transactions" | "expenses" | "overdue") => {
+    setManualTab(nextTab);
+    const next = new URLSearchParams(searchParams);
+    next.set("tab", nextTab);
+    setSearchParams(next, { replace: true });
+  };
+  const [refreshTick, setRefreshTick] = useState(0);
 
   // Search & Filters + Pagination
   const [searchQuery, setSearchQuery] = useState("");
@@ -95,6 +112,7 @@ export const FinanceConsole: React.FC = () => {
     setTransactions(financeService.getTransactions());
     setExpenses(financeService.getExpenses());
     setRecurringSchedules(financeService.getRecurringExpenses());
+    setRefreshTick((t) => t + 1);
   };
 
   useEffect(() => {
@@ -102,8 +120,12 @@ export const FinanceConsole: React.FC = () => {
       loadData();
     };
     window.addEventListener("hostelos_event_published", handleEventUpdate);
+    window.addEventListener("hostelos_payments_updated", handleEventUpdate);
+    window.addEventListener("hostelos_cloud_synced", handleEventUpdate);
     return () => {
       window.removeEventListener("hostelos_event_published", handleEventUpdate);
+      window.removeEventListener("hostelos_payments_updated", handleEventUpdate);
+      window.removeEventListener("hostelos_cloud_synced", handleEventUpdate);
     };
   }, []);
 
@@ -348,71 +370,84 @@ export const FinanceConsole: React.FC = () => {
 
   return (
     <div className="space-y-4">
-      
-      {/* 1. TOP HEADER & FINANCIAL PULSE */}
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div>
-          <h1 className="text-xl sm:text-2xl font-display font-bold text-foreground">Money & Ledgers</h1>
-          <p className="text-xs text-muted-foreground">Cash/UPI collections, expenses, overdue dues & receipts</p>
-        </div>
+      {sectionTab !== "home" && (
+        <>
+          {/* 1. TOP HEADER & FINANCIAL PULSE */}
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h1 className="text-xl sm:text-2xl font-display font-bold text-foreground">Money & Ledgers</h1>
+              <p className="text-xs text-muted-foreground">Cash/UPI collections, expenses, overdue dues & receipts</p>
+            </div>
 
-        <div className="flex items-center gap-2">
-          <Button
-            size="sm"
-            variant="outline"
-            onClick={() => setIsExpenseModalOpen(true)}
-            className="rounded-full text-xs font-bold space-x-1.5 h-10 px-3.5"
-          >
-            <Receipt className="h-4 w-4 text-rose-600" />
-            <span>Record Expense</span>
-          </Button>
-          <Button
-            size="sm"
-            onClick={() => setIsCollectModalOpen(true)}
-            className="rounded-full text-xs font-bold space-x-1.5 shadow-md h-10 px-4"
-          >
-            <IndianRupee className="h-4 w-4" />
-            <span>Collect Rent</span>
-          </Button>
-        </div>
-      </div>
+            <div className="flex items-center gap-2">
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={() => setIsExpenseModalOpen(true)}
+                className="rounded-full text-xs font-bold space-x-1.5 h-10 px-3.5"
+              >
+                <Receipt className="h-4 w-4 text-rose-600" />
+                <span>Record Expense</span>
+              </Button>
+              <Button
+                size="sm"
+                onClick={() => setIsCollectModalOpen(true)}
+                className="rounded-full text-xs font-bold space-x-1.5 shadow-md h-10 px-4"
+              >
+                <IndianRupee className="h-4 w-4" />
+                <span>Collect Rent</span>
+              </Button>
+            </div>
+          </div>
 
-      {/* 2. COMPACT 4-PILLAR FINANCIAL CARD */}
-      <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 p-3.5 rounded-2xl bg-card border border-border/70 shadow-sm text-center">
-        <div className="space-y-0.5">
-          <span className="text-[10px] text-muted-foreground font-semibold uppercase block">Today Inflow</span>
-          <span className="text-base sm:text-lg font-bold font-display text-emerald-600">
-            ₹{dashboardStats.todayCollections.toLocaleString()}
-          </span>
-        </div>
+          {/* 2. COMPACT 4-PILLAR FINANCIAL CARD */}
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 p-3.5 rounded-2xl bg-card border border-border/70 shadow-sm text-center">
+            <div className="space-y-0.5">
+              <span className="text-[10px] text-muted-foreground font-semibold uppercase block">Today Inflow</span>
+              <span className="text-base sm:text-lg font-bold font-display text-emerald-600">
+                ₹{dashboardStats.todayCollections.toLocaleString()}
+              </span>
+            </div>
 
-        <div className="space-y-0.5 sm:border-x border-border/60">
-          <span className="text-[10px] text-muted-foreground font-semibold uppercase block">Pending Dues</span>
-          <span className="text-base sm:text-lg font-bold font-display text-rose-600">
-            ₹{dashboardStats.pendingRent.toLocaleString()}
-          </span>
-        </div>
+            <div className="space-y-0.5 sm:border-x border-border/60">
+              <span className="text-[10px] text-muted-foreground font-semibold uppercase block">Pending Dues</span>
+              <span className="text-base sm:text-lg font-bold font-display text-rose-600">
+                ₹{dashboardStats.pendingRent.toLocaleString()}
+              </span>
+            </div>
 
-        <div className="space-y-0.5 sm:border-r border-border/60">
-          <span className="text-[10px] text-muted-foreground font-semibold uppercase block">Month Collections</span>
-          <span className="text-base sm:text-lg font-bold font-display text-foreground">
-            ₹{dashboardStats.monthlyRevenue.toLocaleString()}
-          </span>
-        </div>
+            <div className="space-y-0.5 sm:border-r border-border/60">
+              <span className="text-[10px] text-muted-foreground font-semibold uppercase block">Month Collections</span>
+              <span className="text-base sm:text-lg font-bold font-display text-foreground">
+                ₹{dashboardStats.monthlyRevenue.toLocaleString()}
+              </span>
+            </div>
 
-        <div className="space-y-0.5">
-          <span className="text-[10px] text-muted-foreground font-semibold uppercase block">Recorded Expenses</span>
-          <span className="text-base sm:text-lg font-bold font-display text-amber-600">
-            ₹{dashboardStats.totalExpenses.toLocaleString()}
-          </span>
-        </div>
-      </div>
+            <div className="space-y-0.5">
+              <span className="text-[10px] text-muted-foreground font-semibold uppercase block">Recorded Expenses</span>
+              <span className="text-base sm:text-lg font-bold font-display text-amber-600">
+                ₹{dashboardStats.totalExpenses.toLocaleString()}
+              </span>
+            </div>
+          </div>
+        </>
+      )}
 
       {/* SECTION TABS */}
-      <div className="flex items-center space-x-1 bg-neutral-200/60 dark:bg-neutral-800/60 p-1 rounded-xl">
+      <div className="flex items-center space-x-1 bg-neutral-200/60 dark:bg-neutral-800/60 p-1 rounded-xl overflow-x-auto scrollbar-none">
+        {isAccountantRole && (
+          <button
+            onClick={() => setSectionTab("home")}
+            className={`flex-1 py-2 px-2 text-xs font-bold rounded-lg transition-all whitespace-nowrap ${
+              sectionTab === "home" ? "bg-card text-foreground shadow-sm" : "text-muted-foreground"
+            }`}
+          >
+            Accountant Home
+          </button>
+        )}
         <button
           onClick={() => setSectionTab("transactions")}
-          className={`flex-1 py-2 text-xs font-bold rounded-lg transition-all ${
+          className={`flex-1 py-2 px-2 text-xs font-bold rounded-lg transition-all whitespace-nowrap ${
             sectionTab === "transactions" ? "bg-card text-foreground shadow-sm" : "text-muted-foreground"
           }`}
         >
@@ -420,7 +455,7 @@ export const FinanceConsole: React.FC = () => {
         </button>
         <button
           onClick={() => setSectionTab("expenses")}
-          className={`flex-1 py-2 text-xs font-bold rounded-lg transition-all ${
+          className={`flex-1 py-2 px-2 text-xs font-bold rounded-lg transition-all whitespace-nowrap ${
             sectionTab === "expenses" ? "bg-card text-foreground shadow-sm" : "text-muted-foreground"
           }`}
         >
@@ -428,13 +463,23 @@ export const FinanceConsole: React.FC = () => {
         </button>
         <button
           onClick={() => setSectionTab("overdue")}
-          className={`flex-1 py-2 text-xs font-bold rounded-lg transition-all ${
+          className={`flex-1 py-2 px-2 text-xs font-bold rounded-lg transition-all whitespace-nowrap ${
             sectionTab === "overdue" ? "bg-card text-foreground shadow-sm" : "text-muted-foreground"
           }`}
         >
           Overdue ({overdueLedgers.length})
         </button>
       </div>
+
+      {sectionTab === "home" && (
+        <AccountantHomeView
+          refreshTick={refreshTick}
+          onRefresh={loadData}
+          onOpenCollectRent={() => setIsCollectModalOpen(true)}
+          onOpenAddExpense={() => setIsExpenseModalOpen(true)}
+          onSelectConsoleTab={(tab) => setSectionTab(tab)}
+        />
+      )}
 
       {/* 3. QUICK OPERATION BUTTONS (Ultimate financial controls restricted to Owner) */}
       <HasPermission permission="manage:finance">

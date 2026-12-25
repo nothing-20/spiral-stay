@@ -5,8 +5,10 @@ import { financeService } from "../services/financeService";
 import { inventoryService } from "../services/inventoryService";
 import { studentService } from "../services/studentService";
 import { maintenanceService, isComplaintOverdue } from "../services/maintenanceService";
+import { staffService } from "../services/staffService";
 import { eventBus } from "../services/eventBus";
 import { useAuth } from "../hooks/useAuth";
+import { useNetworkStatus } from "../hooks/useNetworkStatus";
 import { useToast } from "../hooks/useToast";
 import { usePaymentSubmissionKey } from "../utils/paymentRequestKey";
 import {
@@ -33,12 +35,17 @@ import {
   CheckCircle2,
   ChevronRight,
   TrendingUp,
-  BedDouble
+  BedDouble,
+  Receipt,
+  Users,
+  WifiOff,
+  Loader2,
 } from "lucide-react";
 import { HostelEvent } from "../types/event";
 
 export const OwnerDashboard: React.FC = () => {
-  const { user } = useAuth();
+  const { user, profileLoading } = useAuth();
+  const { isOnline, isSyncing, lastError } = useNetworkStatus();
   const toast = useToast();
   const navigate = useNavigate();
 
@@ -200,6 +207,38 @@ export const OwnerDashboard: React.FC = () => {
     };
   }, [renderCount]);
 
+  // 3B. OPERATIONS, RESIDENT MOVEMENT & STAFF HEALTH STATS
+  const teamAndOpsStats = useMemo(() => {
+    void renderCount;
+    const today = new Date().toISOString().split("T")[0];
+    const students = studentService.getStudents();
+    const todayAdmissions = students.filter((s) => s.joinedAt?.startsWith(today)).length;
+    const todayDepartures = students.filter(
+      (s) =>
+        s.stage === "Archived" &&
+        s.activities.some((a) => a.timestamp.startsWith(today) && a.action.includes("Checkout"))
+    ).length;
+
+    const activeStaff = staffService.getStaffProfiles().filter((s) => s.status === "active");
+    const todayAttendance = staffService.getAttendance(today);
+    const presentToday = todayAttendance.filter(
+      (a) => a.status === "Present" || a.status === "Half Day"
+    ).length;
+    const pendingLeaves = staffService.getLeaves().filter((l) => l.status === "Pending").length;
+    const pendingExpenseApprovals = financeService
+      .getExpenses()
+      .filter((e) => e.approvalStatus === "PendingApproval").length;
+
+    return {
+      todayAdmissions,
+      todayDepartures,
+      activeStaffCount: activeStaff.length,
+      presentToday,
+      pendingLeaves,
+      pendingExpenseApprovals,
+    };
+  }, [renderCount]);
+
   // 4. SMART ALERTS
   const smartAlerts = useMemo(() => {
     const alerts: {
@@ -321,7 +360,28 @@ export const OwnerDashboard: React.FC = () => {
 
   return (
     <div className="space-y-4 sm:space-y-6">
-      
+      {(!isOnline || profileLoading || lastError || isSyncing) && (
+        <div className="space-y-2">
+          {!isOnline && (
+            <div className="rounded-xl border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-800 dark:text-amber-200 flex items-center gap-2">
+              <WifiOff className="h-3.5 w-3.5 shrink-0" />
+              <span>Offline mode — showing cached hostel metrics until connection returns.</span>
+            </div>
+          )}
+          {profileLoading && (
+            <div className="rounded-xl border border-border bg-muted/40 px-3 py-2 text-xs text-muted-foreground flex items-center gap-2">
+              <Loader2 className="h-3.5 w-3.5 animate-spin shrink-0" />
+              <span>Loading organization profile and live permissions...</span>
+            </div>
+          )}
+          {lastError && (
+            <div className="rounded-xl border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-xs text-rose-800 dark:text-rose-200">
+              Sync notice: {lastError}
+            </div>
+          )}
+        </div>
+      )}
+
       {/* 1. ABOVE-THE-FOLD MOBILE PULSE HERO CARD */}
       <div className="rounded-2xl sm:rounded-3xl bg-gradient-to-br from-neutral-900 via-neutral-900 to-neutral-950 text-white p-4 sm:p-6 shadow-xl border border-neutral-800 relative overflow-hidden">
         <div className="absolute top-0 right-0 w-64 h-64 bg-primary/20 rounded-full blur-3xl -mr-20 -mt-20 pointer-events-none" />
@@ -513,6 +573,26 @@ export const OwnerDashboard: React.FC = () => {
         >
           <PlusCircle className="h-3.5 w-3.5 text-primary" />
           <span>Add Resident</span>
+        </Button>
+
+        <Button
+          size="sm"
+          variant="outline"
+          onClick={() => navigate("/dashboard/owner/finance?tab=expenses")}
+          className="rounded-full text-xs font-semibold space-x-1.5 border-border/80 shrink-0 h-10 px-4"
+        >
+          <Receipt className="h-3.5 w-3.5 text-rose-600" />
+          <span>Add Expense</span>
+        </Button>
+
+        <Button
+          size="sm"
+          variant="outline"
+          onClick={() => navigate("/dashboard/owner/rooms")}
+          className="rounded-full text-xs font-semibold space-x-1.5 border-border/80 shrink-0 h-10 px-4"
+        >
+          <Building2 className="h-3.5 w-3.5 text-indigo-600" />
+          <span>Manage Property</span>
         </Button>
 
         <Button
@@ -718,6 +798,45 @@ export const OwnerDashboard: React.FC = () => {
             </Card>
 
           </div>
+
+          {/* Operational Health, Resident Movement & Staff Attendance Strip */}
+          <Card className="border-border/60 shadow-sm">
+            <CardHeader className="py-3 px-4 flex flex-row items-center justify-between border-b border-border/40">
+              <div className="flex items-center space-x-2">
+                <Users className="h-4 w-4 text-primary" />
+                <CardTitle className="text-xs font-bold">Resident Movement, Team &amp; Approvals</CardTitle>
+              </div>
+              <Link to="/dashboard/operations/shifts" className="text-primary text-[11px] font-bold hover:underline flex items-center">
+                Staff &amp; Leave <ArrowUpRight className="h-3 w-3 ml-0.5" />
+              </Link>
+            </CardHeader>
+            <CardContent className="p-4 grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
+              <div>
+                <span className="text-muted-foreground block">Admissions / Exits Today</span>
+                <span className="font-bold text-sm text-foreground">
+                  {teamAndOpsStats.todayAdmissions} / {teamAndOpsStats.todayDepartures}
+                </span>
+              </div>
+              <div>
+                <span className="text-muted-foreground block">Staff Attendance Today</span>
+                <span className="font-bold text-sm text-emerald-600">
+                  {teamAndOpsStats.presentToday} / {teamAndOpsStats.activeStaffCount} Present
+                </span>
+              </div>
+              <div>
+                <span className="text-muted-foreground block">Pending Approvals</span>
+                <span className="font-bold text-sm text-amber-600">
+                  {ownerAnalytics.pendingBankTransfersCount} UTR · {teamAndOpsStats.pendingExpenseApprovals} Expenses
+                </span>
+              </div>
+              <div>
+                <span className="text-muted-foreground block">Pending Leave Requests</span>
+                <span className="font-bold text-sm text-foreground">
+                  {teamAndOpsStats.pendingLeaves} Leave(s)
+                </span>
+              </div>
+            </CardContent>
+          </Card>
         </div>
       )}
 
