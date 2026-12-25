@@ -363,8 +363,14 @@ export const FloorplanBlueprintView: React.FC<FloorplanBlueprintViewProps> = ({
                           size="sm"
                           className="h-8 text-xs"
                           onClick={() => {
+                            const rId = activeRoom.id;
+                            const bId = activeBed.id;
                             setActiveRoomId(null);
-                            navigate("/dashboard/operations/admission-wizard");
+                            navigate(
+                              `/dashboard/operations/admission-wizard?mode=quick&roomId=${encodeURIComponent(
+                                rId
+                              )}&bedId=${encodeURIComponent(bId)}`
+                            );
                           }}
                         >
                           <span>Add Resident</span>

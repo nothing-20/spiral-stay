@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useMemo } from "react";
-import { useNavigate } from "react-router-dom";
+import { useNavigate, useSearchParams } from "react-router-dom";
 import { studentService } from "../services/studentService";
 import { propertyService } from "../services/propertyService";
 import { documentService } from "../services/documentService";
@@ -9,6 +9,7 @@ import { useAuth } from "../hooks/useAuth";
 import { usePermission } from "../hooks/usePermission";
 import { useToast } from "../hooks/useToast";
 import { useDialog } from "../hooks/useDialog";
+import { isInPropertyScope, resolveUserPropertyScope } from "../utils/propertyScope";
 import { maskAadhaarNumber } from "../utils/privacy";
 import { Student } from "../types/student";
 import { Card } from "../components/ui/Card";
@@ -39,14 +40,20 @@ export const StudentDirectory: React.FC = () => {
   const toast = useToast();
   const dialog = useDialog();
   const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
+  const scope = useMemo(() => resolveUserPropertyScope(currentUser), [currentUser]);
 
   // Core Datasets
   const [students, setStudents] = useState<Student[]>(() => studentService.getStudents());
-  const [activeStudentId, setActiveStudentId] = useState<string | null>(null);
+  const [activeStudentId, setActiveStudentId] = useState<string | null>(
+    () => searchParams.get("studentId")
+  );
 
   // Search, Filter & Pagination state
   const [searchQuery, setSearchQuery] = useState("");
-  const [activeFilterChip, setActiveFilterChip] = useState<"all" | "active" | "docs" | "dues" | "archived">("all");
+  const [activeFilterChip, setActiveFilterChip] = useState<
+    "all" | "active" | "pending" | "docs" | "dues" | "archived"
+  >("all");
   const [currentPage, setCurrentPage] = useState(1);
   const PAGE_SIZE = 10;
 
@@ -65,6 +72,7 @@ export const StudentDirectory: React.FC = () => {
   const [transferBldId, setTransferBldId] = useState("");
   const [transferRoomId, setTransferRoomId] = useState("");
   const [transferBedId, setTransferBedId] = useState("");
+  const [isTransferring, setIsTransferring] = useState(false);
 
   // Notes state buffer
   const [noteInput, setNoteInput] = useState("");
@@ -85,33 +93,64 @@ export const StudentDirectory: React.FC = () => {
     };
   }, []);
 
+  const scopedStudents = useMemo(
+    () => students.filter((s) => isInPropertyScope(s.propertyId, scope)),
+    [students, scope]
+  );
+
+  const pendingVerifyStudentIds = useMemo(() => {
+    const docs = documentService.getDocuments();
+    return new Set(
+      docs
+        .filter(
+          (d) =>
+            !d.archived &&
+            d.entityType === "Student" &&
+            (d.verificationStatus === "Pending" || d.verificationStatus === "Rejected")
+        )
+        .map((d) => d.entityId)
+    );
+  }, [students]);
+
   // Filtered dataset
   const filteredStudents = useMemo(() => {
     const rooms = propertyService.getRooms();
 
-    return students.filter((s) => {
+    return scopedStudents.filter((s) => {
       // Chip filters
       if (activeFilterChip === "active" && s.stage !== "Active Resident") return false;
-      if (activeFilterChip === "docs" && (s.aadhaarUploaded && s.agreementUploaded)) return false;
+      if (
+        activeFilterChip === "pending" &&
+        s.stage !== "Pending Documents" &&
+        s.stage !== "Admission In Progress"
+      )
+        return false;
+      if (
+        activeFilterChip === "docs" &&
+        s.aadhaarUploaded &&
+        s.agreementUploaded &&
+        !pendingVerifyStudentIds.has(s.id)
+      )
+        return false;
       if (activeFilterChip === "dues" && s.outstandingBalance <= 0) return false;
       if (activeFilterChip === "archived" && s.stage !== "Archived") return false;
 
-      // Search Query
+      // Search Query (name, phone, resident ID, room)
       if (searchQuery) {
         const query = searchQuery.toLowerCase();
         const matchesName = s.name.toLowerCase().includes(query);
         const matchesPhone = s.phone.includes(query);
         const matchesId = s.id.toLowerCase().includes(query);
-        
-        const room = rooms.find(r => r.id === s.roomId);
+
+        const room = rooms.find((r) => r.id === s.roomId);
         const matchesRoom = room ? room.roomNumber.toLowerCase().includes(query) : false;
-        
+
         if (!matchesName && !matchesPhone && !matchesId && !matchesRoom) return false;
       }
 
       return true;
     });
-  }, [students, searchQuery, activeFilterChip]);
+  }, [scopedStudents, searchQuery, activeFilterChip, pendingVerifyStudentIds]);
 
   const totalPages = Math.max(1, Math.ceil(filteredStudents.length / PAGE_SIZE));
   const safePage = Math.min(currentPage, totalPages);
@@ -194,18 +233,29 @@ export const StudentDirectory: React.FC = () => {
   };
 
   const handleConfirmTransfer = async () => {
-    if (!transferStudent || !transferBedId) return;
+    if (!transferStudent || !transferBedId || isTransferring) return;
+    if (transferBedId === transferStudent.bedId) {
+      toast.warning("Please pick a different destination bed to transfer.");
+      return;
+    }
+    setIsTransferring(true);
     try {
       await studentService.transferStudentBedAtomic(
         transferStudent.id,
         transferBedId,
-        currentUser?.displayName || "Operator"
+        currentUser?.displayName || currentUser?.email || "Operator",
+        {
+          actorRole: currentUser?.role,
+          authorizedPropertyIds: scope.authorizedPropertyIds,
+        }
       );
       toast.success(`${transferStudent.name} transferred to new room/bed successfully!`);
       setTransferStudent(null);
       loadStudents();
     } catch (err: unknown) {
       toast.error(err instanceof Error ? err.message : "Failed to transfer resident bed.");
+    } finally {
+      setIsTransferring(false);
     }
   };
 
@@ -278,14 +328,24 @@ export const StudentDirectory: React.FC = () => {
           <p className="text-xs text-muted-foreground">{students.length} total residents registered</p>
         </div>
 
-        <Button
-          size="sm"
-          onClick={() => navigate("/dashboard/operations/admission-wizard")}
-          className="rounded-full text-xs font-bold space-x-1.5 shadow-md h-10 px-4"
-        >
-          <Plus className="h-4 w-4" />
-          <span>New Resident</span>
-        </Button>
+        <div className="flex items-center space-x-2">
+          <Button
+            size="sm"
+            variant="outline"
+            onClick={() => navigate("/dashboard/operations/admission-wizard?mode=quick")}
+            className="rounded-full text-xs font-bold h-10 px-3.5"
+          >
+            <span>Quick Check-In</span>
+          </Button>
+          <Button
+            size="sm"
+            onClick={() => navigate("/dashboard/operations/admission-wizard")}
+            className="rounded-full text-xs font-bold space-x-1.5 shadow-md h-10 px-4"
+          >
+            <Plus className="h-4 w-4" />
+            <span>Add Resident</span>
+          </Button>
+        </div>
       </div>
 
       {/* 2. SEARCH & HORIZONTAL FILTER CHIPS */}
@@ -312,15 +372,16 @@ export const StudentDirectory: React.FC = () => {
         {/* Filter Chips (Touch Scrollable) */}
         <div className="flex items-center space-x-1.5 overflow-x-auto pb-1 scrollbar-none select-none">
           {[
-            { id: "all", label: `All (${students.length})` },
-            { id: "active", label: `Active (${students.filter(s => s.stage === "Active Resident").length})` },
-            { id: "dues", label: `Pending Dues (${students.filter(s => s.outstandingBalance > 0).length})` },
-            { id: "docs", label: `Pending Docs (${students.filter(s => !s.aadhaarUploaded || !s.agreementUploaded).length})` },
-            { id: "archived", label: `Archived (${students.filter(s => s.stage === "Archived").length})` },
+            { id: "all", label: `All (${scopedStudents.length})` },
+            { id: "active", label: `Active (${scopedStudents.filter(s => s.stage === "Active Resident").length})` },
+            { id: "pending", label: `Pending Setup (${scopedStudents.filter(s => s.stage === "Pending Documents" || s.stage === "Admission In Progress").length})` },
+            { id: "docs", label: `Incomplete KYC (${scopedStudents.filter(s => !s.aadhaarUploaded || !s.agreementUploaded || pendingVerifyStudentIds.has(s.id)).length})` },
+            { id: "dues", label: `Pending Dues (${scopedStudents.filter(s => s.outstandingBalance > 0).length})` },
+            { id: "archived", label: `Checked Out (${scopedStudents.filter(s => s.stage === "Archived").length})` },
           ].map((chip) => (
             <button
               key={chip.id}
-              onClick={() => setActiveFilterChip(chip.id as "all" | "active" | "docs" | "dues" | "archived")}
+              onClick={() => setActiveFilterChip(chip.id as "all" | "active" | "pending" | "docs" | "dues" | "archived")}
               className={`px-3 py-1.5 rounded-full text-xs font-semibold whitespace-nowrap transition-all touch-manipulation cursor-pointer ${
                 activeFilterChip === chip.id
                   ? "bg-primary text-primary-foreground shadow-sm"
@@ -748,11 +809,29 @@ export const StudentDirectory: React.FC = () => {
                 <Button
                   size="sm"
                   variant="outline"
-                  onClick={() => navigate("/dashboard/owner/documents")}
+                  onClick={() => navigate(`/dashboard/owner/documents?studentId=${activeStudent.id}`)}
                   className="w-full h-9 text-xs"
                 >
-                  Open Document Vault
+                  Open Resident Documents in Vault
                 </Button>
+
+                {activeStudent.activities.some((a) => a.action.includes("Transfer")) && (
+                  <div className="space-y-1.5 pt-2 border-t border-border/50">
+                    <span className="text-[10px] uppercase font-bold text-muted-foreground block">
+                      Bed Transfer History
+                    </span>
+                    {activeStudent.activities
+                      .filter((a) => a.action.includes("Transfer"))
+                      .map((act) => (
+                        <div key={act.id} className="p-2 rounded-lg bg-muted/30 text-[11px]">
+                          <span className="font-semibold block">{act.notes || act.action}</span>
+                          <span className="text-[10px] text-muted-foreground">
+                            {act.operator} · {act.timestamp.split("T")[0]}
+                          </span>
+                        </div>
+                      ))}
+                  </div>
+                )}
               </TabsContent>
 
               {/* Notes Tab */}
@@ -806,19 +885,28 @@ export const StudentDirectory: React.FC = () => {
               Cancel
             </Button>
             <Button
-              onClick={handleConfirmTransfer}
-              disabled={!transferBedId}
+              onClick={() => void handleConfirmTransfer()}
+              disabled={!transferBedId || transferBedId === transferStudent?.bedId || isTransferring}
               className="flex-1 text-xs font-bold h-11"
             >
-              Confirm Transfer
+              {isTransferring ? "Transferring..." : "Confirm Transfer"}
             </Button>
           </div>
         }
       >
         {transferStudent && (
           <div className="space-y-4">
+            <div className="p-3 rounded-xl border border-border bg-muted/30 text-xs space-y-1">
+              <span className="text-[10px] font-bold uppercase text-muted-foreground block">
+                Current Bed Assignment
+              </span>
+              <p className="font-bold text-foreground">
+                {getAccommodationString(transferStudent)}
+              </p>
+            </div>
+
             <div>
-              <Label className="text-xs font-semibold mb-1 block">Building</Label>
+              <Label className="text-xs font-semibold mb-1 block">Destination Building</Label>
               <select
                 value={transferBldId}
                 onChange={(e) => {
@@ -829,14 +917,21 @@ export const StudentDirectory: React.FC = () => {
                 className="w-full h-11 px-3 rounded-xl border border-border bg-background text-xs font-medium"
               >
                 <option value="">-- Choose Building --</option>
-                {propertyService.getBuildings().map(b => (
+                {propertyService
+                  .getBuildings()
+                  .filter((b) =>
+                    transferStudent.propertyId
+                      ? b.hostelId === transferStudent.propertyId || !b.hostelId
+                      : isInPropertyScope(b.hostelId, scope)
+                  )
+                  .map(b => (
                   <option key={b.id} value={b.id}>{b.name}</option>
                 ))}
               </select>
             </div>
 
             <div>
-              <Label className="text-xs font-semibold mb-1 block">Room</Label>
+              <Label className="text-xs font-semibold mb-1 block">Destination Room</Label>
               <select
                 value={transferRoomId}
                 onChange={(e) => {
@@ -849,12 +944,14 @@ export const StudentDirectory: React.FC = () => {
                 {propertyService
                   .getRooms()
                   .filter((r) => {
-                    if (!transferBldId) return true;
-                    const bldFloorIds = propertyService
-                      .getFloors()
-                      .filter((f) => f.buildingId === transferBldId)
-                      .map((f) => f.id);
-                    return bldFloorIds.includes(r.floorId);
+                    const fl = propertyService.getFloors().find((f) => f.id === r.floorId);
+                    const bld = fl ? propertyService.getBuildings().find((b) => b.id === fl.buildingId) : undefined;
+                    if (transferStudent.propertyId && bld?.hostelId && bld.hostelId !== transferStudent.propertyId) {
+                      return false;
+                    }
+                    if (!isInPropertyScope(bld?.hostelId, scope)) return false;
+                    if (transferBldId && fl?.buildingId !== transferBldId) return false;
+                    return true;
                   })
                   .map(r => (
                     <option key={r.id} value={r.id}>
@@ -865,7 +962,7 @@ export const StudentDirectory: React.FC = () => {
             </div>
 
             <div>
-              <Label className="text-xs font-semibold mb-1 block">Available Bed</Label>
+              <Label className="text-xs font-semibold mb-1 block">Available Destination Bed</Label>
               <select
                 value={transferBedId}
                 onChange={(e) => setTransferBedId(e.target.value)}
@@ -873,14 +970,30 @@ export const StudentDirectory: React.FC = () => {
               >
                 <option value="">-- Choose Vacant Bed --</option>
                 {propertyService.getBeds()
-                  .filter(b => b.roomId === transferRoomId && (b.status === "Available" || b.id === transferStudent.bedId))
+                  .filter(b => b.roomId === transferRoomId && b.status === "Available" && b.id !== transferStudent.bedId)
                   .map(b => (
                     <option key={b.id} value={b.id}>
-                      {b.bedNumber} ({b.status})
+                      {b.bedNumber} (Available)
                     </option>
                   ))}
               </select>
             </div>
+
+            {transferBedId && transferBedId !== transferStudent.bedId && (
+              <div className="p-3 rounded-xl border border-emerald-500/30 bg-emerald-500/10 text-xs space-y-0.5">
+                <span className="font-bold text-emerald-700 dark:text-emerald-300 block">
+                  Review Transfer
+                </span>
+                <p className="text-muted-foreground">
+                  Moving from <strong>{getAccommodationString(transferStudent)}</strong> →{" "}
+                  <strong>
+                    Room {propertyService.getRooms().find((r) => r.id === transferRoomId)?.roomNumber || transferRoomId} ·{" "}
+                    {propertyService.getBeds().find((b) => b.id === transferBedId)?.bedNumber || transferBedId}
+                  </strong>
+                  . Old bed will automatically be released to Available.
+                </p>
+              </div>
+            )}
           </div>
         )}
       </BottomSheet>

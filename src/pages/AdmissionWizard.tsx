@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useMemo, useRef } from "react";
-import { useNavigate } from "react-router-dom";
+import { useNavigate, useSearchParams } from "react-router-dom";
 import { propertyService } from "../services/propertyService";
 import { studentService } from "../services/studentService";
 import { configService } from "../services/configService";
@@ -9,6 +9,10 @@ import { documentService } from "../services/documentService";
 import { invoiceService } from "../services/invoiceService";
 import { staffService } from "../services/staffService";
 import { cloudSyncService } from "../services/cloudSyncService";
+import { admissionService, AdmissionDraft } from "../services/admissionService";
+import { resolveRoleHomeVariant } from "../utils/roleHomeConfig";
+import { isInPropertyScope, resolveUserPropertyScope } from "../utils/propertyScope";
+import { QuickCheckInForm } from "../components/admission/QuickCheckInForm";
 import {
   captureDocumentFile,
   capturePhotoDataUrl,
@@ -44,6 +48,26 @@ export const AdmissionWizard: React.FC = () => {
   const { user: currentUser } = useAuth();
   const toast = useToast();
   const navigate = useNavigate();
+  const [searchParams, setSearchParams] = useSearchParams();
+
+  const scope = useMemo(() => resolveUserPropertyScope(currentUser), [currentUser]);
+  const modeParam = searchParams.get("mode");
+  const roomParam = searchParams.get("roomId") || "";
+  const bedParam = searchParams.get("bedId") || "";
+  const draftParam = searchParams.get("draftId") || "";
+
+  const defaultMode: "quick" | "full" =
+    modeParam === "quick" || modeParam === "full"
+      ? modeParam
+      : resolveRoleHomeVariant(currentUser?.role) === "receptionist"
+      ? "quick"
+      : "full";
+  const [admissionMode, setAdmissionMode] = useState<"quick" | "full">(defaultMode);
+  const [activeDraftId, setActiveDraftId] = useState<string>(draftParam);
+  const [savedDrafts, setSavedDrafts] = useState<AdmissionDraft[]>(() =>
+    admissionService.getDrafts(scope.primaryHostelId)
+  );
+  const [quickPrefill, setQuickPrefill] = useState<React.ComponentProps<typeof QuickCheckInForm>["prefill"]>();
 
   const [currentStep, setCurrentStep] = useState<WizardStep>(1);
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -76,9 +100,19 @@ export const AdmissionWizard: React.FC = () => {
   const [agreementFile, setAgreementFile] = useState<File | null>(null);
 
   // Step 3: Accommodation
-  const [selectedBuilding, setSelectedBuilding] = useState(() => propertyService.getBuildings()[0]?.id ?? "");
-  const [selectedRoom, setSelectedRoom] = useState("");
-  const [selectedBed, setSelectedBed] = useState("");
+  const [selectedBuilding, setSelectedBuilding] = useState(() => {
+    if (roomParam) {
+      const rm = propertyService.getRooms().find((r) => r.id === roomParam);
+      const fl = rm ? propertyService.getFloors().find((f) => f.id === rm.floorId) : undefined;
+      if (fl?.buildingId) return fl.buildingId;
+    }
+    const scopedBld = propertyService
+      .getBuildings()
+      .find((b) => isInPropertyScope(b.hostelId, scope));
+    return scopedBld?.id ?? propertyService.getBuildings()[0]?.id ?? "";
+  });
+  const [selectedRoom, setSelectedRoom] = useState(roomParam);
+  const [selectedBed, setSelectedBed] = useState(bedParam);
 
   // Step 4: Financial Setup
   const [selectedPlanId, setSelectedPlanId] = useState(() => configService.getRentPlans()[0]?.id ?? "");
@@ -203,12 +237,128 @@ export const AdmissionWizard: React.FC = () => {
     };
   }, []);
 
-  // --- LOAD DIRECTORY SEEDS ---
-  const buildings = useMemo(() => propertyService.getBuildings(), []);
+  // --- LOAD DIRECTORY SEEDS (strictly property-scoped) ---
+  const buildings = useMemo(
+    () =>
+      propertyService
+        .getBuildings()
+        .filter((b) => isInPropertyScope(b.hostelId, scope)),
+    [scope]
+  );
   const floors = useMemo(() => propertyService.getFloors(), []);
   const rooms = useMemo(() => propertyService.getRooms(), []);
   const rentPlans = useMemo(() => configService.getRentPlans(), []);
-  const existingStudents = useMemo(() => studentService.getStudents(), []);
+  const existingStudents = useMemo(
+    () =>
+      studentService
+        .getStudents()
+        .filter((s) => isInPropertyScope(s.propertyId, scope)),
+    [scope]
+  );
+  const incompleteResidents = useMemo(
+    () =>
+      existingStudents.filter(
+        (s) =>
+          s.stage === "Admission In Progress" ||
+          (s.status === "Active" && (!s.aadhaarUploaded || !s.agreementUploaded))
+      ),
+    [existingStudents]
+  );
+
+  const switchMode = (nextMode: "quick" | "full") => {
+    setAdmissionMode(nextMode);
+    const next = new URLSearchParams(searchParams);
+    next.set("mode", nextMode);
+    setSearchParams(next, { replace: true });
+  };
+
+  const handleResumeDraft = (draft: AdmissionDraft) => {
+    setActiveDraftId(draft.id);
+    if (draft.mode === "quick") {
+      setQuickPrefill({
+        name: draft.studentName,
+        phone: draft.phone,
+        email: draft.email,
+        gender: draft.gender,
+        emergencyName: draft.guardian,
+        emergencyPhone: draft.emergencyContact,
+        buildingId: draft.buildingId,
+        roomId: draft.roomId,
+        bedId: draft.bedId,
+        rentPlanId: draft.rentPlanId,
+        depositPaid: draft.depositAmountCollected,
+        paymentMethod: draft.paymentMethod,
+        draftId: draft.id,
+      });
+      switchMode("quick");
+    } else {
+      setStudentName(draft.studentName);
+      setPhone(draft.phone);
+      setEmail(draft.email);
+      setDob(draft.dob);
+      setGender(draft.gender);
+      setGuardian(draft.guardian);
+      setEmergencyContact(draft.emergencyContact);
+      setSelectedBuilding(draft.buildingId);
+      setSelectedRoom(draft.roomId);
+      setSelectedBed(draft.bedId);
+      setSelectedPlanId(draft.rentPlanId);
+      setDiscountAmount(draft.discountAmount);
+      setAdditionalMealCharges(draft.additionalMealCharges);
+      setGenerateFirstInvoice(draft.generateFirstInvoice);
+      setDepositAmountCollected(draft.depositAmountCollected);
+      setPaymentMethod(draft.paymentMethod);
+      setPaymentRef(draft.paymentRef);
+      setAadhaarUploaded(draft.aadhaarUploaded);
+      setAgreementUploaded(draft.agreementUploaded);
+      setTypedSignature(draft.typedSignature);
+      setDigitalAcceptance(draft.digitalAcceptance);
+      setCurrentStep(Math.min(7, Math.max(1, draft.step)) as WizardStep);
+      switchMode("full");
+    }
+    toast.info(`Resumed saved draft for ${draft.studentName || "resident"}.`);
+  };
+
+  const handleSaveFullDraft = () => {
+    const id = activeDraftId || `ADRAFT-${Date.now().toString(36).toUpperCase()}`;
+    setActiveDraftId(id);
+    admissionService.saveDraft({
+      id,
+      hostelId: scope.primaryHostelId,
+      mode: "full",
+      step: currentStep,
+      studentName,
+      phone,
+      email,
+      dob,
+      gender: gender === "Female" || gender === "Other" ? gender : "Male",
+      guardian,
+      emergencyContact,
+      buildingId: selectedBuilding,
+      roomId: selectedRoom,
+      bedId: selectedBed,
+      rentPlanId: selectedPlanId,
+      discountAmount,
+      additionalMealCharges,
+      generateFirstInvoice,
+      depositAmountCollected,
+      paymentMethod,
+      paymentRef,
+      aadhaarUploaded,
+      agreementUploaded,
+      typedSignature,
+      digitalAcceptance,
+    });
+    setSavedDrafts(admissionService.getDrafts(scope.primaryHostelId));
+    toast.success("Admission draft saved. You can resume anytime.");
+  };
+
+  const handleDiscardDraft = (draftId: string) => {
+    admissionService.deleteDraft(draftId);
+    setSavedDrafts(admissionService.getDrafts(scope.primaryHostelId));
+    if (activeDraftId === draftId) setActiveDraftId("");
+    toast.info("Saved draft removed.");
+  };
 
   // Sync deposit values when plan updates
   const handlePlanChange = (planId: string) => {
@@ -383,30 +533,38 @@ export const AdmissionWizard: React.FC = () => {
       }
 
       // 1. Atomically admit resident and claim target bed
-      const createdStudent = await studentService.admitStudentAtomic({
-        name: studentName.trim(),
-        photo: resolvedPhotoUrl,
-        email: email.trim() || `${studentName.trim().toLowerCase().replace(/\s+/g, ".")}@resident.local`,
-        phone: phone.trim(),
-        dob: dob || "2003-08-15",
-        gender: normalizedGender,
-        parentName: guardian.trim() || "Guardian",
-        parentPhone: emergencyContact.trim() || phone.trim(),
-        parentRelation: "Guardian",
-        emergencyContactName: guardian.trim() || undefined,
-        emergencyContactPhone: emergencyContact.trim() || undefined,
-        stage: "Active Resident",
-        status: "Active",
-        aadhaarUploaded: aadhaarUploaded || Boolean(aadhaarFile),
-        collegeIdUploaded: agreementUploaded || Boolean(agreementFile),
-        agreementUploaded: agreementUploaded || Boolean(agreementFile) || Boolean(typedSignature.trim()),
-        buildingId: targetBuilding,
-        roomId: targetRoom,
-        bedId: targetBed,
-        rentPlanId: selectedPlanId || rentPlans[0]?.id || "RP-1",
-        depositPaid: Number(depositAmountCollected || 0),
-        outstandingBalance: 0,
-      });
+      const createdStudent = await studentService.admitStudentAtomic(
+        {
+          name: studentName.trim(),
+          photo: resolvedPhotoUrl,
+          email: email.trim() || `${studentName.trim().toLowerCase().replace(/\s+/g, ".")}@resident.local`,
+          phone: phone.trim(),
+          dob: dob || "2003-08-15",
+          gender: normalizedGender,
+          parentName: guardian.trim() || "Guardian",
+          parentPhone: emergencyContact.trim() || phone.trim(),
+          parentRelation: "Guardian",
+          emergencyContactName: guardian.trim() || undefined,
+          emergencyContactPhone: emergencyContact.trim() || undefined,
+          stage: "Active Resident",
+          status: "Active",
+          aadhaarUploaded: aadhaarUploaded || Boolean(aadhaarFile),
+          collegeIdUploaded: agreementUploaded || Boolean(agreementFile),
+          agreementUploaded: agreementUploaded || Boolean(agreementFile) || Boolean(typedSignature.trim()),
+          propertyId: targetFloor ? buildings.find((b) => b.id === targetFloor.buildingId)?.hostelId || scope.primaryHostelId : scope.primaryHostelId,
+          buildingId: targetBuilding,
+          roomId: targetRoom,
+          bedId: targetBed,
+          rentPlanId: selectedPlanId || rentPlans[0]?.id || "RP-1",
+          depositPaid: Number(depositAmountCollected || 0),
+          outstandingBalance: 0,
+        },
+        actorName,
+        {
+          actorRole: currentUser?.role,
+          authorizedPropertyIds: scope.authorizedPropertyIds,
+        }
+      );
 
       // 2. Upload KYC / Agreement documents into Document Vault + Firebase Storage
       if (aadhaarFile) {
@@ -508,6 +666,10 @@ export const AdmissionWizard: React.FC = () => {
         });
       }
 
+      if (activeDraftId) {
+        admissionService.deleteDraft(activeDraftId);
+        setSavedDrafts(admissionService.getDrafts(scope.primaryHostelId));
+      }
       setAdmittedStudent({
         id: createdStudent.id,
         name: createdStudent.name,
@@ -524,9 +686,146 @@ export const AdmissionWizard: React.FC = () => {
   };
 
   return (
-    <div className="space-y-6 max-w-4xl mx-auto select-none text-xs font-semibold">
-      
-      {/* Wizard timeline header progress bar */}
+    <div className="space-y-5 max-w-4xl mx-auto select-none text-xs font-semibold">
+      {/* Two-Mode Admission Header & Switcher */}
+      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+        <div>
+          <h1 className="font-display font-bold text-xl sm:text-2xl text-foreground">
+            Resident Admission &amp; Check-In
+          </h1>
+          <p className="text-xs text-muted-foreground mt-0.5">
+            Choose fast check-in for urgent arrivals or complete full onboarding with KYC and digital signature.
+          </p>
+        </div>
+
+        <div
+          role="tablist"
+          aria-label="Admission mode"
+          className="inline-flex rounded-xl bg-muted p-1 border border-border/60 shrink-0"
+        >
+          <button
+            type="button"
+            role="tab"
+            aria-selected={admissionMode === "quick"}
+            onClick={() => switchMode("quick")}
+            className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all ${
+              admissionMode === "quick"
+                ? "bg-background text-foreground shadow-sm"
+                : "text-muted-foreground hover:text-foreground"
+            }`}
+          >
+            Mode A: Quick Check-In
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={admissionMode === "full"}
+            onClick={() => switchMode("full")}
+            className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all ${
+              admissionMode === "full"
+                ? "bg-background text-foreground shadow-sm"
+                : "text-muted-foreground hover:text-foreground"
+            }`}
+          >
+            Mode B: Full Admission &amp; KYC
+          </button>
+        </div>
+      </div>
+
+      {/* Resumable Saved Drafts & Incomplete KYC Residents */}
+      {(savedDrafts.length > 0 || incompleteResidents.length > 0) && currentStep < 8 && (
+        <div className="rounded-2xl border border-amber-500/30 bg-amber-500/5 p-3 space-y-2">
+          <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+            <span className="font-bold text-foreground">
+              Resume Incomplete Admissions ({savedDrafts.length} saved draft{savedDrafts.length === 1 ? "" : "s"} · {incompleteResidents.length} pending KYC)
+            </span>
+          </div>
+          {savedDrafts.length > 0 && (
+            <div className="flex flex-wrap gap-2">
+              {savedDrafts.slice(0, 3).map((d) => (
+                <div
+                  key={d.id}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-border bg-card px-2.5 py-1 text-[11px]"
+                >
+                  <button
+                    type="button"
+                    onClick={() => handleResumeDraft(d)}
+                    className="font-bold text-primary hover:underline"
+                  >
+                    Resume: {d.studentName || "Unnamed Draft"} ({d.mode === "quick" ? "Quick" : `Step ${d.step}/8`})
+                  </button>
+                  <button
+                    type="button"
+                    aria-label="Delete draft"
+                    onClick={() => handleDiscardDraft(d.id)}
+                    className="text-muted-foreground hover:text-rose-600"
+                  >
+                    <X className="h-3 w-3" />
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
+          {incompleteResidents.length > 0 && (
+            <div className="flex flex-wrap gap-2">
+              {incompleteResidents.slice(0, 3).map((stu) => (
+                <button
+                  key={stu.id}
+                  type="button"
+                  onClick={() => navigate(`/dashboard/owner/documents?studentId=${stu.id}`)}
+                  className="px-2.5 py-1 rounded-lg border border-border bg-card text-[11px] font-semibold hover:border-primary/40"
+                >
+                  Complete KYC: {stu.name} ({stu.id}) →
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+
+      {admissionMode === "quick" ? (
+        <QuickCheckInForm
+          key={quickPrefill?.draftId || `${roomParam}-${bedParam}`}
+          initialRoomId={roomParam}
+          initialBedId={bedParam}
+          prefill={quickPrefill}
+          onSaveDraft={(values) => {
+            const id = activeDraftId || `QDRAFT-${Date.now().toString(36).toUpperCase()}`;
+            setActiveDraftId(id);
+            admissionService.saveDraft({
+              id,
+              hostelId: scope.primaryHostelId,
+              mode: "quick",
+              step: 1,
+              studentName: values.name,
+              phone: values.phone,
+              email: values.email,
+              dob: "2003-01-01",
+              gender: values.gender,
+              guardian: values.emergencyName,
+              emergencyContact: values.emergencyPhone,
+              buildingId: values.buildingId,
+              roomId: values.roomId,
+              bedId: values.bedId,
+              rentPlanId: values.rentPlanId,
+              discountAmount: 0,
+              additionalMealCharges: false,
+              generateFirstInvoice: true,
+              depositAmountCollected: values.depositPaid,
+              paymentMethod: values.paymentMethod,
+              paymentRef: "",
+              aadhaarUploaded: false,
+              agreementUploaded: false,
+              typedSignature: "",
+              digitalAcceptance: false,
+            });
+            setSavedDrafts(admissionService.getDrafts(scope.primaryHostelId));
+            toast.success("Quick Check-In draft saved.");
+          }}
+        />
+      ) : (
+        <>
+          {/* Wizard timeline header progress bar */}
       <Card className="border-border/60">
         <CardContent className="p-4 flex justify-between items-center bg-neutral-50/20">
           <div>
@@ -1213,16 +1512,27 @@ export const AdmissionWizard: React.FC = () => {
 
             {/* ACTION BOTTOM ROW FOOTER */}
             {currentStep < 8 && (
-              <div className="p-4 border-t border-border/40 flex justify-between items-center select-none bg-neutral-50/10">
-                <Button 
-                  variant="ghost" 
-                  size="sm" 
-                  onClick={handlePrevStep}
-                  disabled={currentStep === 1}
-                  className="space-x-1 hover:bg-neutral-100 font-bold"
-                >
-                  <ArrowLeft className="h-4 w-4" /> <span>Back Step</span>
-                </Button>
+              <div className="p-4 border-t border-border/40 flex flex-wrap justify-between items-center gap-2 select-none bg-neutral-50/10">
+                <div className="flex items-center gap-2">
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    onClick={handlePrevStep}
+                    disabled={currentStep === 1}
+                    className="space-x-1 hover:bg-neutral-100 font-bold"
+                  >
+                    <ArrowLeft className="h-4 w-4" /> <span>Back Step</span>
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={handleSaveFullDraft}
+                    className="text-xs font-semibold"
+                  >
+                    Save Draft
+                  </Button>
+                </div>
 
                 {currentStep === 7 ? (
                   <Button 
@@ -1251,6 +1561,8 @@ export const AdmissionWizard: React.FC = () => {
         </div>
 
       </div>
+      </>
+      )}
 
     </div>
   );

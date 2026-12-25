@@ -1,9 +1,11 @@
 import React, { useState, useEffect, useMemo } from "react";
+import { useSearchParams } from "react-router-dom";
 import { documentService } from "../services/documentService";
 import { studentService } from "../services/studentService";
 import { propertyService } from "../services/propertyService";
 import { storageService } from "../services/storageService";
 import { captureDocumentFile, isNativeCameraAvailable } from "../services/nativeMediaService";
+import { normalizeCanonicalRole } from "../types/user";
 import { useToast } from "../hooks/useToast";
 import { useDialog } from "../hooks/useDialog";
 import { useAuth } from "../hooks/useAuth";
@@ -40,14 +42,22 @@ export const DocumentConsole: React.FC = () => {
   const toast = useToast();
   const dialog = useDialog();
   const { user: currentUser } = useAuth();
+  const [searchParams, setSearchParams] = useSearchParams();
+  const initialStudentFilter = searchParams.get("studentId") || "";
+  const canVerifyOrDeleteDocs = ["org_owner", "org_admin", "super_admin"].includes(
+    normalizeCanonicalRole(currentUser?.role)
+  );
 
   const [documents, setDocuments] = useState<HostelDocument[]>(() => documentService.getDocuments());
   const [docTypes, setDocTypes] = useState<string[]>(() => documentService.getCustomDocTypes());
   
   // Tab states
-  const [activeTab, setActiveTab] = useState<"folders" | "all" | "verification" | "expiry" | "types">("folders");
+  const [activeTab, setActiveTab] = useState<"folders" | "all" | "verification" | "expiry" | "types">(
+    initialStudentFilter ? "all" : "folders"
+  );
   const [viewMode, setViewMode] = useState<"grid" | "list">("grid");
   const [selectedFolderType, setSelectedFolderType] = useState<DocEntityType | null>(null);
+  const [studentIdFilter, setStudentIdFilter] = useState<string>(initialStudentFilter);
 
   // Search & Filters
   const [searchText, setSearchText] = useState("");
@@ -58,7 +68,7 @@ export const DocumentConsole: React.FC = () => {
   const [isUploadOpen, setIsUploadOpen] = useState(false);
   const [uploadName, setUploadName] = useState("");
   const [uploadEntityType, setUploadEntityType] = useState<DocEntityType>("Student");
-  const [uploadEntityId, setUploadEntityId] = useState("");
+  const [uploadEntityId, setUploadEntityId] = useState(initialStudentFilter);
   const [uploadType, setUploadType] = useState("Identity Proof");
   const [uploadFileName, setUploadFileName] = useState("");
   const [uploadFileSize, setUploadFileSize] = useState("1.8 MB");
@@ -128,18 +138,22 @@ export const DocumentConsole: React.FC = () => {
   const filteredDocs = useMemo(() => {
     return documents.filter(d => {
       if (selectedFolderType && d.entityType !== selectedFolderType) return false;
+      if (studentIdFilter && !(d.entityType === "Student" && d.entityId === studentIdFilter)) return false;
       
-      const matchesSearch = 
-        d.name.toLowerCase().includes(searchText.toLowerCase()) ||
-        d.entityName.toLowerCase().includes(searchText.toLowerCase()) ||
-        d.tags.some(t => t.toLowerCase().includes(searchText.toLowerCase()));
+      const q = searchText.toLowerCase();
+      const matchesSearch =
+        !q ||
+        d.name.toLowerCase().includes(q) ||
+        d.entityName.toLowerCase().includes(q) ||
+        d.entityId.toLowerCase().includes(q) ||
+        d.tags.some(t => t.toLowerCase().includes(q));
 
       const matchesType = !filterType || d.type === filterType;
       const matchesStatus = !filterStatus || d.verificationStatus === filterStatus;
 
       return matchesSearch && matchesType && matchesStatus && !d.archived;
     });
-  }, [documents, selectedFolderType, searchText, filterType, filterStatus]);
+  }, [documents, selectedFolderType, studentIdFilter, searchText, filterType, filterStatus]);
 
   // Upload Document Handle
   const handleUploadSubmit = async () => {
@@ -266,8 +280,8 @@ export const DocumentConsole: React.FC = () => {
   // Delete Document checks permissions
   const handleDeleteDoc = async (docId: string, name: string) => {
     // strict check
-    if (currentUser?.role !== "owner" && currentUser?.role !== "super_admin") {
-      toast.error("Unauthorized: Only property Owners can permanently delete audited files.");
+    if (!canVerifyOrDeleteDocs) {
+      toast.error("Unauthorized: Only property Owners or Org Admins can permanently delete audited files.");
       return;
     }
 
@@ -288,14 +302,29 @@ export const DocumentConsole: React.FC = () => {
 
   // Verify Document Submit
   const handleVerifySubmit = async () => {
+    if (!canVerifyOrDeleteDocs) {
+      toast.error("Unauthorized: Only Owners or Org Admins can verify or reject documents.");
+      return;
+    }
+    if (verifyStatus === "Rejected" && verifyNotes.trim().length < 3) {
+      toast.warning("Please enter a clear rejection reason before rejecting.");
+      return;
+    }
     try {
-      await documentService.verifyDocument(verifyDocId, verifyStatus, verifyNotes, currentUser?.displayName);
+      await documentService.verifyDocument(
+        verifyDocId,
+        verifyStatus,
+        verifyNotes,
+        currentUser?.displayName || currentUser?.email || "Owner",
+        currentUser?.role
+      );
       toast.success(`Document marked as ${verifyStatus} successfully.`);
       setIsVerifyOpen(false);
       setVerifyNotes("");
+      setIsPreviewOpen(false);
       loadData();
-    } catch {
-      toast.error("Verification posting failed.");
+    } catch (err: unknown) {
+      toast.error(err instanceof Error ? err.message : "Verification posting failed.");
     }
   };
 
@@ -345,6 +374,27 @@ export const DocumentConsole: React.FC = () => {
           </Button>
         </div>
       </div>
+
+      {/* Student filter banner if navigated from Admission or Directory */}
+      {studentIdFilter && (
+        <div className="rounded-xl border border-primary/30 bg-primary/5 px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
+          <span>
+            Viewing vault records for resident <strong>{studentService.getStudent(studentIdFilter)?.name || studentIdFilter}</strong> ({studentIdFilter})
+          </span>
+          <button
+            type="button"
+            onClick={() => {
+              setStudentIdFilter("");
+              const next = new URLSearchParams(searchParams);
+              next.delete("studentId");
+              setSearchParams(next, { replace: true });
+            }}
+            className="text-primary font-bold hover:underline"
+          >
+            Show All Documents
+          </button>
+        </div>
+      )}
 
       {/* KPI Stats widgets */}
       <div className="grid gap-4 grid-cols-1 md:grid-cols-4 select-none">
@@ -567,7 +617,7 @@ export const DocumentConsole: React.FC = () => {
                         </div>
                         <span className="text-[11px] font-mono shrink-0">{doc.fileSize}</span>
                       </div>
-                      {currentUser?.role === "owner" || currentUser?.role === "super_admin" ? (
+                      {canVerifyOrDeleteDocs ? (
                         <div className="flex gap-2">
                           <Button size="sm" className="h-8 flex-1 bg-emerald-600 hover:bg-emerald-700 text-white border-0 text-xs" onClick={() => openVerifyDialog(doc.id, "Verified")}>
                             Approve
@@ -607,7 +657,7 @@ export const DocumentConsole: React.FC = () => {
                       <TableCell>{doc.uploadedBy}</TableCell>
                       <TableCell className="font-mono">{doc.fileSize}</TableCell>
                       <TableCell className="text-right space-x-1.5">
-                        {currentUser?.role === "owner" || currentUser?.role === "super_admin" ? (
+                        {canVerifyOrDeleteDocs ? (
                           <>
                             <Button size="sm" className="h-7 bg-emerald-600 hover:bg-emerald-700 text-white border-0" onClick={() => openVerifyDialog(doc.id, "Verified")}>
                               Verify Approve
@@ -868,10 +918,39 @@ export const DocumentConsole: React.FC = () => {
                 )}
               </div>
 
+              {previewDoc.rejectionReason && (
+                <div className="p-3 bg-rose-500/10 border rounded-xl border-rose-500/30">
+                  <span className="text-[10px] text-rose-600 block font-bold uppercase">Rejection Reason</span>
+                  <p className="font-semibold mt-1 text-rose-800 dark:text-rose-300">{previewDoc.rejectionReason}</p>
+                </div>
+              )}
+
               {previewDoc.notes && (
                 <div className="p-3 bg-neutral-50/20 border rounded-xl border-border/80">
-                  <span className="text-[10px] text-muted-foreground block font-bold">AUDITOR NOTES</span>
+                  <span className="text-[10px] text-muted-foreground block font-bold">
+                    AUDITOR NOTES {previewDoc.verifiedBy ? `(${previewDoc.verifiedBy})` : ""}
+                  </span>
                   <p className="font-normal mt-1 leading-normal text-neutral-800">{previewDoc.notes}</p>
+                </div>
+              )}
+
+              {canVerifyOrDeleteDocs && previewDoc.verificationStatus === "Pending" && (
+                <div className="flex gap-2">
+                  <Button
+                    size="sm"
+                    className="flex-1 bg-emerald-600 hover:bg-emerald-700 text-white border-0"
+                    onClick={() => openVerifyDialog(previewDoc.id, "Verified")}
+                  >
+                    Approve Document
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    className="flex-1 text-rose-600"
+                    onClick={() => openVerifyDialog(previewDoc.id, "Rejected")}
+                  >
+                    Reject With Reason
+                  </Button>
                 </div>
               )}
 

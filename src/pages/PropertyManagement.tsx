@@ -1566,7 +1566,13 @@ export const PropertyManagement: React.FC<PropertyManagementProps> = ({
                           <Button
                             size="sm"
                             className="h-7 text-[11px]"
-                            onClick={() => navigate("/dashboard/operations/admission-wizard")}
+                            onClick={() =>
+                              navigate(
+                                `/dashboard/operations/admission-wizard?mode=quick&roomId=${encodeURIComponent(
+                                  room?.id || bed.roomId
+                                )}&bedId=${encodeURIComponent(bed.id)}`
+                              )
+                            }
                           >
                             Admit Resident
                           </Button>
