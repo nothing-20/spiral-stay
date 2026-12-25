@@ -2272,6 +2272,26 @@ async function run() {
     console.log("✔ UX-4 Quick Check-In, Document KYC privacy & Owner-only verification verified");
   }
 
+  // ── Phase 7: Repo Rules Audit Parity (platformPlans public read, _systemDiagnostics, platformBackupLogs) ──
+  const unauthPlansSnap = await getDocsFromServer(collection(anon.db, "platformPlans"));
+  assert.ok(Array.isArray(unauthPlansSnap.docs), "Unauthenticated platformPlans query must succeed under repo firestore.rules");
+  await expectDenied("Unauthenticated users collection read denied", getDocsFromServer(collection(anon.db, "users")));
+  await expectDenied("Unauthenticated publicContactInquiries read denied", getDocsFromServer(collection(anon.db, "publicContactInquiries")));
+  await expectDenied("Client read on _systemDiagnostics denied", getDoc(doc(ownerA.db, "_systemDiagnostics", "phase7VerificationProbe")));
+  await expectDenied(
+    "Client write on _systemDiagnostics denied",
+    setDoc(doc(ownerA.db, "_systemDiagnostics", "phase7VerificationProbe"), { probeNonce: "spoof" })
+  );
+  await expectDenied(
+    "Org owner cannot read platformBackupLogs",
+    getDoc(doc(ownerA.db, "platformBackupLogs", "BKP-1"))
+  );
+  await expectDenied(
+    "Org owner cannot write platformBackupLogs",
+    setDoc(doc(ownerA.db, "platformBackupLogs", "BKP-1"), { id: "BKP-1", status: "Succeeded" })
+  );
+  console.log("✔ Phase 7 platformPlans public read, _systemDiagnostics lock & platformBackupLogs isolation verified");
+
   console.log("✔ Phase E/F SaaS governance, billing immutability, invite locks & support isolation verified");
   console.log("=== ALL FIREBASE EMULATOR SECURITY & SYNC CHECKS PASSED ===");
   process.exit(0);
