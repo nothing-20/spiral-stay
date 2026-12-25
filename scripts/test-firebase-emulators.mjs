@@ -2217,6 +2217,59 @@ async function run() {
     });
     await expectDenied("UX-2 batch rejects bedCount > room.capacity", malformedBatch.commit());
     console.log("✔ UX-2 Property Quick Builder atomic batch, RBAC & capacity isolation verified");
+
+    // ── UX-4: Quick Check-In, Document KYC Privacy & Owner-Only Verification ─
+    await setDoc(doc(mgrA.db, "hostels", hostelA, "students", "STU-UX4-1"), {
+      id: "STU-UX4-1",
+      name: "UX4 Quick Guest",
+      phone: "+91 9876543210",
+      roomId: "RM-UX2-A",
+      bedId: "BD-UX2-A1",
+      stage: "Pending Documents",
+      status: "Active",
+    });
+    await setDoc(doc(mgrA.db, "hostels", hostelA, "documents", "DOC-UX4-1"), {
+      id: "DOC-UX4-1",
+      name: "UX4 Aadhaar",
+      entityType: "Student",
+      entityId: "STU-UX4-1",
+      entityName: "UX4 Quick Guest",
+      type: "Identity Proof",
+      fileName: "ux4_aadhaar.pdf",
+      verificationStatus: "Pending",
+      archived: false,
+    });
+    await expectDenied(
+      "UX-4 non-owner manager cannot verify KYC document",
+      updateDoc(doc(mgrA.db, "hostels", hostelA, "documents", "DOC-UX4-1"), {
+        verificationStatus: "Verified",
+      })
+    );
+    await expectDenied(
+      "UX-4 non-owner manager cannot reject KYC document",
+      updateDoc(doc(mgrA.db, "hostels", hostelA, "documents", "DOC-UX4-1"), {
+        verificationStatus: "Rejected",
+      })
+    );
+    await expectDenied(
+      "UX-4 tenantA cannot read another resident's KYC document",
+      getDoc(doc(tenantA.db, "hostels", hostelA, "documents", "DOC-UX4-1"))
+    );
+    await expectDenied(
+      "UX-4 staffA cannot read another resident record",
+      getDoc(doc(staffA.db, "hostels", hostelA, "students", "STU-UX4-1"))
+    );
+    await expectDenied(
+      "UX-4 cross-tenant ownerB cannot read hostelA KYC document",
+      getDoc(doc(ownerB.db, "hostels", hostelA, "documents", "DOC-UX4-1"))
+    );
+    await updateDoc(doc(ownerA.db, "hostels", hostelA, "documents", "DOC-UX4-1"), {
+      verificationStatus: "Verified",
+      notes: "Verified by owner",
+    });
+    const verifiedDocSnap = await getDoc(doc(ownerA.db, "hostels", hostelA, "documents", "DOC-UX4-1"));
+    assert.equal(verifiedDocSnap.data().verificationStatus, "Verified");
+    console.log("✔ UX-4 Quick Check-In, Document KYC privacy & Owner-only verification verified");
   }
 
   console.log("✔ Phase E/F SaaS governance, billing immutability, invite locks & support isolation verified");
