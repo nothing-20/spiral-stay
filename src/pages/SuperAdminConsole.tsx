@@ -1,6 +1,8 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { useAuth } from "../hooks/useAuth";
+import { useNetworkStatus } from "../hooks/useNetworkStatus";
+import { normalizeCanonicalRole } from "../types/user";
 import { saasPlanService } from "../services/saasPlanService";
 import { saasSubscriptionService } from "../services/saasSubscriptionService";
 import { supportService } from "../services/supportService";
@@ -27,6 +29,8 @@ import {
   Settings,
   Shield,
   TrendingUp,
+  WifiOff,
+  ArrowLeft,
 } from "lucide-react";
 
 type AdminTab = "overview" | "orgs" | "plans" | "support" | "governance";
@@ -46,10 +50,19 @@ const ALL_ENTITLEMENTS: EntitlementFeature[] = [
 export const SuperAdminConsole: React.FC = () => {
   const { user, logout } = useAuth();
   const navigate = useNavigate();
+  const { isOnline } = useNetworkStatus();
+  const mainScrollRef = useRef<HTMLElement | null>(null);
+  const ticketDetailRef = useRef<HTMLDivElement | null>(null);
 
   const [activeTab, setActiveTab] = useState<AdminTab>("overview");
   const [tick, setTick] = useState(0);
   const [toast, setToast] = useState<{ type: "ok" | "err"; text: string } | null>(null);
+
+  useEffect(() => {
+    if (mainScrollRef.current) {
+      mainScrollRef.current.scrollTop = 0;
+    }
+  }, [activeTab]);
 
   // Organizations filter & inspect
   const [orgSearch, setOrgSearch] = useState("");
@@ -282,10 +295,31 @@ export const SuperAdminConsole: React.FC = () => {
     }
   };
 
+  if (normalizeCanonicalRole(user?.role) !== "super_admin") {
+    return (
+      <div className="min-h-screen bg-background flex items-center justify-center p-6 text-center">
+        <div className="max-w-md w-full bg-card border border-border rounded-2xl p-6 space-y-3">
+          <Shield className="h-8 w-8 text-rose-500 mx-auto" />
+          <h1 className="text-lg font-bold">Super Admin Access Required</h1>
+          <p className="text-xs text-muted-foreground">
+            This governance console is restricted strictly to authorized Spiral Stay Super Admin accounts.
+          </p>
+          <button
+            type="button"
+            onClick={() => navigate("/login", { replace: true })}
+            className="w-full py-2.5 rounded-xl bg-primary text-primary-foreground text-xs font-bold"
+          >
+            Return to Login
+          </button>
+        </div>
+      </div>
+    );
+  }
+
   return (
-    <div className="min-h-screen bg-background text-foreground flex flex-col overflow-x-hidden">
-      <header className="sticky top-0 z-30 border-b border-border bg-neutral-950 text-white px-3 sm:px-4 py-2.5 sm:py-3 safe-area-inset-top">
-        <div className="max-w-7xl mx-auto flex items-center justify-between gap-3">
+    <div className="flex flex-col h-dvh w-full overflow-hidden lg:min-h-screen lg:h-auto lg:overflow-visible bg-background text-foreground">
+      <header className="shrink-0 lg:sticky lg:top-0 z-30 border-b border-border bg-neutral-950 text-white px-3 sm:px-4 py-2.5 sm:py-3 safe-area-inset-top">
+        <div className="max-w-7xl mx-auto flex items-center justify-between gap-2 sm:gap-3">
           <div className="flex items-center gap-2.5 min-w-0">
             <div className="h-9 w-9 rounded-xl bg-primary text-primary-foreground flex items-center justify-center shrink-0">
               <Shield className="h-5 w-5" />
@@ -295,28 +329,39 @@ export const SuperAdminConsole: React.FC = () => {
                 Spiral Stay — Platform Super Admin
               </div>
               <div className="text-[11px] text-neutral-400 truncate">
-                Isolated SaaS Governance Console · Signed in as {user?.email}
+                Isolated SaaS Governance · {user?.email}
               </div>
             </div>
           </div>
 
-          <div className="flex items-center gap-2 shrink-0">
+          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+            {!isOnline && (
+              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-rose-500/20 text-rose-200 border border-rose-500/30 text-[10px] font-bold">
+                <WifiOff className="h-3 w-3 shrink-0" />
+                <span>Offline</span>
+              </span>
+            )}
             <button
+              type="button"
               onClick={() => navigate("/dashboard/owner")}
               className="px-3 py-1.5 rounded-lg border border-white/15 hover:bg-white/10 text-xs font-semibold hidden sm:inline-flex"
             >
               Inspect Active Property
             </button>
             <button
+              type="button"
               onClick={() => setTick((t) => t + 1)}
               className="p-2 rounded-lg border border-white/15 hover:bg-white/10"
               title="Refresh"
+              aria-label="Refresh Super Admin Console"
             >
               <RefreshCw className="h-4 w-4" />
             </button>
             <button
+              type="button"
               onClick={handleLogout}
-              className="px-3 py-1.5 rounded-lg bg-white/10 hover:bg-white/20 text-xs font-semibold flex items-center gap-1.5"
+              aria-label="Sign Out"
+              className="px-2.5 sm:px-3 py-1.5 rounded-lg bg-white/10 hover:bg-white/20 text-xs font-semibold flex items-center gap-1.5"
             >
               <LogOut className="h-3.5 w-3.5" />
               <span className="hidden sm:inline">Sign Out</span>
@@ -324,7 +369,11 @@ export const SuperAdminConsole: React.FC = () => {
           </div>
         </div>
 
-        <nav className="max-w-7xl mx-auto mt-3 flex items-center gap-1.5 overflow-x-auto pb-1">
+        {/* Desktop Nav Strip (Mobile uses stationary bottom navigation) */}
+        <nav
+          aria-label="Super Admin desktop navigation"
+          className="hidden lg:flex max-w-7xl mx-auto mt-3 items-center gap-1.5 overflow-x-auto pb-1"
+        >
           {[
             { id: "overview" as AdminTab, label: "Overview & Analytics", icon: TrendingUp },
             { id: "orgs" as AdminTab, label: `Organizations (${subscriptions.length})`, icon: Building2 },
@@ -336,8 +385,9 @@ export const SuperAdminConsole: React.FC = () => {
             return (
               <button
                 key={tab.id}
+                type="button"
                 onClick={() => setActiveTab(tab.id)}
-                className={`px-3 py-2 rounded-lg text-xs font-semibold whitespace-nowrap flex items-center gap-1.5 ${
+                className={`px-3 py-2 rounded-lg text-xs font-semibold whitespace-nowrap flex items-center gap-1.5 cursor-pointer ${
                   activeTab === tab.id
                     ? "bg-primary text-primary-foreground"
                     : "bg-white/5 text-neutral-300 hover:bg-white/10"
@@ -351,7 +401,18 @@ export const SuperAdminConsole: React.FC = () => {
         </nav>
       </header>
 
-      <main className="flex-1 max-w-7xl w-full mx-auto px-4 py-5 space-y-5">
+      <main
+        ref={mainScrollRef}
+        data-app-scroll-region="super-admin"
+        className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden overscroll-y-contain w-full px-3 sm:px-4 py-4 sm:py-5"
+      >
+        <div className="max-w-7xl mx-auto space-y-4 sm:space-y-5 min-w-0">
+        {!isOnline && (
+          <div className="p-3 rounded-xl border border-amber-500/30 bg-amber-500/10 text-amber-800 dark:text-amber-200 text-xs flex items-center gap-2">
+            <WifiOff className="h-4 w-4 shrink-0" />
+            <span>Offline mode — platform mutations and live updates are paused until reconnected.</span>
+          </div>
+        )}
         {toast && (
           <div
             className={`p-3 rounded-xl border text-xs font-semibold flex items-center gap-2 ${
@@ -491,11 +552,15 @@ export const SuperAdminConsole: React.FC = () => {
             <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
               <div className="lg:col-span-2 bg-card border border-border rounded-xl overflow-hidden">
                 <div className="md:hidden p-3 space-y-2.5">
-                  {filteredSubs.map((sub) => (
+                  {filteredSubs.map((sub) => {
+                    const isSelected = inspectedSub?.organisationId === sub.organisationId;
+                    return (
                     <div
                       key={sub.id}
                       onClick={() => setSelectedOrgId(sub.organisationId)}
-                      className="p-3 rounded-xl border border-border/70 bg-background space-y-2 text-xs cursor-pointer"
+                      className={`p-3 rounded-xl border bg-background space-y-2 text-xs cursor-pointer ${
+                        isSelected ? "border-primary ring-1 ring-primary/40" : "border-border/70"
+                      }`}
                     >
                       <div className="flex items-start justify-between gap-2">
                         <div className="min-w-0">
@@ -507,21 +572,22 @@ export const SuperAdminConsole: React.FC = () => {
                         </span>
                       </div>
                       <div className="flex items-center justify-between gap-2 text-[11px] text-muted-foreground">
-                        <span>{sub.planName} · Ends {sub.currentPeriodEnd.slice(0, 10)}</span>
+                        <span className="truncate">{sub.planName} · Ends {sub.currentPeriodEnd.slice(0, 10)}</span>
                         <button
                           type="button"
                           onClick={(e) => {
                             e.stopPropagation();
                             void handleSuspendToggle(sub);
                           }}
-                          className="px-2.5 py-1 rounded-lg border border-border hover:bg-muted text-[11px] font-semibold inline-flex items-center gap-1 text-foreground"
+                          className="px-2.5 py-1 rounded-lg border border-border hover:bg-muted text-[11px] font-semibold inline-flex items-center gap-1 text-foreground shrink-0"
                         >
                           <Ban className="h-3 w-3" />
                           {sub.status === "suspended" ? "Reactivate" : "Suspend"}
                         </button>
                       </div>
                     </div>
-                  ))}
+                    );
+                  })}
                 </div>
                 <div className="hidden md:block overflow-x-auto">
                   <table className="w-full text-left text-xs">
@@ -815,30 +881,40 @@ export const SuperAdminConsole: React.FC = () => {
                   <button
                     key={t.id}
                     type="button"
-                    onClick={() => setSelectedTicketId(t.id)}
+                    onClick={() => {
+                      setSelectedTicketId(t.id);
+                      ticketDetailRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+                    }}
                     className={`w-full text-left p-3 rounded-xl border ${
                       activeTicket?.id === t.id ? "border-primary bg-primary/5" : "border-border"
                     }`}
                   >
-                    <div className="flex justify-between font-bold">
-                      <span className="font-mono text-primary">{t.ticketNumber}</span>
-                      <span>{t.status}</span>
+                    <div className="flex justify-between font-bold gap-2">
+                      <span className="font-mono text-primary truncate">{t.ticketNumber}</span>
+                      <span className="shrink-0">{t.status}</span>
                     </div>
-                    <div className="font-semibold mt-0.5">{t.subject}</div>
-                    <div className="text-[11px] text-muted-foreground">{t.organisationName}</div>
+                    <div className="font-semibold mt-0.5 break-words">{t.subject}</div>
+                    <div className="text-[11px] text-muted-foreground truncate">{t.organisationName}</div>
                   </button>
                 ))
               )}
             </div>
 
-            <div className="lg:col-span-2 bg-card border border-border rounded-xl p-4 space-y-4">
+            <div ref={ticketDetailRef} className="lg:col-span-2 bg-card border border-border rounded-xl p-4 space-y-4">
               {!activeTicket ? (
                 <p className="text-muted-foreground py-8 text-center">Select a ticket to respond, assign, or record internal notes.</p>
               ) : (
                 <>
                   <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border pb-3">
-                    <div>
-                      <h3 className="font-bold text-sm">{activeTicket.subject}</h3>
+                    <div className="min-w-0">
+                      <button
+                        type="button"
+                        onClick={() => mainScrollRef.current?.scrollTo({ top: 0, behavior: "smooth" })}
+                        className="lg:hidden inline-flex items-center gap-1 text-[11px] font-semibold text-primary mb-1"
+                      >
+                        <ArrowLeft className="h-3 w-3" /> Back to Queue
+                      </button>
+                      <h3 className="font-bold text-sm break-words">{activeTicket.subject}</h3>
                       <div className="text-[11px] text-muted-foreground">
                         Org: {activeTicket.organisationName} · By {activeTicket.createdByName}
                       </div>
@@ -1068,7 +1144,40 @@ export const SuperAdminConsole: React.FC = () => {
             </form>
           </div>
         )}
+        </div>
       </main>
+
+      {/* Stationary Bottom Navigation for Super Admin Mobile App Consistency */}
+      <nav
+        aria-label="Super Admin mobile navigation"
+        className="lg:hidden shrink-0 z-30 bg-card/95 backdrop-blur-lg border-t border-border/80 px-1.5 py-1 flex items-center justify-between gap-0.5 shadow-[0_-4px_16px_rgba(0,0,0,0.06)] safe-area-inset-bottom"
+      >
+        {[
+          { id: "overview" as AdminTab, label: "Home", icon: TrendingUp },
+          { id: "orgs" as AdminTab, label: "Orgs", icon: Building2 },
+          { id: "plans" as AdminTab, label: "Plans", icon: CreditCard },
+          { id: "support" as AdminTab, label: "Support", icon: HelpCircle },
+          { id: "governance" as AdminTab, label: "Admin", icon: Settings },
+        ].map((tab) => {
+          const Icon = tab.icon;
+          const active = activeTab === tab.id;
+          return (
+            <button
+              key={tab.id}
+              type="button"
+              onClick={() => setActiveTab(tab.id)}
+              className={`flex-1 min-w-0 flex flex-col items-center justify-center py-1 px-1 rounded-xl transition-all duration-150 touch-manipulation min-h-[48px] cursor-pointer ${
+                active
+                  ? "text-primary font-bold bg-primary/10"
+                  : "text-muted-foreground hover:text-foreground active:scale-95"
+              }`}
+            >
+              <Icon className={`h-5 w-5 ${active ? "stroke-[2.5]" : ""}`} />
+              <span className="text-[10px] mt-0.5 truncate max-w-full">{tab.label}</span>
+            </button>
+          );
+        })}
+      </nav>
     </div>
   );
 };

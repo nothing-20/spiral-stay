@@ -4,11 +4,18 @@ import { configService } from "../services/configService";
 import { cloudSyncService } from "../services/cloudSyncService";
 import { migrationService } from "../services/migrationService";
 import { backupService } from "../services/backupService";
-import { staffService } from "../services/staffService";
 import { auditService, AuditLogEntry } from "../services/auditService";
 import { pushNotificationService, PushStatusSummary } from "../services/pushNotificationService";
 import { isNativePlatform } from "../services/nativeMobileService";
 import { useNetworkStatus } from "../hooks/useNetworkStatus";
+import { usePermission } from "../hooks/usePermission";
+import {
+  getVisibleSettingsTabs,
+  resolveInitialSettingsState,
+  resolveSettingsTierForTab,
+  SettingsTab,
+  SettingsTier,
+} from "../utils/settingsWorkspace";
 import {
   ALL_CANONICAL_ROLES,
   CONFIGURABLE_PERMISSIONS,
@@ -47,42 +54,56 @@ import {
   Save, 
   Search, 
   FileText, 
-  Globe, 
   Home,
   Cloud,
   Download,
   Upload,
-  Copy,
   RefreshCw,
   ShieldCheck,
+  ShieldAlert,
   History,
   Smartphone,
-  BellRing
+  BellRing,
+  SlidersHorizontal,
+  ArrowRight,
+  Lock,
 } from "lucide-react";
 import { HostelSettings, RentPlan, MealTiming, StaffRoleConfig } from "../types/config";
-import { StaffInvite, UserProfile } from "../types/user";
-
-type SettingsTab = "profile" | "property" | "billing" | "kitchen" | "staff" | "categories" | "templates" | "system";
 
 export const SystemSettings: React.FC = () => {
-  const [searchParams] = useSearchParams();
+  const [searchParams, setSearchParams] = useSearchParams();
   const navigate = useNavigate();
   const toast = useToast();
   const dialog = useDialog();
   const { user: currentUser } = useAuth();
+  const { hasPermission } = usePermission();
+  const canManageSystem = hasPermission("manage:system");
   const activeHostelId = currentUser?.hostelId || cloudSyncService.getActiveHostelId() || "mock-hostel-1";
   const actorName = currentUser?.displayName || currentUser?.email || "Owner";
 
-  const requestedTab = searchParams.get("tab") as SettingsTab | null;
-  const validTabs: SettingsTab[] = ["profile", "property", "billing", "kitchen", "staff", "categories", "templates", "system"];
-  const initialTab: SettingsTab = requestedTab && validTabs.includes(requestedTab) ? requestedTab : "profile";
+  const requestedTab = searchParams.get("tab");
+  const requestedTier = searchParams.get("tier");
+  const resolvedUrlState = resolveInitialSettingsState(requestedTab, requestedTier, canManageSystem);
 
   const [settings, setSettings] = useState<HostelSettings | null>(() => configService.getSettings());
-  const [activeTab, setActiveTab] = useState<SettingsTab>(initialTab);
+  const [localTier, setLocalTier] = useState<SettingsTier>(resolvedUrlState.tier);
+  const [localTab, setLocalTab] = useState<SettingsTab>(resolvedUrlState.tab);
+  const settingsTier: SettingsTier =
+    requestedTab || requestedTier ? resolvedUrlState.tier : localTier;
+  const activeTab: SettingsTab =
+    requestedTab || requestedTier ? resolvedUrlState.tab : localTab;
+
+  const applySettingsSelection = (nextTier: SettingsTier, nextTab: SettingsTab) => {
+    setLocalTier(nextTier);
+    setLocalTab(nextTab);
+    if (requestedTab || requestedTier) {
+      const nextParams = new URLSearchParams(searchParams);
+      nextParams.set("tab", nextTab);
+      nextParams.set("tier", nextTier);
+      setSearchParams(nextParams, { replace: true });
+    }
+  };
   const [settingsSearch, setSettingsSearch] = useState("");
-  const [invites, setInvites] = useState<StaffInvite[]>([]);
-  const [staffMembers, setStaffMembers] = useState<UserProfile[]>([]);
-  const [inviteEmail, setInviteEmail] = useState("");
   const [cloudBusy, setCloudBusy] = useState(false);
   const [auditLogs, setAuditLogs] = useState<AuditLogEntry[]>(() => auditService.getAuditLogs());
   const [syncStatus, setSyncStatus] = useState(() => cloudSyncService.getStatus());
@@ -148,12 +169,10 @@ export const SystemSettings: React.FC = () => {
 
   const handleSearchChange = (value: string) => {
     setSettingsSearch(value);
-    const query = value.toLowerCase();
-    const matched = value
-      ? settingsSearchItems.filter((item) => item.tags.includes(query) || item.tab.includes(query)).map((item) => item.tab)
-      : settingsSearchItems.map((item) => item.tab);
-    if (matched.length > 0 && !matched.includes(activeTab)) {
-      setActiveTab(matched[0]);
+    const matched = getVisibleSettingsTabs(settingsTier, canManageSystem, value);
+    if (matched.length > 0 && !matched.some((item) => item.id === activeTab)) {
+      const first = matched[0];
+      applySettingsSelection(resolveSettingsTierForTab(first.id), first.id);
     }
   };
 
@@ -169,48 +188,18 @@ export const SystemSettings: React.FC = () => {
     toast.success("Hostel profile parameters saved to system core.");
   };
 
-  // Search filter options mapping
-  const settingsSearchItems = [
-    { tab: "profile" as SettingsTab, tags: "hostel name address timezone contact currency email gst pan business hours" },
-    { tab: "property" as SettingsTab, tags: "room types bed types deluxe sharing single bunks dormitory luxury window corner" },
-    { tab: "billing" as SettingsTab, tags: "rent plans monthly quarterly semester late fee grace period due date deposit rules" },
-    { tab: "kitchen" as SettingsTab, tags: "meals timings breakfast lunch dinner food categories vegetarian non-veg diet plans" },
-    { tab: "staff" as SettingsTab, tags: "staff roles scopes manager warden cleaner security accountant cook permissions matrix invite team access" },
-    { tab: "categories" as SettingsTab, tags: "expense categories inventory categories electricity water grocer internet gas furniture stationery" },
-    { tab: "templates" as SettingsTab, tags: "document templates invoice template receipt admission rent agreement html markdown" },
-    { tab: "system" as SettingsTab, tags: "preferences theme date format time language backup options whatsapp reminder alerts cloud sync migration restore audit" },
-  ];
-
   const refreshCloudPanels = useCallback(async () => {
     try {
-      const [invList, members] = await Promise.all([
-        staffService.listInvites(activeHostelId),
-        staffService.listStaffMembers(activeHostelId),
-      ]);
-      setInvites(invList);
-      setStaffMembers(members);
       setAuditLogs(auditService.getAuditLogs());
       setSyncStatus(cloudSyncService.getStatus());
       const latestPush = await pushNotificationService.getStatus();
       setPushStatus(latestPush);
     } catch (err) {
-      console.error("[SETTINGS] Failed refreshing team/cloud panels:", err);
+      console.error("[SETTINGS] Failed refreshing cloud panels:", err);
     }
-  }, [activeHostelId]);
+  }, []);
 
   useEffect(() => {
-    let mounted = true;
-    Promise.all([
-      staffService.listInvites(activeHostelId),
-      staffService.listStaffMembers(activeHostelId),
-    ])
-      .then(([invList, members]) => {
-        if (!mounted) return;
-        setInvites(invList);
-        setStaffMembers(members);
-      })
-      .catch(() => undefined);
-
     const onSyncUpdate = () => {
       setSyncStatus(cloudSyncService.getStatus());
       setAuditLogs(auditService.getAuditLogs());
@@ -219,51 +208,10 @@ export const SystemSettings: React.FC = () => {
     window.addEventListener("hostelos_sync_status", onSyncUpdate);
     window.addEventListener("hostelos_settings_updated", onSyncUpdate);
     return () => {
-      mounted = false;
       window.removeEventListener("hostelos_sync_status", onSyncUpdate);
       window.removeEventListener("hostelos_settings_updated", onSyncUpdate);
     };
   }, [activeHostelId]);
-
-  const handleCreateInvite = async () => {
-    setCloudBusy(true);
-    try {
-      const created = await staffService.createInvite(
-        activeHostelId,
-        inviteEmail,
-        actorName,
-        currentUser?.uid || "owner"
-      );
-      setInviteEmail("");
-      toast.success(`Invite ${created.id} created. Share Hostel ID + Invite Code with your staff.`);
-      await refreshCloudPanels();
-    } catch (err: unknown) {
-      toast.error(err instanceof Error ? err.message : "Failed to create invite.");
-    } finally {
-      setCloudBusy(false);
-    }
-  };
-
-  const handleRevokeInvite = async (inviteCode: string) => {
-    try {
-      await staffService.revokeInvite(activeHostelId, inviteCode, actorName);
-      toast.info(`Invite ${inviteCode} revoked.`);
-      await refreshCloudPanels();
-    } catch (err: unknown) {
-      toast.error(err instanceof Error ? err.message : "Failed to revoke invite.");
-    }
-  };
-
-  const handleToggleMemberStatus = async (member: UserProfile) => {
-    const nextStatus = member.status === "disabled" ? "active" : "disabled";
-    try {
-      await staffService.updateStaffMember(member.uid, { status: nextStatus }, actorName);
-      toast.success(`Updated ${member.displayName || member.email} to ${nextStatus}.`);
-      await refreshCloudPanels();
-    } catch (err: unknown) {
-      toast.error(err instanceof Error ? err.message : "Failed to update operator status.");
-    }
-  };
 
   const handleRunMigration = async (mode: "if-empty" | "merge") => {
     setCloudBusy(true);
@@ -318,17 +266,26 @@ export const SystemSettings: React.FC = () => {
     }
   };
 
-  // Dynamic search handler matching tags to tabs
-  const filteredTabs = useMemo(() => {
-    if (!settingsSearch) return settingsSearchItems.map(item => item.tab);
-    const query = settingsSearch.toLowerCase();
-    return settingsSearchItems
-      .filter((item) => item.tags.includes(query) || item.tab.includes(query))
-      .map((item) => item.tab);
-  }, [settingsSearch]);
+  // Dynamic search & tier filtering
+  const visibleTabsMeta = useMemo(
+    () => getVisibleSettingsTabs(settingsTier, canManageSystem, settingsSearch),
+    [settingsTier, canManageSystem, settingsSearch]
+  );
 
-  const effectiveTab = filteredTabs.includes(activeTab) ? activeTab : (filteredTabs[0] ?? activeTab);
-  void effectiveTab;
+  const visibleTabIds = useMemo(() => visibleTabsMeta.map((t) => t.id), [visibleTabsMeta]);
+  const handleSwitchTier = (nextTier: SettingsTier) => {
+    if (nextTier === "advanced" && !canManageSystem) {
+      toast.error("Advanced settings require Owner or Organisation Admin permissions.");
+      return;
+    }
+    setSettingsSearch("");
+    const tierTabs = getVisibleSettingsTabs(nextTier, canManageSystem, "");
+    const nextTab =
+      tierTabs.some((t) => t.id === activeTab)
+        ? activeTab
+        : tierTabs[0]?.id || "profile";
+    applySettingsSelection(nextTier, nextTab);
+  };
 
   if (!settings) {
     return <div className="p-8 text-center text-xs text-muted-foreground">Loading configurations database...</div>;
@@ -621,60 +578,113 @@ export const SystemSettings: React.FC = () => {
   return (
     <div className="space-y-8 select-none">
       
-      {/* Title greeting */}
-      <div className="flex flex-col md:flex-row md:items-center md:justify-between space-y-4 md:space-y-0">
-        <div>
-          <h1 className="font-display font-bold text-3xl tracking-tight leading-none text-neutral-900 dark:text-white">
-            System Configuration Engine
-          </h1>
-          <p className="text-sm text-muted-foreground mt-2">
-            Central source of truth for business variables, templates, and operational preferences.
-          </p>
+      {/* Title greeting & Tier Switch */}
+      <div className="flex flex-col gap-4">
+        <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-4">
+          <div>
+            <h1 className="font-display font-bold text-2xl sm:text-3xl tracking-tight leading-none text-neutral-900 dark:text-white">
+              Workspace Settings
+            </h1>
+            <p className="text-xs sm:text-sm text-muted-foreground mt-1.5">
+              Everyday hostel configuration up front; sensitive roles, templates &amp; cloud tools organized under Advanced Settings.
+            </p>
+          </div>
+
+          {/* Search bar inside Settings */}
+          <div className="relative w-full md:w-64">
+            <Search className="absolute left-2.5 top-2.5 h-4 w-4 text-muted-foreground/60" />
+            <Input
+              placeholder="Search settings..."
+              value={settingsSearch}
+              onChange={(e) => handleSearchChange(e.target.value)}
+              className="pl-9 text-xs"
+            />
+          </div>
         </div>
-        
-        {/* Search bar inside Settings */}
-        <div className="relative w-full md:w-64">
-          <Search className="absolute left-2.5 top-2.5 h-4 w-4 text-muted-foreground/60" />
-          <Input
-            placeholder="Search setting options..."
-            value={settingsSearch}
-            onChange={(e) => handleSearchChange(e.target.value)}
-            className="pl-9 text-xs"
-          />
+
+        {/* Everyday vs Advanced Tier Toggle */}
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-border/80 bg-card/80 p-2.5">
+          <div role="tablist" aria-label="Settings mode" className="inline-flex rounded-xl bg-muted/60 p-1 text-xs">
+            <button
+              type="button"
+              role="tab"
+              aria-selected={settingsTier === "everyday"}
+              onClick={() => handleSwitchTier("everyday")}
+              className={`px-3.5 py-1.5 rounded-lg font-bold flex items-center gap-1.5 cursor-pointer transition-colors ${
+                settingsTier === "everyday"
+                  ? "bg-card text-foreground shadow-xs"
+                  : "text-muted-foreground hover:text-foreground"
+              }`}
+            >
+              <SlidersHorizontal className="h-3.5 w-3.5" />
+              <span>Everyday Settings</span>
+            </button>
+
+            {canManageSystem && (
+              <button
+                type="button"
+                role="tab"
+                aria-selected={settingsTier === "advanced"}
+                onClick={() => handleSwitchTier("advanced")}
+                className={`px-3.5 py-1.5 rounded-lg font-bold flex items-center gap-1.5 cursor-pointer transition-colors ${
+                  settingsTier === "advanced"
+                    ? "bg-amber-500/15 text-amber-800 dark:text-amber-300 border border-amber-500/30 shadow-xs"
+                    : "text-muted-foreground hover:text-foreground"
+                }`}
+              >
+                <ShieldAlert className="h-3.5 w-3.5" />
+                <span>Advanced Settings</span>
+              </button>
+            )}
+          </div>
+
+          <div className="text-[11px] text-muted-foreground flex items-center gap-1.5 px-1">
+            {settingsTier === "advanced" && canManageSystem ? (
+              <span className="text-amber-700 dark:text-amber-300 font-semibold flex items-center gap-1">
+                <Lock className="h-3 w-3" /> Owner / Org Admin Controls · Changes impact security, templates &amp; backups
+              </span>
+            ) : (
+              <span>Common hostel details, categories, preferences &amp; alerts</span>
+            )}
+          </div>
         </div>
       </div>
 
       {/* Main Settings Split Frame Layout */}
-      <div className="flex flex-col lg:flex-row gap-8 items-start">
+      <div className="flex flex-col lg:flex-row gap-6 lg:gap-8 items-start">
         
         {/* Left Side Grouped Navigation (Sidebar tabs) */}
-        <aside className="w-full lg:w-64 shrink-0 flex flex-row lg:flex-col overflow-x-auto lg:overflow-x-visible gap-1 pb-4 lg:pb-0 border-b lg:border-b-0 lg:border-r border-border/80 lg:pr-4">
+        <aside className="w-full lg:w-64 shrink-0 flex flex-row lg:flex-col overflow-x-auto lg:overflow-x-visible gap-1 pb-3 lg:pb-0 border-b lg:border-b-0 lg:border-r border-border/80 lg:pr-4">
           {[
             { id: "profile", label: "Hostel Profile", icon: Building2 },
-            { id: "property", label: "Property & Beds", icon: Home },
+            { id: "property", label: "Rooms & Beds", icon: Home },
             { id: "billing", label: "Billing & Rent", icon: DollarSign },
-            { id: "kitchen", label: "Meal Roster", icon: Utensils },
-            { id: "staff", label: "Staff Scopes", icon: Users },
+            { id: "kitchen", label: "Meal Timings", icon: Utensils },
             { id: "categories", label: "Categories", icon: Settings },
+            { id: "preferences", label: "Alerts & Prefs", icon: BellRing },
+            { id: "staff", label: "Roles & Matrix", icon: Users },
             { id: "templates", label: "Document Templates", icon: FileText },
-            { id: "system", label: "Alerts & Prefs", icon: Globe },
+            { id: "system", label: "Cloud, Backup & Audit", icon: Cloud },
           ].map((tab) => {
             const Icon = tab.icon;
-            const isVisible = filteredTabs.includes(tab.id as SettingsTab);
+            const isVisible = visibleTabIds.includes(tab.id as SettingsTab);
             if (!isVisible) return null;
 
             return (
               <button
                 key={tab.id}
-                onClick={() => setActiveTab(tab.id as SettingsTab)}
-                className={`flex items-center space-x-2.5 rounded-lg px-3 py-2 text-xs font-semibold shrink-0 transition-colors cursor-pointer select-none text-left w-full ${
+                onClick={() => {
+                  const tId = tab.id as SettingsTab;
+                  applySettingsSelection(resolveSettingsTierForTab(tId), tId);
+                }}
+                className={`flex items-center space-x-2.5 rounded-lg px-3 py-2 text-xs font-semibold shrink-0 transition-colors cursor-pointer select-none text-left lg:w-full ${
                   activeTab === tab.id
-                    ? "bg-secondary text-primary border-l-2 border-primary rounded-l-none"
+                    ? "bg-secondary text-primary border-b-2 lg:border-b-0 lg:border-l-2 border-primary rounded-b-none lg:rounded-l-none"
                     : "text-muted-foreground hover:bg-neutral-100 dark:hover:bg-neutral-800 hover:text-foreground"
                 }`}
               >
                 <Icon className="h-4 w-4 shrink-0" />
-                <span>{tab.label}</span>
+                <span className="whitespace-nowrap">{tab.label}</span>
               </button>
             );
           })}
@@ -1131,132 +1141,29 @@ export const SystemSettings: React.FC = () => {
             </Card>
           )}
 
-          {/* TAB 5: STAFF SCOPES */}
-          {activeTab === "staff" && (
+          {/* ADVANCED TAB: ROLES & MATRIX */}
+          {canManageSystem && activeTab === "staff" && (
             <div className="space-y-6">
-              <Card className="border-border/60">
-                <CardHeader className="flex flex-row items-center justify-between pb-3">
+              <Card className="border-primary/25 bg-primary/5">
+                <CardHeader className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-4">
                   <div>
-                    <CardTitle>Staff Onboarding & Multi-Device Invites</CardTitle>
-                    <CardDescription>
-                      Issue single-use invite codes for receptionists/wardens to link their devices to this hostel.
+                    <CardTitle className="flex items-center gap-2 text-sm sm:text-base">
+                      <Users className="h-4 w-4 text-primary" />
+                      <span>Staff Roster &amp; Login Invitations Consolidated</span>
+                    </CardTitle>
+                    <CardDescription className="text-xs mt-1">
+                      Issue operator invite codes, manage active team accounts, attendance &amp; shifts in one workspace. Role permission matrices remain governed here under Advanced Settings.
                     </CardDescription>
                   </div>
-                  <div className="flex items-center gap-2 text-xs">
-                    <span className="font-mono px-2.5 py-1 rounded-md bg-neutral-100 dark:bg-neutral-800 border border-border">
-                      Hostel ID: <strong>{activeHostelId}</strong>
-                    </span>
-                    <Button
-                      size="sm"
-                      variant="outline"
-                      className="h-7 px-2"
-                      onClick={() => {
-                        void navigator.clipboard?.writeText(activeHostelId);
-                        toast.info("Hostel ID copied.");
-                      }}
-                    >
-                      <Copy className="h-3 w-3" />
-                    </Button>
-                  </div>
+                  <Button
+                    size="sm"
+                    onClick={() => navigate("/dashboard/owner/staff?tab=invites")}
+                    className="shrink-0 space-x-1.5"
+                  >
+                    <span>Open Staff &amp; Team Invites</span>
+                    <ArrowRight className="h-3.5 w-3.5" />
+                  </Button>
                 </CardHeader>
-                <CardContent className="space-y-4">
-                  <HasPermission permission="manage:system">
-                    <div className="flex flex-col sm:flex-row gap-2 items-end">
-                      <div className="flex-1 w-full space-y-1">
-                        <Label htmlFor="invite-email">Authorized Staff Email (Optional restriction)</Label>
-                        <Input
-                          id="invite-email"
-                          type="email"
-                          placeholder="receptionist@hostel.com (leave blank for any email)"
-                          value={inviteEmail}
-                          onChange={(e) => setInviteEmail(e.target.value)}
-                        />
-                      </div>
-                      <Button size="sm" onClick={() => void handleCreateInvite()} isLoading={cloudBusy}>
-                        <Plus className="h-3.5 w-3.5 mr-1.5" /> Generate Invite Code
-                      </Button>
-                    </div>
-                  </HasPermission>
-
-                  <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 pt-2">
-                    <div className="border rounded-xl p-3 space-y-2">
-                      <div className="text-xs font-bold uppercase tracking-wider text-muted-foreground">
-                        Active & Past Invites ({invites.length})
-                      </div>
-                      {invites.length === 0 ? (
-                        <p className="text-xs text-muted-foreground py-2">No staff invites created yet.</p>
-                      ) : (
-                        <div className="space-y-2 max-h-56 overflow-y-auto">
-                          {invites.map((inv) => (
-                            <div key={inv.id} className="flex items-center justify-between p-2 rounded-lg bg-neutral-50 dark:bg-neutral-900/20 border border-border/50 text-xs">
-                              <div>
-                                <div className="font-mono font-bold text-primary">{inv.id}</div>
-                                <div className="text-[11px] text-muted-foreground">
-                                  {inv.email || "Any staff email"} • <span className="uppercase font-semibold">{inv.status}</span>
-                                </div>
-                              </div>
-                              <div className="flex items-center gap-1">
-                                <Button
-                                  size="sm"
-                                  variant="ghost"
-                                  className="h-7 px-2"
-                                  onClick={() => {
-                                    void navigator.clipboard?.writeText(`Hostel ID: ${activeHostelId}\nInvite Code: ${inv.id}`);
-                                    toast.info("Invite details copied.");
-                                  }}
-                                >
-                                  <Copy className="h-3 w-3" />
-                                </Button>
-                                {inv.status === "active" && (
-                                  <Button
-                                    size="sm"
-                                    variant="ghost"
-                                    className="h-7 text-destructive px-2"
-                                    onClick={() => void handleRevokeInvite(inv.id)}
-                                  >
-                                    Revoke
-                                  </Button>
-                                )}
-                              </div>
-                            </div>
-                          ))}
-                        </div>
-                      )}
-                    </div>
-
-                    <div className="border rounded-xl p-3 space-y-2">
-                      <div className="text-xs font-bold uppercase tracking-wider text-muted-foreground">
-                        Team Login Accounts ({staffMembers.length})
-                      </div>
-                      {staffMembers.length === 0 ? (
-                        <p className="text-xs text-muted-foreground py-2">Only current operator loaded.</p>
-                      ) : (
-                        <div className="space-y-2 max-h-56 overflow-y-auto">
-                          {staffMembers.map((member) => (
-                            <div key={member.uid} className="flex items-center justify-between p-2 rounded-lg bg-neutral-50 dark:bg-neutral-900/20 border border-border/50 text-xs">
-                              <div>
-                                <div className="font-semibold">{member.displayName || member.email}</div>
-                                <div className="text-[11px] text-muted-foreground">
-                                  {member.email} • {member.role} • {member.status || "active"}
-                                </div>
-                              </div>
-                              {member.uid !== currentUser?.uid && (
-                                <Button
-                                  size="sm"
-                                  variant="outline"
-                                  className="h-7 text-[11px]"
-                                  onClick={() => void handleToggleMemberStatus(member)}
-                                >
-                                  {member.status === "disabled" ? "Enable" : "Disable"}
-                                </Button>
-                              )}
-                            </div>
-                          ))}
-                        </div>
-                      )}
-                    </div>
-                  </div>
-                </CardContent>
               </Card>
 
               <Card className="border-border/60">
@@ -1476,8 +1383,8 @@ export const SystemSettings: React.FC = () => {
             </div>
           )}
 
-          {/* TAB 7: DOCUMENT TEMPLATES */}
-          {activeTab === "templates" && (
+          {/* ADVANCED TAB: DOCUMENT TEMPLATES */}
+          {canManageSystem && activeTab === "templates" && (
             <div className="space-y-6">
               {settings.templates.map((tpl, index) => (
                 <Card key={tpl.id} className="border-border/60">
@@ -1509,9 +1416,115 @@ export const SystemSettings: React.FC = () => {
             </div>
           )}
 
-          {/* TAB 8: ALERTS & PREFERENCES */}
-          {activeTab === "system" && (
+          {/* EVERYDAY TAB: ALERTS & USER PREFERENCES */}
+          {activeTab === "preferences" && (
             <div className="space-y-6">
+              {/* Preferences Card */}
+              <Card className="border-border/60">
+                <CardHeader>
+                  <CardTitle>Everyday Preferences</CardTitle>
+                  <CardDescription>Setup default formats for date, language, and automated backup schedule.</CardDescription>
+                </CardHeader>
+                <CardContent>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-xs font-semibold">
+                    <div className="space-y-1.5">
+                      <Label htmlFor="pref-date">Date Format</Label>
+                      <select id="pref-date" value={settings.preferences.dateFormat} onChange={(e) => saveAllSettings({ ...settings, preferences: { ...settings.preferences, dateFormat: e.target.value } })} className="flex h-9 w-full rounded-md border border-input bg-transparent px-3 py-1 text-sm shadow-sm transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring">
+                        <option value="DD/MM/YYYY">DD/MM/YYYY (e.g. 16/07/2026)</option>
+                        <option value="YYYY-MM-DD">YYYY-MM-DD (e.g. 2026-07-16)</option>
+                        <option value="MM-DD-YYYY">MM-DD-YYYY</option>
+                      </select>
+                    </div>
+                    <div className="space-y-1.5">
+                      <Label htmlFor="pref-time">Time Format</Label>
+                      <select id="pref-time" value={settings.preferences.timeFormat} onChange={(e) => saveAllSettings({ ...settings, preferences: { ...settings.preferences, timeFormat: e.target.value as "12h" | "24h" } })} className="flex h-9 w-full rounded-md border border-input bg-transparent px-3 py-1 text-sm shadow-sm transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring">
+                        <option value="12h">12-Hour format (e.g. 10:00 PM)</option>
+                        <option value="24h">24-Hour format (e.g. 22:00)</option>
+                      </select>
+                    </div>
+                    <div className="space-y-1.5">
+                      <Label htmlFor="pref-lang">Primary Language</Label>
+                      <select id="pref-lang" value={settings.preferences.language} onChange={(e) => saveAllSettings({ ...settings, preferences: { ...settings.preferences, language: e.target.value } })} className="flex h-9 w-full rounded-md border border-input bg-transparent px-3 py-1 text-sm shadow-sm transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring">
+                        <option value="en">English (United States)</option>
+                        <option value="es">Español (future-ready)</option>
+                        <option value="hi">हिन्दी (India)</option>
+                      </select>
+                    </div>
+                    <div className="space-y-1.5">
+                      <Label htmlFor="pref-backup">Database Backup frequency</Label>
+                      <select id="pref-backup" value={settings.preferences.backupFrequency} onChange={(e) => saveAllSettings({ ...settings, preferences: { ...settings.preferences, backupFrequency: e.target.value as "daily" | "weekly" | "monthly" | "none" } })} className="flex h-9 w-full rounded-md border border-input bg-transparent px-3 py-1 text-sm shadow-sm transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring">
+                        <option value="daily">Daily Automated Sync</option>
+                        <option value="weekly">Weekly Automated Sync</option>
+                        <option value="monthly">Monthly Automated Sync</option>
+                        <option value="none">Disabled</option>
+                      </select>
+                    </div>
+                  </div>
+                </CardContent>
+              </Card>
+
+              {/* Notification Rules */}
+              <Card className="border-border/60">
+                <CardHeader>
+                  <CardTitle>Notification reminder limits</CardTitle>
+                  <CardDescription>Toggle trigger hooks for WhatsApp alerts and reminder rules.</CardDescription>
+                </CardHeader>
+                <CardContent className="space-y-4">
+                  {settings.notificationRules.map((rule, idx) => (
+                    <div key={rule.id} className="flex items-center justify-between p-3.5 border rounded-xl bg-neutral-50/50 dark:bg-neutral-900/10 text-xs">
+                      <div>
+                        <span className="font-semibold block">{rule.triggerEvent}</span>
+                        {rule.daysBefore && (
+                          <span className="text-[10px] text-muted-foreground mt-0.5 block">Triggered {rule.daysBefore} days prior to target dates.</span>
+                        )}
+                      </div>
+                      
+                      <div className="flex items-center space-x-4">
+                        <label className="flex items-center space-x-1.5 cursor-pointer">
+                          <Switch
+                            checked={rule.channels.email}
+                            onCheckedChange={(checked) => {
+                              const nextRules = [...settings.notificationRules];
+                              nextRules[idx].channels.email = checked;
+                              saveAllSettings({ ...settings, notificationRules: nextRules });
+                              toast.info(`${rule.triggerEvent} Email triggers updated.`);
+                            }}
+                          />
+                          <span className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground">Email</span>
+                        </label>
+
+                        <label className="flex items-center space-x-1.5 cursor-pointer">
+                          <Switch
+                            checked={rule.channels.whatsapp}
+                            onCheckedChange={(checked) => {
+                              const nextRules = [...settings.notificationRules];
+                              nextRules[idx].channels.whatsapp = checked;
+                              saveAllSettings({ ...settings, notificationRules: nextRules });
+                              toast.info(`${rule.triggerEvent} WhatsApp triggers updated.`);
+                            }}
+                          />
+                          <span className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground">WhatsApp</span>
+                        </label>
+                      </div>
+                    </div>
+                  ))}
+                </CardContent>
+              </Card>
+            </div>
+          )}
+
+          {/* ADVANCED TAB: CLOUD SYNC, BACKUP & AUDIT */}
+          {canManageSystem && activeTab === "system" && (
+            <div className="space-y-6">
+              <div className="rounded-xl border border-amber-500/35 bg-amber-500/10 p-3.5 text-xs text-amber-900 dark:text-amber-200 flex items-start gap-2.5">
+                <ShieldAlert className="h-4 w-4 shrink-0 mt-0.5 text-amber-600" />
+                <div>
+                  <span className="font-bold block">Sensitive &amp; Technical Operations</span>
+                  <span className="text-[11px] opacity-90">
+                    Restoring JSON snapshots or merging local browser data modifies live Firestore records. Always export a full JSON backup before running restore or merge actions.
+                  </span>
+                </div>
+              </div>
               {/* Cloud Sync, Migration & Backup Card */}
               <Card className="border-border/60">
                 <CardHeader className="flex flex-row items-center justify-between pb-3">
@@ -1696,98 +1709,6 @@ export const SystemSettings: React.FC = () => {
                       ))}
                     </div>
                   )}
-                </CardContent>
-              </Card>
-
-              {/* Preferences Card */}
-              <Card className="border-border/60">
-                <CardHeader>
-                  <CardTitle>System Preferences</CardTitle>
-                  <CardDescription>Setup default formats for date, language, and automated backups.</CardDescription>
-                </CardHeader>
-                <CardContent>
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-xs font-semibold">
-                    <div className="space-y-1.5">
-                      <Label htmlFor="pref-date">Date Format</Label>
-                      <select value={settings.preferences.dateFormat} onChange={(e) => saveAllSettings({ ...settings, preferences: { ...settings.preferences, dateFormat: e.target.value } })} className="flex h-9 w-full rounded-md border border-input bg-transparent px-3 py-1 text-sm shadow-sm transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring">
-                        <option value="DD/MM/YYYY">DD/MM/YYYY (e.g. 16/07/2026)</option>
-                        <option value="YYYY-MM-DD">YYYY-MM-DD (e.g. 2026-07-16)</option>
-                        <option value="MM-DD-YYYY">MM-DD-YYYY</option>
-                      </select>
-                    </div>
-                    <div className="space-y-1.5">
-                      <Label htmlFor="pref-time">Time Format</Label>
-                      <select value={settings.preferences.timeFormat} onChange={(e) => saveAllSettings({ ...settings, preferences: { ...settings.preferences, timeFormat: e.target.value as "12h" | "24h" } })} className="flex h-9 w-full rounded-md border border-input bg-transparent px-3 py-1 text-sm shadow-sm transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring">
-                        <option value="12h">12-Hour format (e.g. 10:00 PM)</option>
-                        <option value="24h">24-Hour format (e.g. 22:00)</option>
-                      </select>
-                    </div>
-                    <div className="space-y-1.5">
-                      <Label htmlFor="pref-lang">Primary Language</Label>
-                      <select value={settings.preferences.language} onChange={(e) => saveAllSettings({ ...settings, preferences: { ...settings.preferences, language: e.target.value } })} className="flex h-9 w-full rounded-md border border-input bg-transparent px-3 py-1 text-sm shadow-sm transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring">
-                        <option value="en">English (United States)</option>
-                        <option value="es">Español (future-ready)</option>
-                        <option value="hi">हिन्दी (India)</option>
-                      </select>
-                    </div>
-                    <div className="space-y-1.5">
-                      <Label htmlFor="pref-backup">Database Backup frequency</Label>
-                      <select value={settings.preferences.backupFrequency} onChange={(e) => saveAllSettings({ ...settings, preferences: { ...settings.preferences, backupFrequency: e.target.value as "daily" | "weekly" | "monthly" | "none" } })} className="flex h-9 w-full rounded-md border border-input bg-transparent px-3 py-1 text-sm shadow-sm transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring">
-                        <option value="daily">Daily Automated Sync</option>
-                        <option value="weekly">Weekly Automated Sync</option>
-                        <option value="monthly">Monthly Automated Sync</option>
-                        <option value="none">Disabled</option>
-                      </select>
-                    </div>
-                  </div>
-                </CardContent>
-              </Card>
-
-              {/* Notification Rules */}
-              <Card className="border-border/60">
-                <CardHeader>
-                  <CardTitle>Notification reminder limits</CardTitle>
-                  <CardDescription>Toggle trigger hooks for WhatsApp alerts and reminder rules.</CardDescription>
-                </CardHeader>
-                <CardContent className="space-y-4">
-                  {settings.notificationRules.map((rule, idx) => (
-                    <div key={rule.id} className="flex items-center justify-between p-3.5 border rounded-xl bg-neutral-50/50 dark:bg-neutral-900/10 text-xs">
-                      <div>
-                        <span className="font-semibold block">{rule.triggerEvent}</span>
-                        {rule.daysBefore && (
-                          <span className="text-[10px] text-muted-foreground mt-0.5 block">Triggered {rule.daysBefore} days prior to target dates.</span>
-                        )}
-                      </div>
-                      
-                      <div className="flex items-center space-x-4">
-                        <label className="flex items-center space-x-1.5 cursor-pointer">
-                          <Switch
-                            checked={rule.channels.email}
-                            onCheckedChange={(checked) => {
-                              const nextRules = [...settings.notificationRules];
-                              nextRules[idx].channels.email = checked;
-                              saveAllSettings({ ...settings, notificationRules: nextRules });
-                              toast.info(`${rule.triggerEvent} Email triggers updated.`);
-                            }}
-                          />
-                          <span className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground">Email</span>
-                        </label>
-
-                        <label className="flex items-center space-x-1.5 cursor-pointer">
-                          <Switch
-                            checked={rule.channels.whatsapp}
-                            onCheckedChange={(checked) => {
-                              const nextRules = [...settings.notificationRules];
-                              nextRules[idx].channels.whatsapp = checked;
-                              saveAllSettings({ ...settings, notificationRules: nextRules });
-                              toast.info(`${rule.triggerEvent} WhatsApp triggers updated.`);
-                            }}
-                          />
-                          <span className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground">WhatsApp</span>
-                        </label>
-                      </div>
-                    </div>
-                  ))}
                 </CardContent>
               </Card>
             </div>

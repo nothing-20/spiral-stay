@@ -1,5 +1,6 @@
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
+import { useNetworkStatus } from "../hooks/useNetworkStatus";
 import {
   AlertCircle,
   Bell,
@@ -19,6 +20,7 @@ import {
   Users,
   Utensils,
   Wallet,
+  WifiOff,
 } from "lucide-react";
 import { useAuth } from "../hooks/useAuth";
 import { studentService } from "../services/studentService";
@@ -47,10 +49,18 @@ const CURRENCY_FMT = (value: number) =>
 export const TenantPortal: React.FC = () => {
   const { user, logout } = useAuth();
   const navigate = useNavigate();
+  const { isOnline } = useNetworkStatus();
+  const mainScrollRef = useRef<HTMLElement | null>(null);
 
   const [activeTab, setActiveTab] = useState<TenantTab>("overview");
   const [tick, setTick] = useState(0);
   const [toast, setToast] = useState<{ type: "success" | "error"; text: string } | null>(null);
+
+  useEffect(() => {
+    if (mainScrollRef.current) {
+      mainScrollRef.current.scrollTop = 0;
+    }
+  }, [activeTab]);
 
   // Bank transfer submission state
   const [btrInvoiceId, setBtrInvoiceId] = useState("");
@@ -455,10 +465,10 @@ export const TenantPortal: React.FC = () => {
   }
 
   return (
-    <div className="min-h-screen bg-background text-foreground flex flex-col overflow-x-hidden">
-      {/* Top Mobile-First Bar */}
-      <header className="sticky top-0 z-30 border-b border-border bg-card/95 backdrop-blur px-4 py-3 safe-area-inset-top">
-        <div className="max-w-5xl mx-auto flex items-center justify-between gap-3">
+    <div className="flex flex-col h-dvh w-full overflow-hidden lg:min-h-screen lg:h-auto lg:overflow-visible bg-background text-foreground">
+      {/* Stationary Mobile App Header / Desktop Sticky Top Bar */}
+      <header className="shrink-0 lg:sticky lg:top-0 z-30 border-b border-border bg-card/95 backdrop-blur px-3 sm:px-4 py-2.5 sm:py-3 safe-area-inset-top">
+        <div className="max-w-5xl mx-auto flex items-center justify-between gap-2 sm:gap-3">
           <div className="flex items-center gap-2.5 min-w-0">
             <div className="h-9 w-9 rounded-xl bg-primary text-primary-foreground flex items-center justify-center shrink-0 font-bold">
               S
@@ -467,25 +477,34 @@ export const TenantPortal: React.FC = () => {
               <div className="font-bold text-sm sm:text-base truncate">
                 {tenantData.property?.name || "Spiral Stay"} — Tenant Portal
               </div>
-              <div className="text-xs text-muted-foreground truncate">
+              <div className="text-[11px] sm:text-xs text-muted-foreground truncate">
                 {student.name} • Room {tenantData.room?.roomNumber || "Unassigned"}
                 {tenantData.bed ? ` (Bed ${tenantData.bed.bedNumber})` : ""}
               </div>
             </div>
           </div>
 
-          <div className="flex items-center gap-2 shrink-0">
+          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+            {!isOnline && (
+              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-rose-500/10 text-rose-600 border border-rose-500/20 text-[10px] font-bold">
+                <WifiOff className="h-3 w-3 shrink-0" />
+                <span>Offline</span>
+              </span>
+            )}
             <button
+              type="button"
               onClick={forceReload}
               title="Refresh Portal"
-              className="p-2 rounded-lg border border-border hover:bg-muted text-muted-foreground"
+              aria-label="Refresh Portal"
+              className="p-2 rounded-lg border border-border hover:bg-muted text-muted-foreground shrink-0"
             >
               <RefreshCw className="h-4 w-4" />
             </button>
             <button
+              type="button"
               onClick={handleLogout}
               aria-label="Sign Out"
-              className="px-3 py-1.5 rounded-lg border border-border hover:bg-muted text-xs font-semibold flex items-center gap-1.5"
+              className="px-2.5 sm:px-3 py-1.5 rounded-lg border border-border hover:bg-muted text-xs font-semibold flex items-center gap-1.5 shrink-0"
             >
               <LogOut className="h-3.5 w-3.5" />
               <span className="hidden sm:inline">Sign Out</span>
@@ -493,8 +512,11 @@ export const TenantPortal: React.FC = () => {
           </div>
         </div>
 
-        {/* Responsive Tab Strip */}
-        <nav className="max-w-5xl mx-auto mt-3 flex items-center gap-1.5 overflow-x-auto pb-1">
+        {/* Desktop Tab Strip (Mobile uses stationary bottom bar below) */}
+        <nav
+          aria-label="Tenant portal desktop navigation"
+          className="hidden lg:flex max-w-5xl mx-auto mt-3 items-center gap-1.5 overflow-x-auto pb-1"
+        >
           {[
             { id: "overview" as TenantTab, label: "Overview", icon: Home },
             { id: "payments" as TenantTab, label: "Rent, NEFT & Wallet", icon: CreditCard },
@@ -506,8 +528,9 @@ export const TenantPortal: React.FC = () => {
             return (
               <button
                 key={tab.id}
+                type="button"
                 onClick={() => setActiveTab(tab.id)}
-                className={`px-3 py-2 rounded-lg text-xs sm:text-sm font-semibold whitespace-nowrap flex items-center gap-1.5 transition-colors ${
+                className={`px-3 py-2 rounded-lg text-xs sm:text-sm font-semibold whitespace-nowrap flex items-center gap-1.5 transition-colors cursor-pointer ${
                   active
                     ? "bg-primary text-primary-foreground"
                     : "bg-muted/60 text-muted-foreground hover:bg-muted"
@@ -521,7 +544,18 @@ export const TenantPortal: React.FC = () => {
         </nav>
       </header>
 
-      <main className="flex-1 max-w-5xl w-full mx-auto px-3 sm:px-4 py-4 sm:py-5 pb-8 space-y-4 sm:space-y-5 safe-area-inset-bottom">
+      <main
+        ref={mainScrollRef}
+        data-app-scroll-region="tenant"
+        className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden overscroll-y-contain w-full px-3 sm:px-4 py-4 sm:py-5 pb-6 space-y-4 sm:space-y-5"
+      >
+        <div className="max-w-5xl mx-auto space-y-4 sm:space-y-5 min-w-0">
+        {!isOnline && (
+          <div className="p-3 rounded-xl border border-amber-500/30 bg-amber-500/10 text-amber-800 dark:text-amber-200 text-xs flex items-center gap-2">
+            <WifiOff className="h-4 w-4 shrink-0" />
+            <span>You are offline. Viewing synced rent, receipt &amp; notice records; online payments require connectivity.</span>
+          </div>
+        )}
         {toast && (
           <div
             className={`p-3 rounded-xl border text-xs sm:text-sm font-medium flex items-center gap-2 ${
@@ -535,66 +569,65 @@ export const TenantPortal: React.FC = () => {
             ) : (
               <AlertCircle className="h-4 w-4 shrink-0" />
             )}
-            <span>{toast.text}</span>
+            <span className="break-words">{toast.text}</span>
           </div>
         )}
 
         {/* OVERVIEW TAB */}
         {activeTab === "overview" && (
-          <div className="space-y-5">
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
-              <div className="bg-card border border-border rounded-xl p-4">
-                <div className="text-xs text-muted-foreground flex items-center justify-between">
-                  <span>Outstanding Dues</span>
-                  <CreditCard className="h-4 w-4 text-rose-500" />
+          <div className="space-y-4 sm:space-y-5">
+            <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5 sm:gap-3">
+              <div className="bg-card border border-border rounded-xl p-3 sm:p-4 min-w-0">
+                <div className="text-[11px] sm:text-xs text-muted-foreground flex items-center justify-between gap-1">
+                  <span className="truncate">Outstanding Dues</span>
+                  <CreditCard className="h-3.5 w-3.5 sm:h-4 sm:w-4 text-rose-500 shrink-0" />
                 </div>
-                <div className="text-2xl font-bold mt-1">
+                <div className="text-lg sm:text-2xl font-bold mt-1 truncate">
                   {CURRENCY_FMT(tenantData.outstandingBalance)}
                 </div>
-                <div className="text-xs text-muted-foreground mt-1">
+                <div className="text-[11px] text-muted-foreground mt-0.5 truncate">
                   {tenantData.openInvoices.length} open invoice(s)
                 </div>
               </div>
 
-              <div className="bg-card border border-border rounded-xl p-4">
-                <div className="text-xs text-muted-foreground flex items-center justify-between">
-                  <span>Advance Wallet</span>
-                  <Wallet className="h-4 w-4 text-emerald-500" />
+              <div className="bg-card border border-border rounded-xl p-3 sm:p-4 min-w-0">
+                <div className="text-[11px] sm:text-xs text-muted-foreground flex items-center justify-between gap-1">
+                  <span className="truncate">Advance Wallet</span>
+                  <Wallet className="h-3.5 w-3.5 sm:h-4 sm:w-4 text-emerald-500 shrink-0" />
                 </div>
-                <div className="text-2xl font-bold mt-1 text-emerald-600 dark:text-emerald-400">
+                <div className="text-lg sm:text-2xl font-bold mt-1 text-emerald-600 dark:text-emerald-400 truncate">
                   {CURRENCY_FMT(tenantData.walletBalance)}
                 </div>
-                <div className="text-xs text-muted-foreground mt-1">
-                  Reconciled ledger balance
+                <div className="text-[11px] text-muted-foreground mt-0.5 truncate">
+                  Reconciled balance
                 </div>
               </div>
 
-              <div className="bg-card border border-border rounded-xl p-4">
-                <div className="text-xs text-muted-foreground flex items-center justify-between">
-                  <span>Monthly Rent Plan</span>
-                  <Calendar className="h-4 w-4 text-primary" />
+              <div className="bg-card border border-border rounded-xl p-3 sm:p-4 min-w-0">
+                <div className="text-[11px] sm:text-xs text-muted-foreground flex items-center justify-between gap-1">
+                  <span className="truncate">Monthly Rent</span>
+                  <Calendar className="h-3.5 w-3.5 sm:h-4 sm:w-4 text-primary shrink-0" />
                 </div>
-                <div className="text-2xl font-bold mt-1">
+                <div className="text-lg sm:text-2xl font-bold mt-1 truncate">
                   {CURRENCY_FMT(tenantData.monthlyRent)}
                 </div>
-                <div className="text-xs text-muted-foreground mt-1">
-                  Due by day {tenantData.lateFeePolicy.dueDayOfMonth} (+
-                  {tenantData.lateFeePolicy.graceDays}d grace)
+                <div className="text-[11px] text-muted-foreground mt-0.5 truncate">
+                  Due day {tenantData.lateFeePolicy.dueDayOfMonth} (+
+                  {tenantData.lateFeePolicy.graceDays}d)
                 </div>
               </div>
 
-              <div className="bg-card border border-border rounded-xl p-4">
-                <div className="text-xs text-muted-foreground flex items-center justify-between">
-                  <span>Room & Bed</span>
-                  <Building2 className="h-4 w-4 text-indigo-500" />
+              <div className="bg-card border border-border rounded-xl p-3 sm:p-4 min-w-0">
+                <div className="text-[11px] sm:text-xs text-muted-foreground flex items-center justify-between gap-1">
+                  <span className="truncate">Room &amp; Bed</span>
+                  <Building2 className="h-3.5 w-3.5 sm:h-4 sm:w-4 text-indigo-500 shrink-0" />
                 </div>
-                <div className="text-xl font-bold mt-1">
+                <div className="text-base sm:text-xl font-bold mt-1 truncate">
                   Room {tenantData.room?.roomNumber || "—"}
                   {tenantData.bed ? ` / ${tenantData.bed.bedNumber}` : ""}
                 </div>
-                <div className="text-xs text-muted-foreground mt-1 truncate">
-                  {tenantData.building?.name || "Main Building"} • Deposit{" "}
-                  {CURRENCY_FMT(student.depositPaid || 0)}
+                <div className="text-[11px] text-muted-foreground mt-0.5 truncate">
+                  {tenantData.building?.name || "Main Building"}
                 </div>
               </div>
             </div>
@@ -1438,7 +1471,42 @@ export const TenantPortal: React.FC = () => {
             </div>
           </div>
         )}
+        </div>
       </main>
+
+      {/* Stationary Bottom Navigation for Tenant Portal Mobile App Consistency */}
+      <nav
+        aria-label="Tenant portal mobile navigation"
+        className="lg:hidden shrink-0 z-30 bg-card/95 backdrop-blur-lg border-t border-border/80 px-1.5 py-1 flex items-center justify-between gap-1 shadow-[0_-4px_16px_rgba(0,0,0,0.06)] safe-area-inset-bottom"
+      >
+        {[
+          { id: "overview" as TenantTab, label: "Home", icon: Home },
+          { id: "payments" as TenantTab, label: "Payments", icon: CreditCard, badge: tenantData.openInvoices.length > 0 },
+          { id: "living" as TenantTab, label: "Living", icon: Utensils },
+          { id: "profile" as TenantTab, label: "Profile", icon: User },
+        ].map((tab) => {
+          const Icon = tab.icon;
+          const active = activeTab === tab.id;
+          return (
+            <button
+              key={tab.id}
+              type="button"
+              onClick={() => setActiveTab(tab.id)}
+              className={`relative flex-1 min-w-0 flex flex-col items-center justify-center py-1 px-1 rounded-xl transition-all duration-150 touch-manipulation min-h-[48px] cursor-pointer ${
+                active
+                  ? "text-primary font-bold bg-primary/10"
+                  : "text-muted-foreground hover:text-foreground active:scale-95"
+              }`}
+            >
+              <Icon className={`h-5 w-5 ${active ? "stroke-[2.5]" : ""}`} />
+              {tab.badge && (
+                <span className="absolute top-1.5 right-[calc(50%-14px)] h-2 w-2 rounded-full bg-rose-500" />
+              )}
+              <span className="text-[10px] mt-0.5 truncate max-w-full">{tab.label}</span>
+            </button>
+          );
+        })}
+      </nav>
     </div>
   );
 };
