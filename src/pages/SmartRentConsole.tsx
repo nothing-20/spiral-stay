@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useState } from "react";
+import { Link } from "react-router-dom";
 import { Card, CardContent, CardHeader, CardTitle } from "../components/ui/Card";
 import { Button } from "../components/ui/Button";
 import { Input } from "../components/ui/Input";
@@ -61,7 +62,7 @@ import type {
   WalletRefundRequest,
 } from "../types/phaseC";
 
-type ConsoleTab =
+export type SmartRentConsoleTab =
   | "overview"
   | "invoices"
   | "links"
@@ -72,14 +73,24 @@ type ConsoleTab =
   | "wallet"
   | "config";
 
-export const SmartRentConsole: React.FC = () => {
+export interface SmartRentConsoleProps {
+  embedded?: boolean;
+  defaultTab?: SmartRentConsoleTab;
+  allowedTabs?: SmartRentConsoleTab[];
+}
+
+export const SmartRentConsole: React.FC<SmartRentConsoleProps> = ({
+  embedded = false,
+  defaultTab = "overview",
+  allowedTabs,
+}) => {
   const { user } = useAuth();
   const { hasPermission } = usePermission();
   const toast = useToast();
   const dialog = useDialog();
   const isOwner = hasPermission("manage:finance");
 
-  const [activeTab, setActiveTab] = useState<ConsoleTab>("overview");
+  const [activeTab, setActiveTab] = useState<SmartRentConsoleTab>(defaultTab);
   const [periodKey, setPeriodKey] = useState(() => new Date().toISOString().slice(0, 7));
   const [searchQuery, setSearchQuery] = useState("");
   const [invoiceFilter, setInvoiceFilter] = useState<string>("all");
@@ -637,81 +648,120 @@ export const SmartRentConsole: React.FC = () => {
   };
 
   return (
-    <div className="space-y-4 sm:space-y-6 pb-8">
+    <div className={embedded ? "space-y-4" : "space-y-4 sm:space-y-6 pb-8"}>
       {/* Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
-        <div>
-          <h1 className="text-xl sm:text-2xl font-display font-bold text-foreground">
-            Smart Rent Collection & Payments
-          </h1>
-          <p className="text-xs text-muted-foreground mt-0.5">
-            Automated monthly invoices, shareable student payment links, verified UPI/cash collection, promises & reminders.
-          </p>
+      {!embedded ? (
+        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+          <div>
+            <h1 className="text-xl sm:text-2xl font-display font-bold text-foreground">
+              Smart Rent Collection &amp; Payments
+            </h1>
+            <p className="text-xs text-muted-foreground mt-0.5">
+              Automated monthly invoices, shareable student payment links, verified UPI/cash collection, promises &amp; reminders.
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <Link to="/dashboard/owner/finance">
+              <Button size="sm" variant="ghost" className="h-9 text-xs font-semibold text-primary">
+                Unified Finance Hub →
+              </Button>
+            </Link>
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={handleExportCsv}
+              className="h-9 text-xs font-semibold space-x-1.5"
+            >
+              <Download className="h-3.5 w-3.5" />
+              <span>CSV</span>
+            </Button>
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={() => window.print()}
+              className="h-9 text-xs font-semibold space-x-1.5"
+            >
+              <Printer className="h-3.5 w-3.5" />
+              <span>Print</span>
+            </Button>
+            <Button
+              size="sm"
+              onClick={() => {
+                setActiveTab("invoices");
+                void handleGenerateMonthly();
+              }}
+              className="h-9 text-xs font-bold space-x-1.5"
+            >
+              <RefreshCw className="h-3.5 w-3.5" />
+              <span>Generate {periodKey} Bills</span>
+            </Button>
+          </div>
         </div>
-        <div className="flex flex-wrap items-center gap-2">
-          <Button
-            size="sm"
-            variant="outline"
-            onClick={handleExportCsv}
-            className="h-9 text-xs font-semibold space-x-1.5"
-          >
-            <Download className="h-3.5 w-3.5" />
-            <span>CSV</span>
-          </Button>
-          <Button
-            size="sm"
-            variant="outline"
-            onClick={() => window.print()}
-            className="h-9 text-xs font-semibold space-x-1.5"
-          >
-            <Printer className="h-3.5 w-3.5" />
-            <span>Print</span>
-          </Button>
-          <Button
-            size="sm"
-            onClick={() => {
-              setActiveTab("invoices");
-              void handleGenerateMonthly();
-            }}
-            className="h-9 text-xs font-bold space-x-1.5"
-          >
-            <RefreshCw className="h-3.5 w-3.5" />
-            <span>Generate {periodKey} Bills</span>
-          </Button>
-        </div>
-      </div>
+      ) : (
+        (!allowedTabs || allowedTabs.includes("invoices")) && (
+          <div className="flex flex-wrap items-center justify-end gap-2">
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={handleExportCsv}
+              className="h-8 text-xs font-semibold space-x-1.5"
+            >
+              <Download className="h-3.5 w-3.5" />
+              <span>Export Invoices CSV</span>
+            </Button>
+            <Button
+              size="sm"
+              onClick={() => {
+                setActiveTab("invoices");
+                void handleGenerateMonthly();
+              }}
+              className="h-8 text-xs font-bold space-x-1.5"
+            >
+              <RefreshCw className="h-3.5 w-3.5" />
+              <span>Generate {periodKey} Bills</span>
+            </Button>
+          </div>
+        )
+      )}
 
       {/* Responsive Tab Bar */}
-      <div className="flex items-center space-x-1.5 overflow-x-auto pb-1 scrollbar-none">
-        {(
-          [
-            { id: "overview", label: "Overview" },
-            { id: "invoices", label: `Invoices (${invoices.length})` },
-            {
-              id: "bank_transfers",
-              label: `NEFT / IMPS (${bankTransfers.filter((b) => b.status === "PendingVerification").length} pending)`,
-            },
-            { id: "late_fees", label: `Late Fees (${lateFeeCharges.length})` },
-            { id: "wallet", label: `Advance Wallet (${walletEntries.length})` },
-            { id: "links", label: `Links & Orders (${links.length}/${orders.length})` },
-            { id: "promises", label: `Promises (${commitments.length})` },
-            { id: "reminders", label: `Reminders (${reminders.length})` },
-            ...(isOwner ? [{ id: "config", label: "Refunds & Config" }] : []),
-          ] as Array<{ id: ConsoleTab; label: string }>
-        ).map((tab) => (
-          <button
-            key={tab.id}
-            onClick={() => setActiveTab(tab.id)}
-            className={`px-3.5 py-2 rounded-xl text-xs font-bold whitespace-nowrap transition-all border ${
-              activeTab === tab.id
-                ? "bg-primary text-primary-foreground border-primary shadow-sm"
-                : "bg-card text-muted-foreground border-border/60 hover:text-foreground"
-            }`}
-          >
-            {tab.label}
-          </button>
-        ))}
-      </div>
+      {(() => {
+        const allTabDefs: Array<{ id: SmartRentConsoleTab; label: string }> = [
+          { id: "overview", label: "Overview" },
+          { id: "invoices", label: `Invoices (${invoices.length})` },
+          {
+            id: "bank_transfers",
+            label: `NEFT / IMPS (${bankTransfers.filter((b) => b.status === "PendingVerification").length} pending)`,
+          },
+          { id: "late_fees", label: `Late Fees (${lateFeeCharges.length})` },
+          { id: "wallet", label: `Advance Wallet (${walletEntries.length})` },
+          { id: "links", label: `Links & Orders (${links.length}/${orders.length})` },
+          { id: "promises", label: `Promises (${commitments.length})` },
+          { id: "reminders", label: `Reminders (${reminders.length})` },
+          ...(isOwner ? [{ id: "config" as const, label: "Refunds & Config" }] : []),
+        ];
+        const visibleTabs = allowedTabs
+          ? allTabDefs.filter((t) => allowedTabs.includes(t.id))
+          : allTabDefs;
+        if (embedded && visibleTabs.length <= 1) return null;
+        return (
+          <div className="flex items-center space-x-1.5 overflow-x-auto pb-1 scrollbar-none">
+            {visibleTabs.map((tab) => (
+              <button
+                key={tab.id}
+                onClick={() => setActiveTab(tab.id)}
+                className={`px-3.5 py-2 rounded-xl text-xs font-bold whitespace-nowrap transition-all border ${
+                  activeTab === tab.id
+                    ? "bg-primary text-primary-foreground border-primary shadow-sm"
+                    : "bg-card text-muted-foreground border-border/60 hover:text-foreground"
+                }`}
+              >
+                {tab.label}
+              </button>
+            ))}
+          </div>
+        );
+      })()}
 
       {/* TAB 1: OVERVIEW */}
       {activeTab === "overview" && (

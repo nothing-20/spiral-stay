@@ -1,5 +1,5 @@
 import React, { useState, useMemo, useEffect, useCallback } from "react";
-import { useSearchParams } from "react-router-dom";
+import { useNavigate, useSearchParams } from "react-router-dom";
 import { configService } from "../services/configService";
 import { cloudSyncService } from "../services/cloudSyncService";
 import { migrationService } from "../services/migrationService";
@@ -66,6 +66,7 @@ type SettingsTab = "profile" | "property" | "billing" | "kitchen" | "staff" | "c
 
 export const SystemSettings: React.FC = () => {
   const [searchParams] = useSearchParams();
+  const navigate = useNavigate();
   const toast = useToast();
   const dialog = useDialog();
   const { user: currentUser } = useAuth();
@@ -870,9 +871,14 @@ export const SystemSettings: React.FC = () => {
                     <CardHeader className="pb-3">
                       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
                         <div>
-                          <CardTitle>SaaS Subscription, Plan Limits & Billing</CardTitle>
+                          <div className="flex items-center gap-2 flex-wrap">
+                            <CardTitle>Spiral Stay SaaS Subscription (Platform Account)</CardTitle>
+                            <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-indigo-500/10 text-indigo-700 dark:text-indigo-300 border border-indigo-500/20">
+                              Platform Software Billing
+                            </span>
+                          </div>
                           <CardDescription>
-                            Plan: <strong>{ent.plan.name}</strong> ({ent.subscriptionStatus}) · Usage: {ent.currentProperties}/{ent.maxProperties} properties, {ent.currentStaff}/{ent.maxStaff} staff, {ent.currentUsers}/{ent.maxUsers} total users
+                            Plan: <strong>{ent.plan.name}</strong> ({ent.subscriptionStatus}) · Usage: {ent.currentProperties}/{ent.maxProperties} properties, {ent.currentStaff}/{ent.maxStaff} staff, {ent.currentUsers}/{ent.maxUsers} total users. Separate from resident rent collections.
                           </CardDescription>
                         </div>
                         {saasSub && (
@@ -1011,16 +1017,26 @@ export const SystemSettings: React.FC = () => {
               })()}
 
             <Card className="border-border/60">
-              <CardHeader className="flex flex-row items-center justify-between pb-3">
+              <CardHeader className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-3">
                 <div>
-                  <CardTitle>Billing Cycles & Rent Plans</CardTitle>
-                  <CardDescription>Configure deposits, grace periods, due dates, and default penalties.</CardDescription>
+                  <CardTitle>Hostel Resident Billing Cycles &amp; Rent Plans</CardTitle>
+                  <CardDescription>Resident deposits, grace periods &amp; due dates (also manageable directly inside Hostel Finance → Rent &amp; Invoices).</CardDescription>
                 </div>
-                <HasPermission permission="manage:system">
-                  <Button size="sm" className="space-x-1.5 h-8" onClick={triggerAddRentPlan}>
-                    <Plus className="h-3.5 w-3.5" /> <span>New Plan</span>
+                <div className="flex items-center gap-2">
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    className="h-8 text-xs"
+                    onClick={() => navigate("/dashboard/owner/finance?section=rent_invoices")}
+                  >
+                    Open Finance Workspace
                   </Button>
-                </HasPermission>
+                  <HasPermission permission="manage:system">
+                    <Button size="sm" className="space-x-1.5 h-8" onClick={triggerAddRentPlan}>
+                      <Plus className="h-3.5 w-3.5" /> <span>New Plan</span>
+                    </Button>
+                  </HasPermission>
+                </div>
               </CardHeader>
               <CardContent className="p-0">
                 <Table>

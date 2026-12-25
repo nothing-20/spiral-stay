@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useState } from "react";
+import { Link } from "react-router-dom";
 import { useAuth } from "../hooks/useAuth";
 import { useToast } from "../hooks/useToast";
 import { entitlementService } from "../services/entitlementService";
@@ -28,7 +29,11 @@ function todayIso(): string {
   return new Date().toISOString().split("T")[0];
 }
 
-export const ReportsConsole: React.FC = () => {
+export interface ReportsConsoleProps {
+  embedded?: boolean;
+}
+
+export const ReportsConsole: React.FC<ReportsConsoleProps> = ({ embedded = false }) => {
   const { user } = useAuth();
   const toast = useToast();
   const [selectedPropertyId, setSelectedPropertyId] = useState<string>("ALL");
@@ -151,18 +156,31 @@ export const ReportsConsole: React.FC = () => {
   };
 
   return (
-    <div className="space-y-6">
+    <div className={embedded ? "space-y-4" : "space-y-6"}>
       <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-3">
-        <div>
-          <h1 className="text-xl sm:text-2xl font-display font-bold text-foreground">
-            Reports & Operational Analytics
-          </h1>
-          <p className="text-xs text-muted-foreground">
-            Live figures computed directly from persisted property, finance, inventory, and maintenance collections.
-          </p>
-        </div>
+        {!embedded ? (
+          <div>
+            <h1 className="text-xl sm:text-2xl font-display font-bold text-foreground">
+              Reports &amp; Operational Analytics
+            </h1>
+            <p className="text-xs text-muted-foreground">
+              Live figures computed directly from persisted hostel property, finance, inventory, and maintenance collections (separate from Spiral Stay SaaS billing).
+            </p>
+          </div>
+        ) : (
+          <div className="text-xs text-muted-foreground">
+            Hostel financial &amp; property-wise performance summary (excludes Spiral Stay SaaS billing).
+          </div>
+        )}
 
         <div className="flex flex-wrap items-center gap-2">
+          {!embedded && (
+            <Link to="/dashboard/owner/finance">
+              <Button size="sm" variant="ghost" className="h-9 text-xs text-primary font-semibold">
+                Unified Finance Hub →
+              </Button>
+            </Link>
+          )}
           <Button size="sm" variant="outline" onClick={handleExportCsv} className="h-9 text-xs">
             <Download className="h-3.5 w-3.5 mr-1.5" /> Export CSV
           </Button>
