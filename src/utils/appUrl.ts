@@ -9,11 +9,7 @@ export const DEFAULT_PRODUCTION_APP_URL = "https://app.stay.spiralworld.in";
  * - On web browsers, preserves `window.location.origin` (e.g., https://app.stay.spiralworld.in in production or localhost in dev).
  */
 export function getPublicAppOrigin(overridePublicUrl?: string): string {
-  const envPublicUrl = (
-    overridePublicUrl ??
-    (import.meta as unknown as { env?: Record<string, string | undefined> }).env?.VITE_PUBLIC_APP_URL ??
-    ""
-  )
+  const envPublicUrl = (overridePublicUrl ?? import.meta.env?.VITE_PUBLIC_APP_URL ?? "")
     .trim()
     .replace(/\/+$/, "");
 
