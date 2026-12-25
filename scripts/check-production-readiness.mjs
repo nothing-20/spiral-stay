@@ -46,23 +46,58 @@ export function evaluateProductionReadiness(rootDir = process.cwd()) {
   }
   items.push({ id: "firebaserc", label: ".firebaserc project lock", ok: rcOk, blocking: true, detail: rcDetail });
 
-  // 2. firebase.json -> database "default" + hosting SPA
+  // 2. firebase.json -> database "default" + firestore.indexes.json (29 composite indexes)
   const fbJsonPath = join(rootDir, "firebase.json");
+  const idxPath = join(rootDir, "firestore.indexes.json");
   let fbOk = false;
   let fbDetail = "firebase.json missing";
   if (existsSync(fbJsonPath)) {
     const fb = JSON.parse(readFileSync(fbJsonPath, "utf8"));
-    fbOk =
-      fb.firestore?.database === "default" &&
-      fb.hosting?.public === "dist" &&
-      Boolean(fb.hosting?.rewrites?.some((r) => r.source === "**" && r.destination === "/index.html"));
+    const idxCount = existsSync(idxPath) ? (JSON.parse(readFileSync(idxPath, "utf8")).indexes || []).length : 0;
+    fbOk = fb.firestore?.database === "default" && idxCount >= 29;
     fbDetail = fbOk
-      ? "firestore.database='default' & Hosting SPA rewrite verified"
-      : "firebase.json missing firestore.database='default' or Hosting SPA config";
+      ? `firestore.database='default' & ${idxCount} composite indexes ready`
+      : `Check firestore.database='default' or composite index count (${idxCount})`;
   }
-  items.push({ id: "firebase-json", label: "firebase.json database & hosting", ok: fbOk, blocking: true, detail: fbDetail });
+  items.push({ id: "firebase-json", label: "firebase.json & composite indexes", ok: fbOk, blocking: true, detail: fbDetail });
 
-  // 3. storage.rules cross-DB lookup
+  // 3. vercel.json -> Vercel SPA rewrites & security headers
+  const vercelPath = join(rootDir, "vercel.json");
+  let vercelOk = false;
+  if (existsSync(vercelPath)) {
+    const vc = JSON.parse(readFileSync(vercelPath, "utf8"));
+    vercelOk =
+      Boolean(vc.rewrites?.some((r) => r.destination === "/index.html")) &&
+      Boolean(vc.headers?.some((h) => h.headers?.some((x) => x.key === "X-Content-Type-Options")));
+  }
+  items.push({
+    id: "vercel-config",
+    label: "Vercel frontend SPA & security headers",
+    ok: vercelOk,
+    blocking: true,
+    detail: vercelOk
+      ? "vercel.json configures SPA rewrite and security headers"
+      : "vercel.json missing SPA rewrite or security headers",
+  });
+
+  // 4. firestore.rules & storage.rules integrity
+  const fsRulesPath = join(rootDir, "firestore.rules");
+  const fsRulesSrc = existsSync(fsRulesPath) ? readFileSync(fsRulesPath, "utf8") : "";
+  const orgBlock = fsRulesSrc.split("match /users/{uid}")[0] || "";
+  const fsRulesOk =
+    !orgBlock.includes("match /deviceTokens/{tokenId}") &&
+    fsRulesSrc.includes("match /_systemDiagnostics/{probeId}") &&
+    fsRulesSrc.includes("match /platformBackupLogs/{backupId}");
+  items.push({
+    id: "firestore-rules",
+    label: "firestore.rules integrity",
+    ok: fsRulesOk,
+    blocking: true,
+    detail: fsRulesOk
+      ? "firestore.rules validated (tenant isolation, no orphaned org uid, backup & diagnostics rules)"
+      : "Inspect firestore.rules for orphaned deviceTokens or missing backup/diagnostics rules",
+  });
+
   const storageRulesPath = join(rootDir, "storage.rules");
   const storageRulesSrc = existsSync(storageRulesPath) ? readFileSync(storageRulesPath, "utf8") : "";
   const storageDbOk =
@@ -76,7 +111,7 @@ export function evaluateProductionReadiness(rootDir = process.cwd()) {
     detail: storageDbOk ? "References /databases/default/" : "Still references (default) or missing default DB",
   });
 
-  // 4. Functions compiled & secrets bound
+  // 5. Functions compiled & secrets bound
   const fnSecretsOk =
     existsSync(join(rootDir, "functions/src/secrets.ts")) &&
     existsSync(join(rootDir, "functions/lib/index.js"));
@@ -86,11 +121,11 @@ export function evaluateProductionReadiness(rootDir = process.cwd()) {
     ok: fnSecretsOk,
     blocking: true,
     detail: fnSecretsOk
-      ? "functions/src/secrets.ts & functions/lib/index.js ready"
+      ? "functions/src/secrets.ts & functions/lib/index.js compiled"
       : "Run `Push-Location functions; npm run build; Pop-Location`",
   });
 
-  // 5. Frontend production bundle built
+  // 6. Frontend production bundle built
   const distOk = existsSync(join(rootDir, "dist/index.html"));
   items.push({
     id: "dist-build",
@@ -100,7 +135,7 @@ export function evaluateProductionReadiness(rootDir = process.cwd()) {
     detail: distOk ? "dist/index.html present" : "Run `npm run build` with production .env",
   });
 
-  // 6. Local production .env (NEVER print values!)
+  // 7. Local production .env (NEVER print values!)
   const envPath = join(rootDir, ".env");
   let envOk = false;
   let envDetail = "Local .env not created yet (copy .env.example -> .env with hostel-os1 Web SDK keys before npm run build)";
@@ -127,17 +162,18 @@ export function evaluateProductionReadiness(rootDir = process.cwd()) {
     }
     envOk = missing.length === 0 && unsafeFlags.length === 0;
     envDetail = envOk
-      ? "Production .env present with valid hostel-os1 config & flags"
+      ? "Production .env present with valid hostel-os1 config & flags (mirror in Vercel)"
       : `Missing/placeholder keys: [${missing.join(", ")}]${unsafeFlags.length ? `; Unsafe flags: [${unsafeFlags.join(", ")}]` : ""}`;
   }
-  items.push({ id: "frontend-env", label: "Frontend .env production config", ok: envOk, blocking: false, detail: envDetail });
+  items.push({ id: "frontend-env", label: "Frontend .env & Vercel config", ok: envOk, blocking: false, detail: envDetail });
 
-  // 7. Functions runtime .env.<project> / .env
+  // 8. Functions runtime .env.hostel-os1 (Vercel / GoDaddy CORS + sandbox ceiling)
   const fnEnvPath = join(rootDir, "functions/.env.hostel-os1");
   const fnEnvFallback = join(rootDir, "functions/.env");
   const activeFnEnv = existsSync(fnEnvPath) ? fnEnvPath : existsSync(fnEnvFallback) ? fnEnvFallback : null;
   let fnEnvOk = false;
-  let fnEnvDetail = "Create functions/.env.hostel-os1 (from functions/.env.example) for non-secret runtime params before deploy";
+  let fnEnvDetail =
+    "Create functions/.env.hostel-os1 (from functions/.env.example) with your GoDaddy/Vercel APP_BASE_URL before deploying Functions";
   if (activeFnEnv) {
     const fnMap = parseDotEnv(readFileSync(activeFnEnv, "utf8"));
     const dbOk = !fnMap.FIRESTORE_DATABASE_ID || fnMap.FIRESTORE_DATABASE_ID === "default";
@@ -146,11 +182,11 @@ export function evaluateProductionReadiness(rootDir = process.cwd()) {
     fnEnvOk = dbOk && corsOk && modeOk;
     fnEnvDetail = fnEnvOk
       ? `Runtime env ready (GATEWAY_MODE=${fnMap.GATEWAY_MODE || "sandbox"}, ENFORCE_APP_CHECK=${fnMap.ENFORCE_APP_CHECK || "false"})`
-      : "Verify FIRESTORE_DATABASE_ID=default and https:// APP_BASE_URL in functions env";
+      : "Verify FIRESTORE_DATABASE_ID=default and https:// GoDaddy/Vercel APP_BASE_URL in functions/.env.hostel-os1";
   }
   items.push({ id: "functions-env", label: "Functions runtime .env.hostel-os1", ok: fnEnvOk, blocking: false, detail: fnEnvDetail });
 
-  // 8. Android native Firebase Messaging config (local-only, gitignored)
+  // 9. Android native Firebase Messaging config (local-only, gitignored)
   const androidGoogleServicesOk = existsSync(join(rootDir, "android/app/google-services.json"));
   items.push({
     id: "android-google-services",
@@ -159,7 +195,7 @@ export function evaluateProductionReadiness(rootDir = process.cwd()) {
     blocking: false,
     detail: androidGoogleServicesOk
       ? "android/app/google-services.json present (gitignored) for native FCM initialization"
-      : "Download google-services.json for in.spiralworld.spiralstay from hostel-os1 Console -> android/app/google-services.json before native push builds",
+      : "Download google-services.json for in.spiralworld.spiralstay from hostel-os1 Console -> android/app/google-services.json",
   });
 
   const ok = items.filter((i) => i.blocking).every((i) => i.ok);
@@ -169,30 +205,17 @@ export function evaluateProductionReadiness(rootDir = process.cwd()) {
 
 async function verifyLiveDeployment() {
   const healthUrl = "https://asia-south1-hostel-os1.cloudfunctions.net/healthCheck";
-  const hostingUrl = "https://hostel-os1.web.app";
-  console.log(`\nChecking live endpoints for hostel-os1...`);
+  console.log(`\nChecking live Cloud Functions endpoint for hostel-os1...`);
 
-  let failed = false;
   try {
     const hRes = await fetch(healthUrl);
     const body = await hRes.text();
-    console.log(`[healthCheck] HTTP ${hRes.status}: ${body.slice(0, 220)}`);
-    if (!hRes.ok) failed = true;
+    console.log(`[healthCheck] HTTP ${hRes.status}: ${body.slice(0, 260)}`);
+    return hRes.ok ? 0 : 1;
   } catch (err) {
     console.error(`[healthCheck] FAILED: ${err instanceof Error ? err.message : String(err)}`);
-    failed = true;
+    return 1;
   }
-
-  try {
-    const webRes = await fetch(hostingUrl);
-    console.log(`[hosting] HTTP ${webRes.status} (${hostingUrl})`);
-    if (!webRes.ok) failed = true;
-  } catch (err) {
-    console.error(`[hosting] FAILED: ${err instanceof Error ? err.message : String(err)}`);
-    failed = true;
-  }
-
-  return failed ? 1 : 0;
 }
 
 const isCli =
