@@ -147,6 +147,8 @@ export function evaluateProductionReadiness(rootDir = process.cwd()) {
       "VITE_FIREBASE_PROJECT_ID",
       "VITE_FIREBASE_STORAGE_BUCKET",
       "VITE_FIREBASE_APP_ID",
+      "VITE_FIRESTORE_DATABASE_ID",
+      "VITE_PUBLIC_APP_URL",
       "VITE_FUNCTIONS_BASE_URL",
       "VITE_FIREBASE_APPCHECK_SITE_KEY",
     ];
