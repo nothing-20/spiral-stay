@@ -134,7 +134,7 @@ test("Phase Mobile App Experience: native welcome entry, role-aware mobile shell
   for (const rel of [
     "src/pages/SmartRentConsole.tsx",
     "src/pages/VisitorConsole.tsx",
-    "src/pages/AssetConsole.tsx",
+    "src/components/property/FacilityAssetsView.tsx",
     "src/pages/DocumentConsole.tsx",
     "src/pages/ReportsConsole.tsx",
     "src/pages/SuperAdminConsole.tsx",
