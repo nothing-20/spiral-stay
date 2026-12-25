@@ -438,6 +438,26 @@ export const SuperAdminConsole: React.FC = () => {
                     <span className="font-mono">{localOrgFallback.name} ({localOrgFallback.id})</span>
                   </div>
                 </div>
+                <div className="flex flex-wrap gap-2 pt-2 border-t border-border/50">
+                  <button
+                    onClick={() => setActiveTab("orgs")}
+                    className="px-3 py-1.5 rounded-lg bg-primary/10 text-primary text-xs font-semibold hover:bg-primary/20"
+                  >
+                    Manage Organizations
+                  </button>
+                  <button
+                    onClick={() => setActiveTab("support")}
+                    className="px-3 py-1.5 rounded-lg bg-muted text-foreground text-xs font-semibold hover:bg-muted/80"
+                  >
+                    Support &amp; Inquiries
+                  </button>
+                  <button
+                    onClick={() => setActiveTab("plans")}
+                    className="px-3 py-1.5 rounded-lg bg-muted text-foreground text-xs font-semibold hover:bg-muted/80"
+                  >
+                    Plans &amp; Entitlements
+                  </button>
+                </div>
               </div>
             </div>
           </div>

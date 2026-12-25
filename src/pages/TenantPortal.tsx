@@ -484,6 +484,7 @@ export const TenantPortal: React.FC = () => {
             </button>
             <button
               onClick={handleLogout}
+              aria-label="Sign Out"
               className="px-3 py-1.5 rounded-lg border border-border hover:bg-muted text-xs font-semibold flex items-center gap-1.5"
             >
               <LogOut className="h-3.5 w-3.5" />
@@ -619,6 +620,79 @@ export const TenantPortal: React.FC = () => {
                 >
                   <MessageSquarePlus className="h-3.5 w-3.5" /> Raise Complaint
                 </button>
+              </div>
+            </div>
+
+            {/* Latest Receipt & Active Maintenance Glance */}
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              <div className="bg-card border border-border rounded-xl p-4 space-y-2.5">
+                <div className="flex items-center justify-between">
+                  <h3 className="font-bold text-sm flex items-center gap-2">
+                    <FileText className="h-4 w-4 text-primary" /> Recent Payment &amp; Receipt
+                  </h3>
+                  <button
+                    onClick={() => setActiveTab("payments")}
+                    className="text-xs text-primary font-semibold hover:underline"
+                  >
+                    History ({tenantData.payments.length})
+                  </button>
+                </div>
+                {tenantData.payments.length === 0 ? (
+                  <p className="text-xs text-muted-foreground">No recorded rent payments yet.</p>
+                ) : (
+                  (() => {
+                    const latest = tenantData.payments[0];
+                    return (
+                      <div className="p-3 rounded-lg bg-muted/40 border border-border/60 flex items-center justify-between gap-2">
+                        <div className="min-w-0">
+                          <div className="font-bold text-xs sm:text-sm truncate">
+                            {CURRENCY_FMT(latest.amount)} · {latest.method}
+                          </div>
+                          <div className="text-[11px] text-muted-foreground truncate">
+                            Receipt #{latest.receiptNumber} · {(latest.verifiedAt || latest.createdAt).slice(0, 10)}
+                          </div>
+                        </div>
+                        <button
+                          onClick={() => handleDownloadPaymentReceipt(latest.id)}
+                          className="px-2.5 py-1.5 rounded-lg border border-border bg-background hover:bg-muted text-xs font-semibold flex items-center gap-1 shrink-0"
+                        >
+                          <Download className="h-3.5 w-3.5" /> Receipt
+                        </button>
+                      </div>
+                    );
+                  })()
+                )}
+              </div>
+
+              <div className="bg-card border border-border rounded-xl p-4 space-y-2.5">
+                <div className="flex items-center justify-between">
+                  <h3 className="font-bold text-sm flex items-center gap-2">
+                    <ShieldCheck className="h-4 w-4 text-amber-500" /> Maintenance &amp; Support
+                  </h3>
+                  <button
+                    onClick={() => setActiveTab("living")}
+                    className="text-xs text-primary font-semibold hover:underline"
+                  >
+                    All ({tenantData.complaints.length})
+                  </button>
+                </div>
+                {tenantData.complaints.length === 0 ? (
+                  <p className="text-xs text-muted-foreground">No maintenance requests submitted yet.</p>
+                ) : (
+                  <div className="space-y-1.5">
+                    {tenantData.complaints.slice(0, 2).map((cmp) => (
+                      <div
+                        key={cmp.id}
+                        className="p-2.5 rounded-lg bg-muted/40 border border-border/60 flex items-center justify-between gap-2 text-xs"
+                      >
+                        <span className="font-semibold truncate">{cmp.title}</span>
+                        <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-background border shrink-0">
+                          {cmp.status}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                )}
               </div>
             </div>
 

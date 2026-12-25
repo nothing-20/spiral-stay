@@ -10,6 +10,7 @@ import { Button } from "../components/ui/Button";
 import { Input } from "../components/ui/Input";
 import { Label } from "../components/ui/Label";
 import { BottomSheet } from "../components/ui/BottomSheet";
+import { StaffHomeView } from "../components/dashboard/home/StaffHomeView";
 import { Table, TableHeader, TableBody, TableHead, TableRow, TableCell } from "../components/ui/Table";
 import { EmptyState } from "../components/ui/EmptyState";
 import { 
@@ -34,6 +35,7 @@ export const KitchenConsole: React.FC = () => {
   const [weeklyMenus, setWeeklyMenus] = useState<WeeklyMenuEntry[]>(() => mealService.getWeeklyMenu());
   const [mealSubs, setMealSubs] = useState<MealSubscription[]>(() => mealService.getSubscriptions());
   const [mealDate, setMealDate] = useState(() => new Date().toISOString().split("T")[0]);
+  const [kitchenTick, setKitchenTick] = useState(0);
   const [menuDay, setMenuDay] = useState<DayOfWeek>("Monday");
   const [menuMealType, setMenuMealType] = useState<"Breakfast" | "Lunch" | "Dinner">("Breakfast");
   const [menuVeg, setMenuVeg] = useState("");
@@ -104,6 +106,7 @@ export const KitchenConsole: React.FC = () => {
     setSuppliers(inventoryService.getSuppliers());
     setConsumptionLogs(inventoryService.getConsumptionHistory());
     setWasteLogs(inventoryService.getWasteHistory());
+    setKitchenTick((t) => t + 1);
   };
 
   useEffect(() => {
@@ -295,7 +298,12 @@ export const KitchenConsole: React.FC = () => {
 
   return (
     <div className="space-y-4">
-      
+      {user?.role === "kitchen" && (
+        <div className="rounded-2xl border border-border/70 bg-muted/20 p-3 sm:p-4">
+          <StaffHomeView compact refreshTick={kitchenTick} onRefresh={loadData} />
+        </div>
+      )}
+
       {/* 1. TOP HEADER & KITCHEN PULSE */}
       <div className="flex items-center justify-between">
         <div>
