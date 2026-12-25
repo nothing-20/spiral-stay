@@ -444,7 +444,7 @@ export const StudentDirectory: React.FC = () => {
               <TableHeader>
                 <TableRow>
                   <TableHead>Resident</TableHead>
-                  <TableHead>Student ID</TableHead>
+                  <TableHead>Resident ID</TableHead>
                   <TableHead>Room & Bed</TableHead>
                   <TableHead>Stage</TableHead>
                   <TableHead>Balance</TableHead>

@@ -421,10 +421,10 @@ export const PropertyManagement: React.FC = () => {
       <div className="flex flex-col md:flex-row md:items-center md:justify-between space-y-4 md:space-y-0 select-none">
         <div>
           <h1 className="font-display font-bold text-3xl tracking-tight leading-none text-neutral-900 dark:text-white">
-            Property & Assets Engine
+            Rooms, Beds &amp; Property
           </h1>
           <p className="text-sm text-muted-foreground mt-2">
-            Establish property trees, manage room capacities, and change bed allocations.
+            Organize buildings, floors, rooms, and bed availability across your property.
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
@@ -437,7 +437,7 @@ export const PropertyManagement: React.FC = () => {
           <HasPermission role="owner">
             <Button size="sm" variant="outline" className="space-x-1.5" onClick={handleEditHostel}>
               <Settings className="h-4 w-4" />
-              <span>Hostel Meta</span>
+              <span>Hostel Details</span>
             </Button>
           </HasPermission>
           <HasPermission permission="write:operations">
@@ -1244,10 +1244,10 @@ export const PropertyManagement: React.FC = () => {
         </DialogFooter>
       </Dialog>
 
-      {/* Hostel Meta Edit Dialog */}
+      {/* Hostel Details Edit Dialog */}
       <Dialog isOpen={activeModal === "hostel-edit"} onClose={() => setActiveModal(null)}>
         <DialogHeader>
-          <DialogTitle>Update Hostel Meta Settings</DialogTitle>
+          <DialogTitle>Update Hostel Details</DialogTitle>
           <DialogDescription>Modify global tenant settings and address data.</DialogDescription>
         </DialogHeader>
         <div className="space-y-4 pt-2">
@@ -1289,7 +1289,7 @@ export const PropertyManagement: React.FC = () => {
           </div>
           <div className="grid grid-cols-2 gap-4">
             <div className="space-y-1.5">
-              <Label htmlFor="bld-code">Block Code</Label>
+              <Label htmlFor="bld-code">Short Code</Label>
               <Input id="bld-code" placeholder="BC-03" value={buildingForm.code} onChange={(e) => setBuildingForm(prev => ({ ...prev, code: e.target.value }))} />
             </div>
             <div className="space-y-1.5">
@@ -1317,7 +1317,7 @@ export const PropertyManagement: React.FC = () => {
           </div>
           <div className="grid grid-cols-2 gap-4">
             <div className="space-y-1.5">
-              <Label htmlFor="bld-code-edit">Block Code</Label>
+              <Label htmlFor="bld-code-edit">Short Code</Label>
               <Input id="bld-code-edit" value={buildingForm.code} onChange={(e) => setBuildingForm(prev => ({ ...prev, code: e.target.value }))} />
             </div>
             <div className="space-y-1.5">
@@ -1391,8 +1391,8 @@ export const PropertyManagement: React.FC = () => {
       {/* Room Add Dialog */}
       <Dialog isOpen={activeModal === "room-add"} onClose={() => setActiveModal(null)}>
         <DialogHeader>
-          <DialogTitle>Register Room</DialogTitle>
-          <DialogDescription>Add a new room container to the floor registry.</DialogDescription>
+          <DialogTitle>Add Room</DialogTitle>
+          <DialogDescription>Add a new room and generate available beds on this floor.</DialogDescription>
         </DialogHeader>
         <div className="space-y-4 pt-2">
           <div className="grid grid-cols-2 gap-4">
@@ -1434,7 +1434,7 @@ export const PropertyManagement: React.FC = () => {
         </div>
         <DialogFooter>
           <Button variant="outline" size="sm" onClick={() => setActiveModal(null)}>Cancel</Button>
-          <Button size="sm" onClick={saveNewRoom}>Register Room</Button>
+          <Button size="sm" onClick={saveNewRoom}>Add Room</Button>
         </DialogFooter>
       </Dialog>
 

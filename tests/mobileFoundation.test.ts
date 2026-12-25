@@ -126,8 +126,9 @@ test("Phase Mobile App Experience: native welcome entry, role-aware mobile shell
   const layoutSrc = readFileSync(path.join(rootDir, "src", "layouts", "DashboardLayout.tsx"), "utf8");
   assert.ok(layoutSrc.includes("fixed inset-x-3"));
   assert.ok(layoutSrc.includes("flex-1 min-w-0 flex flex-col items-center"));
-  assert.ok(layoutSrc.includes("activeNavItems.map"));
-  assert.ok(layoutSrc.includes("filteredMoreItems"));
+  assert.ok(layoutSrc.includes("groupedSidebarSections"));
+  assert.ok(layoutSrc.includes("groupedMoreSections"));
+  assert.ok(layoutSrc.includes("getMobilePrimaryTabs"));
   assert.ok(layoutSrc.includes('aria-label="Go back"'));
 
   for (const rel of [

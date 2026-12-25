@@ -742,7 +742,7 @@ export const DocumentConsole: React.FC = () => {
             <div className="space-y-1.5">
               <Label htmlFor="upl-ent-t">Attachment Entity Type</Label>
               <select id="upl-ent-t" value={uploadEntityType} onChange={(e) => setUploadEntityType(e.target.value as DocEntityType)} className="flex h-9 w-full rounded-md border border-input bg-transparent px-3 py-1 text-sm focus-visible:outline-none">
-                <option value="Student">Student resident</option>
+                <option value="Student">Resident</option>
                 <option value="Building">Building block</option>
                 <option value="Room">Room</option>
                 <option value="Supplier">Supplier Vendor</option>

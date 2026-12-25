@@ -1215,7 +1215,7 @@ export const FinanceConsole: React.FC = () => {
             <div className="w-full flex space-x-2">
               <a
                 href={`https://wa.me/?text=${encodeURIComponent(
-                  `*HostelOS Receipt*\nReceipt No: ${selectedTx.id}\nResident: ${selectedTx.studentName}\nAmount: ₹${selectedTx.amount}\nStatus: Cleared\nDate: ${new Date(selectedTx.timestamp).toLocaleDateString()}`
+                  `*Spiral Stay Receipt*\nReceipt No: ${selectedTx.id}\nResident: ${selectedTx.studentName}\nAmount: ₹${selectedTx.amount}\nStatus: Cleared\nDate: ${new Date(selectedTx.timestamp).toLocaleDateString()}`
                 )}`}
                 target="_blank"
                 rel="noreferrer"
@@ -1240,7 +1240,7 @@ export const FinanceConsole: React.FC = () => {
         {selectedTx && (
           <div className="p-4 rounded-2xl bg-neutral-100/70 dark:bg-neutral-800/50 border border-border/60 space-y-3 font-mono text-xs">
             <div className="text-center pb-2 border-b border-border/60">
-              <span className="font-bold text-sm block">HOSTELOS RESIDENCY</span>
+              <span className="font-bold text-sm block">SPIRAL STAY RECEIPT</span>
               <span className="text-[10px] text-muted-foreground">Official Payment Receipt Memo</span>
             </div>
 

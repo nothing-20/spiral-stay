@@ -68,12 +68,12 @@ export const AuthLayout: React.FC = () => {
           </h1>
           <p className="text-neutral-400 text-base leading-relaxed">
             Replace manual registers, spreadsheet hacks, and scattered WhatsApp chats. 
-            HostelOS unifies operations, resident communications, rent accounting, and staff task management in one secure, commercial-grade platform.
+            Spiral Stay unifies operations, resident communications, rent accounting, and staff task management in one secure platform.
           </p>
         </div>
 
         <div className="text-xs text-neutral-500 relative z-10">
-          © {new Date().getFullYear()} HostelOS Inc. All rights reserved. Built for professional property operators.
+          © {new Date().getFullYear()} Spiral Stay (Spiral World). All rights reserved. Built for professional property operators.
         </div>
       </div>
 

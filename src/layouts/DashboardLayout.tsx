@@ -8,9 +8,16 @@ import { migrationService } from "../services/migrationService";
 import { organisationService } from "../services/organisationService";
 import { notificationService } from "../services/notificationService";
 import { InAppNotification } from "../types/operations";
-import { navigationItems } from "../constants/navigation";
-import { normalizeCanonicalRole } from "../types/user";
-import { getDashboardRoute, getScreenTitle } from "../utils/navigation";
+import { NAV_GROUPS, NavGroupId, navigationItems } from "../constants/navigation";
+import { normalizeCanonicalRole, ROLE_LABELS } from "../types/user";
+import {
+  getDashboardRoute,
+  getMobilePrimaryTabs,
+  getScreenTitle,
+  isNavPathActive,
+  MobileNavTabKey,
+  normalizePathname,
+} from "../utils/navigation";
 import { cn } from "../utils/cn";
 import { Button } from "../components/ui/Button";
 import { Input } from "../components/ui/Input";
@@ -25,6 +32,7 @@ import {
   Monitor,
   ChevronLeft,
   ChevronRight,
+  ChevronDown,
   ArrowLeft,
   LogOut,
   User,
@@ -33,10 +41,9 @@ import {
   LayoutDashboard,
   Users,
   IndianRupee,
-  CreditCard,
+  BedDouble,
   Utensils,
   MoreHorizontal,
-  Activity,
   BarChart3,
   Wrench,
   CheckSquare,
@@ -44,6 +51,18 @@ import {
   WifiOff,
   RefreshCw,
 } from "lucide-react";
+
+const MOBILE_TAB_ICONS: Record<MobileNavTabKey, typeof LayoutDashboard> = {
+  home: LayoutDashboard,
+  people: Users,
+  finance: IndianRupee,
+  property: BedDouble,
+  kitchen: Utensils,
+  tasks: CheckSquare,
+  maintenance: Wrench,
+  notices: Megaphone,
+  reports: BarChart3,
+};
 
 export const DashboardLayout: React.FC = () => {
   const { user, loading, profileLoading, isAuthenticated, updateUser, logout } = useAuth();
@@ -65,6 +84,18 @@ export const DashboardLayout: React.FC = () => {
   const [isSidebarOpen, setIsSidebarOpen] = useState(true);
   const [isMoreSheetOpen, setIsMoreSheetOpen] = useState(false);
   const [moreSearchQuery, setMoreSearchQuery] = useState("");
+  const [collapsedGroups, setCollapsedGroups] = useState<Partial<Record<NavGroupId, boolean>>>({});
+  const mainScrollRef = React.useRef<HTMLElement | null>(null);
+
+  React.useEffect(() => {
+    if (mainScrollRef.current) {
+      mainScrollRef.current.scrollTop = 0;
+    }
+  }, [location.pathname]);
+
+  const toggleSidebarGroup = (groupId: NavGroupId) => {
+    setCollapsedGroups((prev) => ({ ...prev, [groupId]: !prev[groupId] }));
+  };
 
   const handleLogout = async () => {
     try {
@@ -99,9 +130,9 @@ export const DashboardLayout: React.FC = () => {
 
   if (loading || profileLoading) {
     return (
-      <div className="h-screen w-screen flex flex-col items-center justify-center bg-background space-y-4">
+      <div className="h-dvh w-full flex flex-col items-center justify-center bg-background space-y-4">
         <Loader2 className="h-8 w-8 animate-spin text-primary" />
-        <span className="font-display font-medium text-sm text-muted-foreground animate-pulse">Initializing HostelOS...</span>
+        <span className="font-display font-medium text-sm text-muted-foreground animate-pulse">Loading Spiral Stay...</span>
       </div>
     );
   }
@@ -120,192 +151,130 @@ export const DashboardLayout: React.FC = () => {
   const activeProperty =
     orgProperties.find((p) => p.id === user.hostelId) || orgProperties[0];
   const homePath = getDashboardRoute(user?.role);
-  const currentPathname = location.pathname.replace(/\/+$/, "") || "/";
+  const currentPathname = normalizePathname(location.pathname);
   const isAtHomeScreen = currentPathname === homePath;
   const activeScreenTitle = getScreenTitle(currentPathname);
+  const roleDisplayLabel = ROLE_LABELS[user.role] || user.role;
 
   // Active navigation items strictly permitted for the user's role
   const activeNavItems = navigationItems.filter((item) => item.roles.includes(user.role));
-  const allowedPaths = new Set(activeNavItems.map((item) => item.path));
 
-  // Build role-aware bottom navigation tabs (Home, Residents, Payments, Operations/Kitchen, More)
-  const mobilePrimaryTabs: Array<{
-    key: string;
-    label: string;
-    path: string;
-    icon: typeof LayoutDashboard;
-    isActive: boolean;
-  }> = [
-    {
-      key: "home",
-      label: "Home",
-      path: homePath,
-      icon: LayoutDashboard,
-      isActive: currentPathname === homePath,
-    },
-  ];
-
-  if (allowedPaths.has("/dashboard/owner/residents") && homePath !== "/dashboard/owner/residents") {
-    mobilePrimaryTabs.push({
-      key: "residents",
-      label: "Residents",
-      path: "/dashboard/owner/residents",
-      icon: Users,
-      isActive:
-        currentPathname.includes("/residents") || currentPathname.includes("/admission-wizard"),
-    });
-  }
-
-  if (allowedPaths.has("/dashboard/owner/finance") && homePath !== "/dashboard/owner/finance") {
-    mobilePrimaryTabs.push({
-      key: "payments",
-      label: "Payments",
-      path: "/dashboard/owner/finance",
-      icon: IndianRupee,
-      isActive: currentPathname.includes("/finance"),
-    });
-  } else if (
-    homePath === "/dashboard/owner/finance" &&
-    allowedPaths.has("/dashboard/owner/rent-collection")
-  ) {
-    mobilePrimaryTabs.push({
-      key: "smart-rent",
-      label: "Smart Rent",
-      path: "/dashboard/owner/rent-collection",
-      icon: CreditCard,
-      isActive: currentPathname.includes("/rent-collection"),
-    });
-  }
-
-  if (allowedPaths.has("/dashboard/operations") && homePath !== "/dashboard/operations") {
-    mobilePrimaryTabs.push({
-      key: "ops",
-      label: "Operations",
-      path: "/dashboard/operations",
-      icon: Activity,
-      isActive: currentPathname === "/dashboard/operations",
-    });
-  } else if (
-    allowedPaths.has("/dashboard/operations/kitchen") &&
-    homePath !== "/dashboard/operations/kitchen" &&
-    mobilePrimaryTabs.length < 4
-  ) {
-    mobilePrimaryTabs.push({
-      key: "kitchen",
-      label: "Kitchen",
-      path: "/dashboard/operations/kitchen",
-      icon: Utensils,
-      isActive: currentPathname.includes("/kitchen"),
-    });
-  } else if (allowedPaths.has("/dashboard/owner/reports") && mobilePrimaryTabs.length < 4) {
-    mobilePrimaryTabs.push({
-      key: "reports",
-      label: "Reports",
-      path: "/dashboard/owner/reports",
-      icon: BarChart3,
-      isActive: currentPathname.includes("/reports"),
-    });
-  } else if (allowedPaths.has("/dashboard/operations/tasks") && mobilePrimaryTabs.length < 4) {
-    mobilePrimaryTabs.push({
-      key: "tasks",
-      label: "Tasks",
-      path: "/dashboard/operations/tasks",
-      icon: CheckSquare,
-      isActive: currentPathname.includes("/tasks"),
-    });
-  }
-
-  if (
-    mobilePrimaryTabs.length < 4 &&
-    allowedPaths.has("/dashboard/operations/maintenance") &&
-    homePath !== "/dashboard/operations/maintenance"
-  ) {
-    mobilePrimaryTabs.push({
-      key: "maintenance",
-      label: "Maintenance",
-      path: "/dashboard/operations/maintenance",
-      icon: Wrench,
-      isActive: currentPathname.includes("/maintenance"),
-    });
-  }
-  if (
-    mobilePrimaryTabs.length < 4 &&
-    allowedPaths.has("/dashboard/operations/notifications") &&
-    homePath !== "/dashboard/operations/notifications"
-  ) {
-    mobilePrimaryTabs.push({
-      key: "notices",
-      label: "Notices",
-      path: "/dashboard/operations/notifications",
-      icon: Megaphone,
-      isActive: currentPathname.includes("/notifications"),
-    });
-  }
+  // Role-aware 4 primary mobile destinations + 5th "More" hub
+  const mobilePrimaryTabs = getMobilePrimaryTabs(user.role, currentPathname).map((tab) => ({
+    ...tab,
+    icon: MOBILE_TAB_ICONS[tab.key] || LayoutDashboard,
+  }));
 
   const isMoreActive = !mobilePrimaryTabs.some((t) => t.isActive);
   const filteredMoreItems = activeNavItems.filter((item) => {
     if (!moreSearchQuery.trim()) return true;
     const q = moreSearchQuery.trim().toLowerCase();
-    return item.title.toLowerCase().includes(q) || item.path.toLowerCase().includes(q);
+    return (
+      item.title.toLowerCase().includes(q) ||
+      (item.description && item.description.toLowerCase().includes(q)) ||
+      item.path.toLowerCase().includes(q)
+    );
   });
+
+  const groupedSidebarSections = NAV_GROUPS.map((group) => ({
+    ...group,
+    items: activeNavItems.filter((item) => item.group === group.id),
+  })).filter((g) => g.items.length > 0);
+
+  const groupedMoreSections = NAV_GROUPS.map((group) => ({
+    ...group,
+    items: filteredMoreItems.filter((item) => item.group === group.id),
+  })).filter((g) => g.items.length > 0);
+
   const unreadCount = liveNotifications.filter((n) => !n.readByUids.includes(user.uid)).length;
 
-  // Shared Desktop Sidebar Content
+  // Shared Desktop Sidebar Content (Grouped & Collapsible)
   const renderSidebarContent = () => (
-    <div className="h-full flex flex-col justify-between py-6">
-      {/* Upper Area */}
-      <div>
-        {/* Brand Header */}
-        <div className="flex items-center justify-between px-6 mb-6">
-          <div className="flex items-center space-x-3">
-            <div className="bg-primary text-primary-foreground p-2 rounded-xl shadow-md">
-              <Building2 className="h-5 w-5" />
-            </div>
-            {isSidebarOpen && (
-              <div className="flex flex-col">
-                <span className="font-display font-bold text-base leading-none tracking-tight">Spiral Stay</span>
-                <span className="text-[10px] text-muted-foreground font-medium mt-0.5">Hostel &amp; PG OS</span>
-              </div>
-            )}
+    <div className="h-full flex flex-col justify-between py-5">
+      {/* Brand Header */}
+      <div className="flex items-center justify-between px-5 mb-4 shrink-0">
+        <div className="flex items-center space-x-3">
+          <div className="bg-primary text-primary-foreground p-2 rounded-xl shadow-md">
+            <Building2 className="h-5 w-5" />
           </div>
+          {isSidebarOpen && (
+            <div className="flex flex-col">
+              <span className="font-display font-bold text-base leading-none tracking-tight">Spiral Stay</span>
+              <span className="text-[10px] text-muted-foreground font-medium mt-0.5">Hostel &amp; PG OS</span>
+            </div>
+          )}
         </div>
-
-        {/* Sidebar Nav list */}
-        <nav className="space-y-1 px-3">
-          {activeNavItems.map((item, idx) => {
-            const Icon = item.icon;
-            const isActive = location.pathname === item.path;
-            const isCollapsibleCompact = !isSidebarOpen && isDesktop;
-            
-            return (
-              <Link
-                key={idx}
-                to={item.path}
-                className={cn(
-                  "flex items-center space-x-3 rounded-lg px-3 py-2.5 text-sm font-medium transition-all group duration-150 relative",
-                  isActive
-                    ? "bg-primary/10 text-primary border-l-2 border-primary font-semibold"
-                    : "text-muted-foreground hover:bg-neutral-100 dark:hover:bg-neutral-800 hover:text-foreground"
-                )}
-                title={isCollapsibleCompact ? item.title : undefined}
-              >
-                <Icon className={cn("h-4 w-4 shrink-0 transition-transform", isActive ? "text-primary scale-110" : "text-muted-foreground group-hover:scale-105")} />
-                {!isCollapsibleCompact && (
-                  <span className="truncate flex-1">{item.title}</span>
-                )}
-                {!isCollapsibleCompact && item.badge && (
-                  <span className="text-[10px] bg-neutral-200 dark:bg-neutral-800 text-neutral-600 dark:text-neutral-400 px-2 py-0.5 rounded font-semibold scale-90">
-                    {item.badge}
-                  </span>
-                )}
-              </Link>
-            );
-          })}
-        </nav>
       </div>
 
+      {/* Scrollable Grouped Sidebar Nav */}
+      <nav aria-label="Workspace sidebar navigation" className="flex-1 min-h-0 overflow-y-auto px-3 space-y-3">
+        {groupedSidebarSections.map((group) => {
+          const isGroupCollapsed = Boolean(collapsedGroups[group.id]);
+          const hasActiveInGroup = group.items.some((item) => isNavPathActive(currentPathname, item.path));
+          const isCompact = !isSidebarOpen && isDesktop;
+
+          return (
+            <div key={group.id} className="space-y-1">
+              {!isCompact ? (
+                <button
+                  type="button"
+                  onClick={() => toggleSidebarGroup(group.id)}
+                  className="w-full flex items-center justify-between px-2.5 py-1 text-[10px] font-bold uppercase tracking-wider text-muted-foreground/80 hover:text-foreground transition-colors cursor-pointer"
+                >
+                  <span className={cn(hasActiveInGroup && "text-primary")}>{group.label}</span>
+                  {isGroupCollapsed ? (
+                    <ChevronRight className="h-3 w-3" />
+                  ) : (
+                    <ChevronDown className="h-3 w-3" />
+                  )}
+                </button>
+              ) : (
+                <div className="my-1 border-t border-border/50" />
+              )}
+
+              {(!isGroupCollapsed || isCompact) && (
+                <div className="space-y-0.5">
+                  {group.items.map((item) => {
+                    const Icon = item.icon;
+                    const isActive = isNavPathActive(currentPathname, item.path);
+                    return (
+                      <Link
+                        key={item.path}
+                        to={item.path}
+                        className={cn(
+                          "flex items-center space-x-3 rounded-lg px-3 py-2 text-sm font-medium transition-all group duration-150 relative",
+                          isActive
+                            ? "bg-primary/10 text-primary border-l-2 border-primary font-semibold"
+                            : "text-muted-foreground hover:bg-neutral-100 dark:hover:bg-neutral-800 hover:text-foreground"
+                        )}
+                        title={isCompact ? item.title : item.description}
+                      >
+                        <Icon
+                          className={cn(
+                            "h-4 w-4 shrink-0 transition-transform",
+                            isActive ? "text-primary scale-110" : "text-muted-foreground group-hover:scale-105"
+                          )}
+                        />
+                        {!isCompact && (
+                          <span className="truncate flex-1">{item.title}</span>
+                        )}
+                        {!isCompact && item.badge && (
+                          <span className="text-[10px] bg-neutral-200 dark:bg-neutral-800 text-neutral-600 dark:text-neutral-400 px-2 py-0.5 rounded font-semibold scale-90">
+                            {item.badge}
+                          </span>
+                        )}
+                      </Link>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          );
+        })}
+      </nav>
+
       {/* Lower Area (User Quick Bar) */}
-      <div className="px-3 border-t border-border/60 pt-4">
+      <div className="px-3 border-t border-border/60 pt-4 shrink-0">
         {isSidebarOpen ? (
           <div className="bg-neutral-50 dark:bg-neutral-900/50 border border-border/60 rounded-xl p-3 flex items-center justify-between">
             <div className="flex items-center space-x-2.5 truncate">
@@ -313,16 +282,16 @@ export const DashboardLayout: React.FC = () => {
                 {user.email.substring(0, 2)}
               </div>
               <div className="truncate flex flex-col">
-                <span className="text-xs font-semibold leading-none truncate">{user.displayName || 'Staff'}</span>
-                <span className="text-[10px] text-muted-foreground uppercase font-bold tracking-wider mt-1">{user.role}</span>
+                <span className="text-xs font-semibold leading-none truncate">{user.displayName || "Team Member"}</span>
+                <span className="text-[10px] text-muted-foreground font-semibold mt-1 truncate">{roleDisplayLabel}</span>
               </div>
             </div>
-            <Button variant="ghost" size="icon" className="h-8 w-8 text-muted-foreground hover:text-destructive" onClick={handleLogout} title="Logout">
+            <Button variant="ghost" size="icon" className="h-8 w-8 text-muted-foreground hover:text-destructive" onClick={handleLogout} title="Sign Out">
               <LogOut className="h-4 w-4" />
             </Button>
           </div>
         ) : (
-          <Button variant="ghost" size="icon" className="w-full h-10 hover:text-destructive" onClick={handleLogout} title="Logout">
+          <Button variant="ghost" size="icon" className="w-full h-10 hover:text-destructive" onClick={handleLogout} title="Sign Out">
             <LogOut className="h-4 w-4" />
           </Button>
         )}
@@ -331,7 +300,7 @@ export const DashboardLayout: React.FC = () => {
   );
 
   return (
-    <div className="flex h-screen w-screen overflow-hidden bg-background text-foreground transition-colors duration-200">
+    <div className="flex h-dvh w-full overflow-hidden bg-background text-foreground transition-colors duration-200">
       
       {/* Desktop Sidebar (Collapsible) */}
       {isDesktop && (
@@ -353,7 +322,7 @@ export const DashboardLayout: React.FC = () => {
       )}
 
       {/* Right Side Application Workspace */}
-      <div className="flex-1 flex flex-col h-full overflow-hidden relative">
+      <div className="flex-1 min-w-0 min-h-0 flex flex-col h-full overflow-hidden relative">
         
         {/* Top Navbar Header */}
         <header className="min-h-14 border-b border-border/80 flex items-center justify-between gap-2 px-3 sm:px-6 bg-card/90 backdrop-blur-md select-none shrink-0 z-10 safe-area-inset-top">
@@ -605,14 +574,14 @@ export const DashboardLayout: React.FC = () => {
                 {isOwner && (
                   <>
                     <DropdownItem onClick={() => navigate("/dashboard/settings")} className="space-x-2 mt-1">
-                      <User className="h-3.5 w-3.5" /> <span>System Settings</span>
+                      <User className="h-3.5 w-3.5" /> <span>Workspace Settings</span>
                     </DropdownItem>
                     <DropdownSeparator />
                   </>
                 )}
-                <div className="px-3 py-1.5 text-[10px] uppercase font-bold text-muted-foreground tracking-wider flex items-center justify-between">
-                  <span>Role: {user.role}</span>
-                  <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
+                <div className="px-3 py-1.5 text-[10px] uppercase font-bold text-muted-foreground tracking-wider flex items-center justify-between gap-2">
+                  <span className="truncate">{roleDisplayLabel}</span>
+                  <span className="h-1.5 w-1.5 rounded-full bg-emerald-500 shrink-0" />
                 </div>
                 <DropdownSeparator />
                 <DropdownItem onClick={handleLogout} className="text-destructive hover:bg-destructive/10 space-x-2">
@@ -649,13 +618,17 @@ export const DashboardLayout: React.FC = () => {
           </div>
         )}
 
-        {/* Main Work Area Container (Responsive Padding & Scroll) */}
-        <main className="flex-1 overflow-y-auto p-3 sm:p-6 lg:p-8 pb-[calc(5.25rem+env(safe-area-inset-bottom,0px))] lg:pb-8 bg-neutral-50/60 dark:bg-neutral-900/20">
+        {/* Main Work Area Container (Responsive Padding & Dedicated Scroll Viewport) */}
+        <main
+          ref={mainScrollRef}
+          data-app-scroll-region="dashboard"
+          className="flex-1 min-h-0 overflow-y-auto overscroll-y-contain p-3 sm:p-6 lg:p-8 bg-neutral-50/60 dark:bg-neutral-900/20"
+        >
           <div className="max-w-7xl mx-auto space-y-6 animate-fade-in">
             {hasPendingMigrationReview && isOwner && (
               <div className="rounded-xl border border-amber-500/30 bg-amber-500/10 px-4 py-3 text-xs flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
                 <div className="text-amber-900 dark:text-amber-200">
-                  <span className="font-bold">Local data detected alongside cloud records:</span> Review or merge preserved browser data in System Settings before clearing local storage.
+                  <span className="font-bold">Local data detected alongside cloud records:</span> Review or merge preserved browser data in Workspace Settings before clearing local storage.
                 </div>
                 <div className="flex items-center space-x-2 shrink-0">
                   <Button
@@ -686,11 +659,11 @@ export const DashboardLayout: React.FC = () => {
           </div>
         </main>
 
-        {/* ROLE-AWARE PRIMARY MOBILE BOTTOM NAVIGATION BAR */}
+        {/* ROLE-AWARE STATIONARY MOBILE BOTTOM NAVIGATION BAR */}
         {!isDesktop && (
           <nav
             aria-label="Mobile navigation"
-            className="fixed bottom-0 left-0 right-0 z-40 bg-card/95 backdrop-blur-lg border-t border-border/80 px-1.5 py-1.5 flex items-center justify-between gap-0.5 shadow-2xl safe-area-inset-bottom"
+            className="shrink-0 z-30 bg-card/95 backdrop-blur-lg border-t border-border/80 px-1.5 py-1 flex items-center justify-between gap-0.5 shadow-[0_-4px_16px_rgba(0,0,0,0.06)] safe-area-inset-bottom"
           >
             {mobilePrimaryTabs.map((tab) => {
               const Icon = tab.icon;
@@ -733,14 +706,14 @@ export const DashboardLayout: React.FC = () => {
 
       </div>
 
-      {/* SEARCHABLE, ROLE-FILTERED MOBILE "MORE" HUB BOTTOM SHEET */}
+      {/* ORGANIZED, SEARCHABLE, ROLE-FILTERED MOBILE "MORE" HUB BOTTOM SHEET */}
       <BottomSheet
         isOpen={isMoreSheetOpen}
         onClose={() => setIsMoreSheetOpen(false)}
-        title="Spiral Stay Navigation"
-        description={`Modules authorized for ${user.role}`}
+        title="All Modules"
+        description={`${roleDisplayLabel} · Quick navigation`}
       >
-        <div className="space-y-3">
+        <div className="space-y-4">
           {orgProperties.length > 0 && (
             <div className="p-2.5 rounded-xl bg-muted/50 border border-border/60 flex items-center justify-between gap-2">
               <span className="text-[11px] font-bold text-muted-foreground uppercase shrink-0">Property</span>
@@ -773,43 +746,57 @@ export const DashboardLayout: React.FC = () => {
             />
           </div>
 
-          {filteredMoreItems.length === 0 ? (
+          {groupedMoreSections.length === 0 ? (
             <div className="p-4 text-center text-xs text-muted-foreground border rounded-xl">
               No authorized modules match &ldquo;{moreSearchQuery}&rdquo;.
             </div>
           ) : (
-            <div className="grid grid-cols-2 gap-2.5 py-1">
-              {filteredMoreItems.map((item) => {
-                const Icon = item.icon;
-                const isItemActive = currentPathname === item.path;
-                return (
-                  <Link
-                    key={item.path}
-                    to={item.path}
-                    onClick={() => setIsMoreSheetOpen(false)}
-                    className={cn(
-                      "flex flex-col items-start p-3 rounded-2xl border transition-all group",
-                      isItemActive
-                        ? "bg-primary/10 border-primary/40"
-                        : "bg-neutral-100/70 dark:bg-neutral-800/60 hover:bg-primary/10 border-border/60"
-                    )}
-                  >
-                    <div className="w-full flex items-center justify-between gap-1 mb-2">
-                      <div className="p-2 rounded-xl bg-primary/10 text-primary">
-                        <Icon className="h-4 w-4" />
-                      </div>
-                      {item.badge && (
-                        <span className="text-[9px] font-bold uppercase px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-600">
-                          {item.badge}
-                        </span>
-                      )}
-                    </div>
-                    <span className="font-semibold text-xs text-foreground group-hover:text-primary leading-tight">
-                      {item.title}
-                    </span>
-                  </Link>
-                );
-              })}
+            <div className="space-y-4">
+              {groupedMoreSections.map((group) => (
+                <div key={group.id} className="space-y-2">
+                  <div className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground px-0.5">
+                    {group.label}
+                  </div>
+                  <div className="grid grid-cols-2 gap-2">
+                    {group.items.map((item) => {
+                      const Icon = item.icon;
+                      const isItemActive = isNavPathActive(currentPathname, item.path);
+                      return (
+                        <Link
+                          key={item.path}
+                          to={item.path}
+                          onClick={() => setIsMoreSheetOpen(false)}
+                          className={cn(
+                            "flex flex-col items-start p-3 rounded-2xl border transition-all group",
+                            isItemActive
+                              ? "bg-primary/10 border-primary/40"
+                              : "bg-neutral-100/70 dark:bg-neutral-800/60 hover:bg-primary/10 border-border/60"
+                          )}
+                        >
+                          <div className="w-full flex items-center justify-between gap-1 mb-1.5">
+                            <div className="p-1.5 rounded-xl bg-primary/10 text-primary">
+                              <Icon className="h-4 w-4" />
+                            </div>
+                            {item.badge && (
+                              <span className="text-[9px] font-bold uppercase px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-600">
+                                {item.badge}
+                              </span>
+                            )}
+                          </div>
+                          <span className="font-semibold text-xs text-foreground group-hover:text-primary leading-tight">
+                            {item.title}
+                          </span>
+                          {item.description && (
+                            <span className="text-[10px] text-muted-foreground mt-0.5 line-clamp-1 leading-snug">
+                              {item.description}
+                            </span>
+                          )}
+                        </Link>
+                      );
+                    })}
+                  </div>
+                </div>
+              ))}
             </div>
           )}
         </div>

@@ -394,7 +394,7 @@ export const SystemSettings: React.FC = () => {
 
   const deleteStudentStage = async (stage: string) => {
     const confirmed = await dialog.confirm({
-      title: "Remove Student Stage",
+      title: "Remove Resident Stage",
       message: `Confirm deletion of '${stage}'? Resident profiles referencing this stage will remain in memory.`,
       confirmLabel: "Delete Stage",
       variant: "destructive",
@@ -402,7 +402,7 @@ export const SystemSettings: React.FC = () => {
     if (confirmed) {
       const updated = { ...settings, studentStages: settings.studentStages.filter((t) => t !== stage) };
       saveAllSettings(updated);
-      toast.success(`Student Lifecycle Stage '${stage}' removed.`);
+      toast.success(`Resident Lifecycle Stage '${stage}' removed.`);
     }
   };
 
@@ -1210,7 +1210,7 @@ export const SystemSettings: React.FC = () => {
 
                     <div className="border rounded-xl p-3 space-y-2">
                       <div className="text-xs font-bold uppercase tracking-wider text-muted-foreground">
-                        Provisioned Operator Accounts ({staffMembers.length})
+                        Team Login Accounts ({staffMembers.length})
                       </div>
                       {staffMembers.length === 0 ? (
                         <p className="text-xs text-muted-foreground py-2">Only current operator loaded.</p>
@@ -1988,7 +1988,7 @@ export const SystemSettings: React.FC = () => {
       {/* Student Stage Add Dialog */}
       <Dialog isOpen={dialogTarget?.type === "studentStage-add"} onClose={() => setDialogTarget(null)}>
         <DialogHeader>
-          <DialogTitle>Add Student Lifecycle Stage</DialogTitle>
+          <DialogTitle>Add Resident Lifecycle Stage</DialogTitle>
           <DialogDescription>Define a new operational stage for resident directories.</DialogDescription>
         </DialogHeader>
         <div className="space-y-4 pt-2">
