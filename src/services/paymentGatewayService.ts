@@ -4,6 +4,7 @@ import { auditService } from "./auditService";
 import { cloudSyncService, COLLECTION_CACHE_MAP, SINGLETON_CACHE_MAP, stripUndefinedDeep } from "./cloudSyncService";
 import { eventBus } from "./eventBus";
 import { financeService } from "./financeService";
+import { getPublicAppOrigin } from "../utils/appUrl";
 import { invoiceService } from "./invoiceService";
 import { studentService } from "./studentService";
 import type {
@@ -243,10 +244,7 @@ export const paymentGatewayService = {
     const hostelId = invoice.hostelId || cloudSyncService.getActiveHostelId() || "H-101";
     const hostelName = settings.directUpiPayeeName || "Spiral Stay Residency";
     const displayResidentName = maskResidentName(invoice.studentName);
-    const origin =
-      typeof window !== "undefined" && window.location?.origin
-        ? window.location.origin
-        : "https://spiralstay.app";
+    const origin = getPublicAppOrigin();
 
     const link: PaymentLink = {
       id: token,

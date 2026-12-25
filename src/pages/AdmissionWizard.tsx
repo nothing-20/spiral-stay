@@ -20,6 +20,7 @@ import {
 } from "../services/nativeMediaService";
 import { useAuth } from "../hooks/useAuth";
 import { useToast } from "../hooks/useToast";
+import { getPublicAppOrigin } from "../utils/appUrl";
 import { Card, CardContent } from "../components/ui/Card";
 import { Button } from "../components/ui/Button";
 import { Input } from "../components/ui/Input";
@@ -479,7 +480,7 @@ export const AdmissionWizard: React.FC = () => {
           hostelName: currentUser?.hostelName,
         }
       );
-      const originUrl = typeof window !== "undefined" ? window.location.origin : "";
+      const originUrl = getPublicAppOrigin();
       const url = `${originUrl}/register?hostelId=${encodeURIComponent(hostelId)}&invite=${encodeURIComponent(created.id)}`;
       setGeneratedInvite({ code: created.id, url });
       void navigator.clipboard?.writeText(`Tenant Portal Link: ${url}\nHostel ID: ${hostelId}\nInvite Code: ${created.id}`);

@@ -8,6 +8,7 @@ import { cloudSyncService } from "../services/cloudSyncService";
 import { useAuth } from "../hooks/useAuth";
 import { usePermission } from "../hooks/usePermission";
 import { useToast } from "../hooks/useToast";
+import { getPublicAppOrigin } from "../utils/appUrl";
 import { useDialog } from "../hooks/useDialog";
 import { isInPropertyScope, resolveUserPropertyScope } from "../utils/propertyScope";
 import { maskAadhaarNumber } from "../utils/privacy";
@@ -306,7 +307,7 @@ export const StudentDirectory: React.FC = () => {
           hostelName: currentUser?.hostelName,
         }
       );
-      const originUrl = typeof window !== "undefined" ? window.location.origin : "";
+      const originUrl = getPublicAppOrigin();
       const url = `${originUrl}/register?hostelId=${encodeURIComponent(hostelId)}&invite=${encodeURIComponent(created.id)}`;
       setPortalInvite({ studentId: stu.id, code: created.id, url });
       void navigator.clipboard?.writeText(`Tenant Portal Invite\nLink: ${url}\nHostel ID: ${hostelId}\nInvite Code: ${created.id}`);
