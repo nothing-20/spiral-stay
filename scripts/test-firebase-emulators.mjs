@@ -2021,6 +2021,204 @@ async function run() {
   );
   await deleteDoc(doc(ownerA.db, "users", ownerAUid, "deviceTokens", "tok_android_1"));
 
+  // ── UX-2: Property Quick Builder Atomic Batch Commit & RBAC Isolation ───────
+  {
+    const ux2BatchOwner = writeBatch(ownerA.db);
+    ux2BatchOwner.set(doc(ownerA.db, "hostels", hostelA, "buildings", "BLD-UX2-A"), {
+      id: "BLD-UX2-A",
+      hostelId: hostelA,
+      name: "North Residency Wing",
+      code: "NRW-1",
+      floorsCount: 1,
+      status: "active",
+    });
+    ux2BatchOwner.set(doc(ownerA.db, "hostels", hostelA, "floors", "FLR-UX2-A"), {
+      id: "FLR-UX2-A",
+      hostelId: hostelA,
+      buildingId: "BLD-UX2-A",
+      floorNumber: 1,
+      name: "1st Floor",
+      status: "active",
+    });
+    ux2BatchOwner.set(doc(ownerA.db, "hostels", hostelA, "rooms", "RM-UX2-A"), {
+      id: "RM-UX2-A",
+      hostelId: hostelA,
+      floorId: "FLR-UX2-A",
+      roomNumber: "801",
+      roomType: "Double Sharing",
+      capacity: 2,
+      bedCount: 2,
+      rent: 9500,
+      attachedBathroom: true,
+      ac: true,
+      status: "active",
+    });
+    ux2BatchOwner.set(doc(ownerA.db, "hostels", hostelA, "beds", "BD-UX2-A1"), {
+      id: "BD-UX2-A1",
+      hostelId: hostelA,
+      roomId: "RM-UX2-A",
+      bedNumber: "Bed A",
+      status: "Available",
+    });
+    ux2BatchOwner.set(doc(ownerA.db, "hostels", hostelA, "beds", "BD-UX2-A2"), {
+      id: "BD-UX2-A2",
+      hostelId: hostelA,
+      roomId: "RM-UX2-A",
+      bedNumber: "Bed B",
+      status: "Available",
+    });
+    await ux2BatchOwner.commit();
+
+    const ux2RoomSnap = await getDoc(doc(ownerA.db, "hostels", hostelA, "rooms", "RM-UX2-A"));
+    assert(ux2RoomSnap.exists() && ux2RoomSnap.data().bedCount === 2, "UX-2 owner batch created room");
+
+    // Provision an active Property Manager & Staff member for UX-2 RBAC verification
+    const mgrInvite = "INV-UX2-MGR";
+    await setDoc(doc(ownerA.db, "hostels", hostelA, "invites", mgrInvite), {
+      id: mgrInvite,
+      hostelId: hostelA,
+      email: "ux2mgr@example.com",
+      role: "property_manager",
+      status: "active",
+      createdByUid: ownerAUid,
+    });
+    const mgrA = makeClient("ux2-mgr-client");
+    const mgrCred = await createUserWithEmailAndPassword(mgrA.auth, "ux2mgr@example.com", "Secret123!");
+    const mgrJoinBatch = writeBatch(mgrA.db);
+    mgrJoinBatch.update(doc(mgrA.db, "hostels", hostelA, "invites", mgrInvite), {
+      status: "redeemed",
+      redeemedByUid: mgrCred.user.uid,
+    });
+    mgrJoinBatch.set(doc(mgrA.db, "users", mgrCred.user.uid), {
+      uid: mgrCred.user.uid,
+      email: "ux2mgr@example.com",
+      role: "property_manager",
+      hostelId: hostelA,
+      inviteCode: mgrInvite,
+      status: "active",
+    });
+    await mgrJoinBatch.commit();
+
+    const stfInvite = "INV-UX2-STF";
+    await setDoc(doc(ownerA.db, "hostels", hostelA, "invites", stfInvite), {
+      id: stfInvite,
+      hostelId: hostelA,
+      email: "ux2staff@example.com",
+      role: "staff",
+      status: "active",
+      createdByUid: ownerAUid,
+    });
+    const staffA = makeClient("ux2-staff-client");
+    const stfCred = await createUserWithEmailAndPassword(staffA.auth, "ux2staff@example.com", "Secret123!");
+    const stfJoinBatch = writeBatch(staffA.db);
+    stfJoinBatch.update(doc(staffA.db, "hostels", hostelA, "invites", stfInvite), {
+      status: "redeemed",
+      redeemedByUid: stfCred.user.uid,
+    });
+    stfJoinBatch.set(doc(staffA.db, "users", stfCred.user.uid), {
+      uid: stfCred.user.uid,
+      email: "ux2staff@example.com",
+      role: "staff",
+      hostelId: hostelA,
+      inviteCode: stfInvite,
+      status: "active",
+    });
+    await stfJoinBatch.commit();
+
+    // Manager can batch-create rooms + beds cleanly
+    const ux2BatchOps = writeBatch(mgrA.db);
+    ux2BatchOps.set(doc(mgrA.db, "hostels", hostelA, "rooms", "RM-UX2-OPS"), {
+      id: "RM-UX2-OPS",
+      hostelId: hostelA,
+      floorId: "FLR-UX2-A",
+      roomNumber: "802",
+      roomType: "Single",
+      capacity: 1,
+      bedCount: 1,
+      rent: 12000,
+      attachedBathroom: true,
+      ac: false,
+      status: "active",
+    });
+    ux2BatchOps.set(doc(mgrA.db, "hostels", hostelA, "beds", "BD-UX2-OPS1"), {
+      id: "BD-UX2-OPS1",
+      hostelId: hostelA,
+      roomId: "RM-UX2-OPS",
+      bedNumber: "Bed A",
+      status: "Available",
+    });
+    await ux2BatchOps.commit();
+
+    // Manager cannot update top-level hostel metadata doc (Owner-only)
+    await expectDenied(
+      "UX-2 manager cannot update hostelA metadata doc",
+      updateDoc(doc(mgrA.db, "hostels", hostelA), { name: "Tampered By Ops" })
+    );
+
+    // Cross-tenant Owner B cannot batch-write structures into hostelA
+    const crossBatch = writeBatch(ownerB.db);
+    crossBatch.set(doc(ownerB.db, "hostels", hostelA, "buildings", "BLD-UX2-CROSS"), {
+      id: "BLD-UX2-CROSS",
+      hostelId: hostelA,
+      name: "Cross Tenant Spoof",
+      code: "CTS",
+      floorsCount: 1,
+      status: "active",
+    });
+    await expectDenied("UX-2 ownerB cannot write building into hostelA", crossBatch.commit());
+
+    // Staff & Tenant cannot batch-create buildings/rooms/beds
+    const staffBatch = writeBatch(staffA.db);
+    staffBatch.set(doc(staffA.db, "hostels", hostelA, "rooms", "RM-UX2-STAFF"), {
+      id: "RM-UX2-STAFF",
+      hostelId: hostelA,
+      floorId: "FLR-UX2-A",
+      roomNumber: "899",
+      roomType: "Single",
+      capacity: 1,
+      bedCount: 1,
+      rent: 5000,
+      attachedBathroom: false,
+      ac: false,
+      status: "active",
+    });
+    await expectDenied("UX-2 staffA cannot create rooms", staffBatch.commit());
+
+    const tenantBatch = writeBatch(tenantA.db);
+    tenantBatch.set(doc(tenantA.db, "hostels", hostelA, "rooms", "RM-UX2-TEN"), {
+      id: "RM-UX2-TEN",
+      hostelId: hostelA,
+      floorId: "FLR-UX2-A",
+      roomNumber: "898",
+      roomType: "Single",
+      capacity: 1,
+      bedCount: 1,
+      rent: 5000,
+      attachedBathroom: false,
+      ac: false,
+      status: "active",
+    });
+    await expectDenied("UX-2 tenantA cannot create rooms", tenantBatch.commit());
+
+    // Capacity integrity enforced on malformed Quick Builder batch (bedCount > capacity)
+    const malformedBatch = writeBatch(ownerA.db);
+    malformedBatch.set(doc(ownerA.db, "hostels", hostelA, "rooms", "RM-UX2-BAD"), {
+      id: "RM-UX2-BAD",
+      hostelId: hostelA,
+      floorId: "FLR-UX2-A",
+      roomNumber: "897",
+      roomType: "Single",
+      capacity: 1,
+      bedCount: 2,
+      rent: 8000,
+      attachedBathroom: true,
+      ac: false,
+      status: "active",
+    });
+    await expectDenied("UX-2 batch rejects bedCount > room.capacity", malformedBatch.commit());
+    console.log("✔ UX-2 Property Quick Builder atomic batch, RBAC & capacity isolation verified");
+  }
+
   console.log("✔ Phase E/F SaaS governance, billing immutability, invite locks & support isolation verified");
   console.log("=== ALL FIREBASE EMULATOR SECURITY & SYNC CHECKS PASSED ===");
   process.exit(0);

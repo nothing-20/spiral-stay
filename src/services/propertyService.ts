@@ -14,6 +14,13 @@ import {
 } from "../types/property";
 import { cloudSyncService, COLLECTION_CACHE_MAP, stripUndefinedDeep } from "./cloudSyncService";
 import { auditService } from "./auditService";
+import { getPermissionsForRole } from "../constants/permissions";
+import { normalizeCanonicalRole, UserRole } from "../types/user";
+import {
+  materializeQuickBuilderEntities,
+  PropertyQuickBuilderDraft,
+  validateQuickBuilderStep,
+} from "./propertyQuickBuilder";
 
 // LocalStorage Keys
 const KEYS = {
@@ -116,19 +123,254 @@ const setCollection = <T>(key: string, data: T[]): void => {
 };
 
 export const propertyService = {
-  // HOSTEL CRUD
+  // HOSTEL CRUD & SETUP STATUS
   getHostels: (): Hostel[] => getCollection<Hostel>(KEYS.HOSTELS),
+  getPropertySetupStatus: () => {
+    const hostels = getCollection<Hostel>(KEYS.HOSTELS);
+    const buildings = getCollection<Building>(KEYS.BUILDINGS);
+    const floors = getCollection<Floor>(KEYS.FLOORS);
+    const rooms = getCollection<Room>(KEYS.ROOMS);
+    const beds = getCollection<Bed>(KEYS.BEDS);
+    const h = hostels[0];
+    const hasHostelDetails = Boolean(
+      h?.name && h.name.trim().length >= 3 && h.address && h.address !== "Address pending"
+    );
+    const hasBuildings = buildings.length > 0;
+    const hasFloors = floors.length > 0;
+    const hasRooms = rooms.length > 0;
+    const hasBeds = beds.length > 0;
+    return {
+      hasHostelDetails,
+      hasBuildings,
+      hasFloors,
+      hasRooms,
+      hasBeds,
+      isConfigured: hasRooms && hasBeds,
+      isProfileComplete: hasHostelDetails && hasRooms && hasBeds,
+      buildingsCount: buildings.length,
+      floorsCount: floors.length,
+      roomsCount: rooms.length,
+      bedsCount: beds.length,
+    };
+  },
   updateHostel: (hostel: Hostel): void => {
     const hostels = getCollection<Hostel>(KEYS.HOSTELS);
-    const updated = hostels.map((h) => (h.id === hostel.id ? hostel : h));
+    const exists = hostels.some((h) => h.id === hostel.id);
+    const updated = exists
+      ? hostels.map((h) => (h.id === hostel.id ? hostel : h))
+      : [hostel, ...hostels];
     setCollection(KEYS.HOSTELS, updated);
     void cloudSyncService.persistDoc("hostels", hostel.id, { ...hostel });
     auditService.recordAudit({
       action: "PropertyUpdated",
       module: "property",
       entityId: hostel.id,
-      summary: `Updated hostel metadata (${hostel.name}).`,
+      summary: `Updated hostel details (${hostel.name}).`,
     });
+  },
+  commitQuickBuilderSetup: async (
+    draft: PropertyQuickBuilderDraft,
+    options: {
+      actorRole?: UserRole | string;
+      actorName?: string;
+      actorHostelId?: string;
+    } = {}
+  ): Promise<{
+    buildingsCreated: number;
+    floorsCreated: number;
+    roomsCreated: number;
+    bedsCreated: number;
+    hostelUpdated: boolean;
+  }> => {
+    const actorPerms = getPermissionsForRole(options.actorRole);
+    if (!actorPerms.includes("write:operations")) {
+      throw new Error("Permission denied: your role cannot configure property structure.");
+    }
+
+    const activeCloudHostel = cloudSyncService.getActiveHostelId();
+    const existingHostels = getCollection<Hostel>(KEYS.HOSTELS);
+    const authorizedHostelId =
+      activeCloudHostel ||
+      options.actorHostelId ||
+      draft.hostel.id ||
+      existingHostels[0]?.id ||
+      "H-101";
+
+    if (
+      options.actorHostelId &&
+      draft.hostel.id &&
+      draft.hostel.id !== options.actorHostelId &&
+      normalizeCanonicalRole(options.actorRole) !== "super_admin"
+    ) {
+      const hasOrgProperty = existingHostels.some((h) => h.id === draft.hostel.id);
+      if (!hasOrgProperty) {
+        throw new Error("Cannot modify property outside your authorized hostel scope.");
+      }
+    }
+
+    const existingBuildings = getCollection<Building>(KEYS.BUILDINGS);
+    const existingFloors = getCollection<Floor>(KEYS.FLOORS);
+    const existingRooms = getCollection<Room>(KEYS.ROOMS);
+    const existingBeds = getCollection<Bed>(KEYS.BEDS);
+
+    const validationErrors = validateQuickBuilderStep(6, draft, {
+      hostelId: authorizedHostelId,
+      buildings: existingBuildings,
+      floors: existingFloors,
+      rooms: existingRooms,
+    });
+    if (validationErrors.length > 0) {
+      throw new Error(validationErrors[0]);
+    }
+
+    const existingHostel = existingHostels.find((h) => h.id === authorizedHostelId) || existingHostels[0];
+    const materialized = materializeQuickBuilderEntities(
+      draft,
+      existingHostel,
+      authorizedHostelId
+    );
+    const canonical = normalizeCanonicalRole(options.actorRole);
+    const canUpdateHostelDoc = ["org_owner", "org_admin", "super_admin"].includes(canonical);
+
+    if (cloudSyncService.isCloudEnabled() && db && activeCloudHostel) {
+      const firestoreDb = db;
+      const totalOps =
+        (canUpdateHostelDoc ? 1 : 0) +
+        materialized.buildings.length +
+        materialized.floors.length +
+        materialized.rooms.length +
+        materialized.beds.length;
+
+      if (totalOps <= 450) {
+        const batch = writeBatch(db);
+        if (canUpdateHostelDoc) {
+          batch.set(
+            doc(db, "hostels", activeCloudHostel),
+            stripUndefinedDeep({ ...materialized.hostelUpdate, cloudUpdatedAt: serverTimestamp() }),
+            { merge: true }
+          );
+        }
+        for (const b of materialized.buildings) {
+          batch.set(
+            doc(db, "hostels", activeCloudHostel, "buildings", b.id),
+            stripUndefinedDeep({ ...b, hostelId: activeCloudHostel, cloudUpdatedAt: serverTimestamp() })
+          );
+        }
+        for (const f of materialized.floors) {
+          batch.set(
+            doc(db, "hostels", activeCloudHostel, "floors", f.id),
+            stripUndefinedDeep({ ...f, hostelId: activeCloudHostel, cloudUpdatedAt: serverTimestamp() })
+          );
+        }
+        for (const r of materialized.rooms) {
+          batch.set(
+            doc(db, "hostels", activeCloudHostel, "rooms", r.id),
+            stripUndefinedDeep({ ...r, hostelId: activeCloudHostel, cloudUpdatedAt: serverTimestamp() })
+          );
+        }
+        for (const bed of materialized.beds) {
+          batch.set(
+            doc(db, "hostels", activeCloudHostel, "beds", bed.id),
+            stripUndefinedDeep({ ...bed, hostelId: activeCloudHostel, cloudUpdatedAt: serverTimestamp() })
+          );
+        }
+        await batch.commit();
+      } else {
+        // Group structure commits cleanly: Batch 1 builds buildings + floors; subsequent chunks keep each room with all its child beds together
+        let structBatch = writeBatch(firestoreDb);
+        let ops = 0;
+        const flushStruct = async () => {
+          if (ops > 0) {
+            await structBatch.commit();
+            structBatch = writeBatch(firestoreDb);
+            ops = 0;
+          }
+        };
+        if (canUpdateHostelDoc) {
+          structBatch.set(
+            doc(db, "hostels", activeCloudHostel),
+            stripUndefinedDeep({ ...materialized.hostelUpdate, cloudUpdatedAt: serverTimestamp() }),
+            { merge: true }
+          );
+          ops += 1;
+        }
+        for (const b of materialized.buildings) {
+          if (ops >= 400) await flushStruct();
+          structBatch.set(
+            doc(db, "hostels", activeCloudHostel, "buildings", b.id),
+            stripUndefinedDeep({ ...b, hostelId: activeCloudHostel, cloudUpdatedAt: serverTimestamp() })
+          );
+          ops += 1;
+        }
+        for (const f of materialized.floors) {
+          if (ops >= 400) await flushStruct();
+          structBatch.set(
+            doc(db, "hostels", activeCloudHostel, "floors", f.id),
+            stripUndefinedDeep({ ...f, hostelId: activeCloudHostel, cloudUpdatedAt: serverTimestamp() })
+          );
+          ops += 1;
+        }
+        await flushStruct();
+
+        let roomBatch = writeBatch(db);
+        let roomOps = 0;
+        for (const r of materialized.rooms) {
+          const rBeds = materialized.beds.filter((bd) => bd.roomId === r.id);
+          if (roomOps > 0 && roomOps + 1 + rBeds.length > 420) {
+            await roomBatch.commit();
+            roomBatch = writeBatch(db);
+            roomOps = 0;
+          }
+          roomBatch.set(
+            doc(db, "hostels", activeCloudHostel, "rooms", r.id),
+            stripUndefinedDeep({ ...r, hostelId: activeCloudHostel, cloudUpdatedAt: serverTimestamp() })
+          );
+          roomOps += 1;
+          for (const bd of rBeds) {
+            roomBatch.set(
+              doc(db, "hostels", activeCloudHostel, "beds", bd.id),
+              stripUndefinedDeep({ ...bd, hostelId: activeCloudHostel, cloudUpdatedAt: serverTimestamp() })
+            );
+            roomOps += 1;
+          }
+        }
+        if (roomOps > 0) {
+          await roomBatch.commit();
+        }
+      }
+    }
+
+    if (canUpdateHostelDoc) {
+      const nextHostels = existingHostels.some((h) => h.id === materialized.hostelUpdate.id)
+        ? existingHostels.map((h) =>
+            h.id === materialized.hostelUpdate.id ? materialized.hostelUpdate : h
+          )
+        : [materialized.hostelUpdate, ...existingHostels];
+      setCollection(KEYS.HOSTELS, nextHostels);
+    }
+    setCollection(KEYS.BUILDINGS, [...existingBuildings, ...materialized.buildings]);
+    setCollection(KEYS.FLOORS, [...existingFloors, ...materialized.floors]);
+    setCollection(KEYS.ROOMS, [...existingRooms, ...materialized.rooms]);
+    setCollection(KEYS.BEDS, [...existingBeds, ...materialized.beds]);
+
+    auditService.recordAudit({
+      action: "PropertyUpdated",
+      module: "property",
+      entityId: authorizedHostelId,
+      summary: `Quick Builder saved ${materialized.buildings.length} building(s), ${materialized.floors.length} floor(s), ${materialized.rooms.length} room(s), and ${materialized.beds.length} bed(s).`,
+      actorName: options.actorName || "Operator",
+    });
+    if (typeof window !== "undefined") {
+      window.dispatchEvent(new Event("hostelos_event_published"));
+    }
+
+    return {
+      buildingsCreated: materialized.buildings.length,
+      floorsCreated: materialized.floors.length,
+      roomsCreated: materialized.rooms.length,
+      bedsCreated: materialized.beds.length,
+      hostelUpdated: canUpdateHostelDoc,
+    };
   },
 
   // BUILDING CRUD

@@ -31,7 +31,9 @@ export const OnboardingChecklistBanner: React.FC<{ organisationId?: string }> = 
     {
       label: "Rooms & Beds Created",
       done: checklist.roomsBedsCompleted,
-      to: "/dashboard/owner/rooms",
+      to: checklist.roomsBedsCompleted
+        ? "/dashboard/owner/rooms"
+        : "/dashboard/owner/rooms?setup=quick",
     },
     {
       label: "Invite Staff / Desk",
