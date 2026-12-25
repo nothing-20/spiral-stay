@@ -6,6 +6,8 @@ import { propertyService } from "./propertyService";
 import { eventBus } from "./eventBus";
 import { cloudSyncService, stripUndefinedDeep } from "./cloudSyncService";
 import { auditService } from "./auditService";
+import { getPermissionsForRole } from "../constants/permissions";
+import { UserRole } from "../types/user";
 
 const STUDENTS_KEY = "hostelos_db_students";
 
@@ -188,8 +190,15 @@ export const studentService = {
 
   admitStudentAtomic: async (
     s: Omit<Student, "id" | "joinedAt" | "activities" | "notes">,
-    operator = "System Admin"
+    operator = "System Admin",
+    options?: { actorRole?: UserRole | string; authorizedPropertyIds?: Set<string> }
   ): Promise<Student> => {
+    if (options?.actorRole) {
+      const perms = getPermissionsForRole(options.actorRole);
+      if (!perms.includes("write:operations")) {
+        throw new Error("Permission denied: your role cannot admit residents or allocate beds.");
+      }
+    }
     const list = studentService.getStudents();
     const toPhoneKey = (raw: string) => {
       const digits = (raw || "").replace(/\D/g, "");
@@ -220,6 +229,18 @@ export const studentService = {
     }
     if (s.roomId) {
       propertyService.validateGenderCompatibility(s.roomId, s.gender);
+    }
+    const roomObj = s.roomId ? propertyService.getRooms().find((r) => r.id === s.roomId) : undefined;
+    const floorObj = roomObj ? propertyService.getFloors().find((f) => f.id === roomObj.floorId) : undefined;
+    const buildingObj = floorObj ? propertyService.getBuildings().find((b) => b.id === floorObj.buildingId) : undefined;
+    const resolvedPropId = s.propertyId || buildingObj?.hostelId;
+    if (
+      options?.authorizedPropertyIds &&
+      options.authorizedPropertyIds.size > 0 &&
+      resolvedPropId &&
+      !options.authorizedPropertyIds.has(resolvedPropId)
+    ) {
+      throw new Error("Cannot allocate a bed outside your authorized hostel property scope.");
     }
     const activeBedHolder = s.bedId
       ? list.find((existing) => existing.bedId === s.bedId && existing.status === "Active" && existing.stage !== "Archived")
@@ -441,11 +462,27 @@ export const studentService = {
     // Claim new bed
     const newBed = beds.find((b) => b.id === newBedId);
     if (newBed) {
-      propertyService.updateBed({ ...newBed, status: "Occupied", occupiedByStudentId: studentId });
+      propertyService.updateBed({
+        ...newBed,
+        status: "Occupied",
+        occupiedByStudentId: studentId,
+        reservedById: null,
+      });
     }
   },
 
-  transferStudentBed: (studentId: string, newBedId: string, operator = "Warden Operator"): void => {
+  transferStudentBed: (
+    studentId: string,
+    newBedId: string,
+    operator = "Warden Operator",
+    options?: { actorRole?: UserRole | string; authorizedPropertyIds?: Set<string> }
+  ): void => {
+    if (options?.actorRole) {
+      const perms = getPermissionsForRole(options.actorRole);
+      if (!perms.includes("write:operations")) {
+        throw new Error("Permission denied: your role cannot transfer residents between beds.");
+      }
+    }
     const current = studentService.getStudent(studentId);
     if (!current) {
       throw new Error("Resident was not found.");
@@ -473,7 +510,20 @@ export const studentService = {
     const room = propertyService.getRooms().find((r) => r.id === bed.roomId);
     const floor = room ? propertyService.getFloors().find((f) => f.id === room.floorId) : undefined;
     const buildingId = floor?.buildingId || "";
+    const building = propertyService.getBuildings().find((b) => b.id === buildingId);
     const roomId = room?.id || bed.roomId;
+
+    if (
+      options?.authorizedPropertyIds &&
+      options.authorizedPropertyIds.size > 0 &&
+      building?.hostelId &&
+      !options.authorizedPropertyIds.has(building.hostelId)
+    ) {
+      throw new Error("Cannot transfer resident to a property outside your authorized scope.");
+    }
+    if (current.propertyId && building?.hostelId && current.propertyId !== building.hostelId) {
+      throw new Error("Cross-property bed transfers require checking out and admitting to the destination property.");
+    }
     propertyService.validateGenderCompatibility(roomId, current.gender);
 
     studentService.transferRoom(studentId, buildingId, roomId, newBedId, operator);
@@ -510,12 +560,20 @@ export const studentService = {
   transferStudentBedAtomic: async (
     studentId: string,
     newBedId: string,
-    operator = "Warden Operator"
+    operator = "Warden Operator",
+    options?: { actorRole?: UserRole | string; authorizedPropertyIds?: Set<string> }
   ): Promise<void> => {
     const hostelId = cloudSyncService.getActiveHostelId();
     if (!cloudSyncService.isCloudEnabled() || !db || !hostelId) {
-      studentService.transferStudentBed(studentId, newBedId, operator);
+      studentService.transferStudentBed(studentId, newBedId, operator, options);
       return;
+    }
+
+    if (options?.actorRole) {
+      const perms = getPermissionsForRole(options.actorRole);
+      if (!perms.includes("write:operations")) {
+        throw new Error("Permission denied: your role cannot transfer residents between beds.");
+      }
     }
 
     const current = studentService.getStudent(studentId);
@@ -536,7 +594,18 @@ export const studentService = {
     const room = propertyService.getRooms().find((r) => r.id === bed.roomId);
     const floor = room ? propertyService.getFloors().find((f) => f.id === room.floorId) : undefined;
     const buildingId = floor?.buildingId || "";
+    const building = propertyService.getBuildings().find((b) => b.id === buildingId);
     const roomId = room?.id || bed.roomId;
+
+    if (
+      options?.authorizedPropertyIds &&
+      options.authorizedPropertyIds.size > 0 &&
+      building?.hostelId &&
+      !options.authorizedPropertyIds.has(building.hostelId)
+    ) {
+      throw new Error("Cannot transfer resident to a property outside your authorized scope.");
+    }
+    propertyService.validateGenderCompatibility(roomId, current.gender);
 
     const studentRef = doc(db, "hostels", hostelId, "students", studentId);
     const newBedRef = doc(db, "hostels", hostelId, "beds", newBedId);
@@ -591,6 +660,7 @@ export const studentService = {
       transaction.update(newBedRef, {
         status: "Occupied",
         occupiedByStudentId: studentId,
+        reservedById: null,
         cloudUpdatedAt: serverTimestamp(),
       });
 
@@ -626,6 +696,24 @@ export const studentService = {
     if (txResult.releasedOldBed) {
       propertyService.syncBedLocal(txResult.releasedOldBed);
     }
+
+    propertyService.recordOccupancyHistory({
+      roomId: current.roomId,
+      bedId: current.bedId,
+      studentId,
+      studentName: txResult.updatedStudent.name,
+      action: "TransferredOut",
+      actor: operator,
+    });
+    propertyService.recordOccupancyHistory({
+      roomId,
+      roomNumber: room?.roomNumber,
+      bedId: newBedId,
+      studentId,
+      studentName: txResult.updatedStudent.name,
+      action: "TransferredIn",
+      actor: operator,
+    });
 
     auditService.recordAudit({
       action: "StudentTransferred",

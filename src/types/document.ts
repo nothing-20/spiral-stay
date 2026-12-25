@@ -52,6 +52,9 @@ export interface HostelDocument {
   uploadedAt: string;
   uploadedBy: string;
   verificationStatus: "Pending" | "Verified" | "Rejected";
+  verifiedBy?: string;
+  verifiedAt?: string;
+  rejectionReason?: string;
   expiryDate?: string;
   tags: string[];
   notes?: string;
