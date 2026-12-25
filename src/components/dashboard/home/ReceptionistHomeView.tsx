@@ -438,7 +438,11 @@ export const ReceptionistHomeView: React.FC<ReceptionistHomeViewProps> = ({
                   {freeBeds.length} free bed(s) · ₹{room.rent.toLocaleString()}/mo · {room.ac ? "AC" : "Non-AC"}
                 </p>
               </div>
-              <Link to="/dashboard/operations/admission-wizard">
+              <Link
+                to={`/dashboard/operations/admission-wizard?mode=quick&roomId=${encodeURIComponent(
+                  room.id
+                )}&bedId=${encodeURIComponent(freeBeds[0]?.id || "")}`}
+              >
                 <Button size="sm" variant="outline" className="h-7 text-[11px] shrink-0">
                   Check In
                 </Button>

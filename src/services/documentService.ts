@@ -3,6 +3,8 @@ import { eventBus } from "./eventBus";
 import { cloudSyncService } from "./cloudSyncService";
 import { storageService } from "./storageService";
 import { auditService } from "./auditService";
+import { normalizeCanonicalRole, UserRole } from "../types/user";
+import { studentService } from "./studentService";
 
 const DOCS_KEY = "hostelos_db_dms_documents";
 const TYPES_KEY = "hostelos_db_dms_types";
@@ -166,6 +168,9 @@ export const documentService = {
     docs.unshift(newDoc);
     documentService.saveDocuments(docs);
     await cloudSyncService.persistDoc("documents", newDoc.id, { ...newDoc });
+    if (newDoc.entityType === "Student" && newDoc.entityId) {
+      documentService.syncStudentKycChecklist(newDoc.entityId);
+    }
     auditService.recordAudit({
       action: "DocumentUploaded",
       module: "documents",
@@ -226,6 +231,9 @@ export const documentService = {
 
     documentService.saveDocuments(docs);
     void cloudSyncService.persistDoc("documents", docs[idx].id, { ...docs[idx] });
+    if (docs[idx].entityType === "Student" && docs[idx].entityId) {
+      documentService.syncStudentKycChecklist(docs[idx].entityId);
+    }
     auditService.recordAudit({
       action: "DocumentVersionReplaced",
       module: "documents",
@@ -235,35 +243,110 @@ export const documentService = {
     });
   },
 
-  verifyDocument: async (docId: string, status: "Verified" | "Rejected", notes?: string, user?: string): Promise<void> => {
+  getDocumentsForStudent: (studentId: string): HostelDocument[] => {
+    return documentService
+      .getDocuments()
+      .filter((d) => !d.archived && d.entityType === "Student" && d.entityId === studentId);
+  },
+
+  syncStudentKycChecklist: (studentId: string): void => {
+    const stu = studentService.getStudent(studentId);
+    if (!stu || stu.stage === "Archived") return;
+    const docs = documentService.getDocumentsForStudent(studentId);
+    const hasIdentityDoc = docs.some(
+      (d) =>
+        d.verificationStatus !== "Rejected" &&
+        (d.type === "Identity Proof" || d.tags.some((t) => t.toLowerCase().includes("aadhaar")))
+    );
+    const hasAgreementDoc = docs.some(
+      (d) =>
+        d.verificationStatus !== "Rejected" &&
+        (d.type === "Agreement" || d.tags.some((t) => t.toLowerCase().includes("agreement")))
+    );
+    const nextAadhaar = stu.aadhaarUploaded || hasIdentityDoc;
+    const nextAgreement = stu.agreementUploaded || hasAgreementDoc;
+    const identityVerified = docs.some(
+      (d) => d.type === "Identity Proof" && d.verificationStatus === "Verified"
+    );
+    const nextStage =
+      nextAadhaar && nextAgreement && (identityVerified || stu.stage === "Active Resident")
+        ? "Active Resident"
+        : stu.stage === "Active Resident" && docs.some((d) => d.verificationStatus === "Rejected")
+        ? "Pending Documents"
+        : stu.stage;
+    if (
+      nextAadhaar !== stu.aadhaarUploaded ||
+      nextAgreement !== stu.agreementUploaded ||
+      nextStage !== stu.stage
+    ) {
+      studentService.updateStudent(
+        {
+          ...stu,
+          aadhaarUploaded: nextAadhaar,
+          agreementUploaded: nextAgreement,
+          stage: nextStage,
+        },
+        undefined,
+        { skipAudit: true }
+      );
+    }
+  },
+
+  verifyDocument: async (
+    docId: string,
+    status: "Verified" | "Rejected",
+    notes?: string,
+    user?: string,
+    actorRole?: UserRole | string
+  ): Promise<void> => {
+    if (actorRole) {
+      const canon = normalizeCanonicalRole(actorRole);
+      if (!["org_owner", "org_admin", "super_admin"].includes(canon)) {
+        throw new Error("Permission denied: only hostel Owner or Org Admin can verify or reject documents.");
+      }
+    }
+    if (status === "Rejected" && (!notes || notes.trim().length < 3)) {
+      throw new Error("Please enter a clear rejection reason (minimum 3 characters).");
+    }
+
     const docs = documentService.getDocuments();
-    const idx = docs.findIndex(d => d.id === docId);
+    const idx = docs.findIndex((d) => d.id === docId);
     if (idx === -1) throw new Error("Document not found.");
+
+    const now = new Date().toISOString();
+    const actor = user || "Owner";
+    const cleanNotes = notes?.trim();
 
     docs[idx] = {
       ...docs[idx],
       verificationStatus: status,
-      notes: notes || docs[idx].notes
+      verifiedBy: actor,
+      verifiedAt: now,
+      ...(status === "Rejected" ? { rejectionReason: cleanNotes } : { rejectionReason: undefined }),
+      notes: cleanNotes || docs[idx].notes,
     };
 
     documentService.saveDocuments(docs);
     await cloudSyncService.persistDoc("documents", docs[idx].id, { ...docs[idx] });
+    if (docs[idx].entityType === "Student" && docs[idx].entityId) {
+      documentService.syncStudentKycChecklist(docs[idx].entityId);
+    }
     auditService.recordAudit({
       action: "DocumentVerified",
       module: "documents",
       entityId: docId,
-      summary: `Document '${docs[idx].name}' marked ${status}.`,
-      actorName: user || "Owner",
+      summary: `Document '${docs[idx].name}' marked ${status}${status === "Rejected" && cleanNotes ? ` (${cleanNotes})` : ""}.`,
+      actorName: actor,
     });
 
     // Publish event
     await eventBus.publish({
       eventType: "DocumentVerified",
-      user: user || "System Validator",
+      user: actor,
       module: "documents",
       entityId: docId,
       payloadSummary: `Document Verification update: '${docs[idx].name}' marked as ${status}`,
-      payload: { docId, status, notes }
+      payload: { docId, status, notes: cleanNotes },
     });
   },
 
