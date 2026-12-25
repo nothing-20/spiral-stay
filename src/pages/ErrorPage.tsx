@@ -77,7 +77,7 @@ export const ErrorBoundaryFallback: React.FC<{ error: Error; resetErrorBoundary:
           </p>
         </div>
         <p className="text-xs text-muted-foreground leading-relaxed">
-          The HostelOS property core engine encountered an unexpected error. You can try resetting the operational state.
+          Spiral Stay encountered an unexpected error. You can try resetting the screen state.
         </p>
         <div className="flex items-center justify-center space-x-3">
           <Button size="sm" variant="outline" onClick={() => (window.location.href = "/")}>

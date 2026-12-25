@@ -616,7 +616,7 @@ export const AdmissionWizard: React.FC = () => {
 
                   <div className="grid grid-cols-2 gap-4">
                     <div className="space-y-1.5 col-span-2 sm:col-span-1">
-                      <Label htmlFor="id-name">Student Full Name</Label>
+                      <Label htmlFor="id-name">Resident Full Name</Label>
                       <Input id="id-name" placeholder="Ramesh Kumar" value={studentName} onChange={(e) => setStudentName(e.target.value)} />
                     </div>
 
@@ -1030,7 +1030,7 @@ export const AdmissionWizard: React.FC = () => {
                     <Label>Agreement Content Preview</Label>
                     <div className="border rounded-xl p-4 h-36 overflow-y-auto text-[10px] font-normal leading-relaxed bg-neutral-50/20 font-mono whitespace-pre-line border-border/80">
                       {`HOSTEL ADMISSION CONTRACT AGREEMENT
-                      This contract is executed between HostelOS Residency Management and Resident occupant ${studentName || "[Student Name]"} on ${new Date().toLocaleDateString()}.
+                      This contract is executed between Spiral Stay Residency Management and Resident occupant ${studentName || "[Resident Name]"} on ${new Date().toLocaleDateString()}.
                       
                       1. ACCOMMODATION DETAIL:
                       The occupant is assigned bed space linked to Bed ID ${selectedBed || "[Bed]"} in Room ${selectedRoom ? rooms.find(r => r.id === selectedRoom)?.roomNumber : "[Room Number]"}.
@@ -1045,7 +1045,7 @@ export const AdmissionWizard: React.FC = () => {
 
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                     <div className="space-y-1.5">
-                      <Label htmlFor="agr-sig">Type Student Name to sign</Label>
+                      <Label htmlFor="agr-sig">Type Resident Name to sign</Label>
                       <Input id="agr-sig" placeholder="e.g. Ramesh Kumar" value={typedSignature} onChange={(e) => setTypedSignature(e.target.value)} />
                     </div>
 
@@ -1092,7 +1092,7 @@ export const AdmissionWizard: React.FC = () => {
                   {/* thermal style preview */}
                   <div className="border border-border/80 rounded-xl p-4 bg-white dark:bg-neutral-900 font-mono text-[11px] leading-relaxed shadow-sm max-w-sm mx-auto">
                     <div className="text-center border-b pb-2 mb-2">
-                      <h4 className="font-bold text-xs uppercase">HostelOS Receipt</h4>
+                      <h4 className="font-bold text-xs uppercase">Spiral Stay Receipt</h4>
                       <span>Admission Deposit Invoice</span>
                     </div>
                     <div className="space-y-0.5">

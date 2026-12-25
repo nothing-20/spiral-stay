@@ -29,7 +29,7 @@ import {
 
 export interface UniversalSearchItem {
   id: string;
-  category: "Actions" | "Students" | "Accommodation" | "Billing" | "Inventory" | "Compliance Vault" | "Timeline Logs" | "Recents";
+  category: "Actions" | "Residents" | "Accommodation" | "Billing" | "Inventory" | "Compliance Vault" | "Timeline Logs" | "Recents";
   title: string;
   subtitle?: string;
   icon: LucideIcon;
@@ -184,19 +184,19 @@ export const CommandPalette: React.FC = () => {
     ];
     index.push(...systemActions);
 
-    // --- 2. INDEX RESIDENT STUDENTS ---
+    // --- 2. INDEX RESIDENTS ---
     const students = studentService.getStudents();
     students.forEach((s) => {
       index.push({
         id: `idx-std-${s.id}`,
-        category: "Students",
+        category: "Residents",
         title: s.name,
         subtitle: `Phone: ${s.phone} • Plan: ${s.rentPlanId}`,
         icon: User,
         status: s.status,
         action: () => navigate("/dashboard/owner/residents"),
         previewData: {
-          type: "Student Profile",
+          type: "Resident Profile",
           name: s.name,
           email: s.email,
           phone: s.phone,

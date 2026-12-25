@@ -411,10 +411,10 @@ export const Register: React.FC = () => {
     <Card className="border-border/60 shadow-premium">
       <CardHeader className="space-y-1">
         <CardTitle className="text-2xl font-display font-semibold tracking-tight text-center">
-          Property Onboarding
+          Create Workspace
         </CardTitle>
         <CardDescription className="text-center text-muted-foreground">
-          Deploy HostelOS core system for your Hostel/PG
+          Set up your Spiral Stay hostel or PG account
         </CardDescription>
       </CardHeader>
       <CardContent>
@@ -427,7 +427,7 @@ export const Register: React.FC = () => {
 
         <form onSubmit={handleSubmit(onSubmit)} className="space-y-4">
           <div className="space-y-1.5">
-            <Label>Operator Scope</Label>
+            <Label>Account Type</Label>
             <div className="grid grid-cols-2 gap-2">
               <button
                 type="button"
@@ -451,7 +451,7 @@ export const Register: React.FC = () => {
                 )}
                 onClick={() => setValue("role", "operations")}
               >
-                Join via Invite (Staff / Tenant)
+                Join with Invite (Staff / Resident)
               </button>
             </div>
           </div>
@@ -587,7 +587,7 @@ export const Register: React.FC = () => {
           </div>
 
           <Button type="submit" className="w-full mt-2" isLoading={loading}>
-            Provision New Core
+            Create Hostel Workspace
           </Button>
         </form>
 

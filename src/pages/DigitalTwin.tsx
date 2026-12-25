@@ -142,11 +142,11 @@ export const DigitalTwin: React.FC = () => {
       <div className="flex flex-col md:flex-row md:items-center md:justify-between space-y-4 md:space-y-0">
         <div>
           <h1 className="font-display font-bold text-3xl tracking-tight leading-none text-neutral-900 dark:text-white flex items-center space-x-2">
-            <span>Visual Property Digital Twin</span>
+            <span>Floorplan Blueprint</span>
             <Sparkles className="h-5.5 w-5.5 text-primary" />
           </h1>
           <p className="text-sm text-muted-foreground mt-2">
-            Interactive visual stacked blueprint map of physical rooms layouts, live occupancy status, and assets warnings.
+            Interactive visual floor map of rooms, live bed occupancy, and maintenance alerts.
           </p>
         </div>
 
