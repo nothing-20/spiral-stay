@@ -1,9 +1,11 @@
-import React, { useEffect, useState } from "react";
-import { useSearchParams } from "react-router-dom";
+import { useEffect, useMemo, useState } from "react";
+import { useNavigate, useSearchParams } from "react-router-dom";
 import { staffService } from "../services/staffService";
 import { studentService } from "../services/studentService";
-import { opsTaskService, OpsTaskItem, OpsTaskStatus } from "../services/opsTaskService";
+import { opsTaskService, OpsTaskItem } from "../services/opsTaskService";
 import { auditService, AuditLogEntry } from "../services/auditService";
+import { CanonicalTasksView } from "../components/staff/CanonicalTasksView";
+import { ROLE_LABELS } from "../types/user";
 import {
   AttendanceStatus,
   StaffAttendanceRecord,
@@ -34,6 +36,8 @@ import {
   Trash2,
   Edit3,
   Clock,
+  Search,
+  UserPlus,
 } from "lucide-react";
 import { StaffInvite, StaffProfileRecord, UserProfile } from "../types/user";
 
@@ -42,25 +46,51 @@ export interface StaffConsoleProps {
 }
 
 export const StaffConsole: React.FC<StaffConsoleProps> = ({ defaultTab }) => {
-  const [searchParams] = useSearchParams();
+  const [searchParams, setSearchParams] = useSearchParams();
+  const navigate = useNavigate();
   const { user, updateUser } = useAuth();
   const { hasPermission } = usePermission();
   const toast = useToast();
   const dialog = useDialog();
 
   const isOwner = hasPermission("manage:system");
+  const canViewPayroll = hasPermission("manage:finance");
   const hostelId = user?.hostelId || cloudSyncService.getActiveHostelId() || "mock-hostel-1";
   const actorName = user?.displayName || user?.email || "Operator";
 
   const urlTab = searchParams.get("tab") as StaffConsoleProps["defaultTab"] | null;
-  const validStaffTabs = ["roster", "attendance", "payroll", "tasks", "invites", "activity"];
-  const initialTab =
-    defaultTab || (urlTab && validStaffTabs.includes(urlTab) ? urlTab : "roster");
+  type StaffConsoleTab = "roster" | "attendance" | "payroll" | "tasks" | "invites" | "activity";
+  const sanitizeTab = (candidate?: string | null): StaffConsoleTab => {
+    const validStaffTabs: StaffConsoleTab[] = ["roster", "attendance", "payroll", "tasks", "invites", "activity"];
+    const picked =
+      candidate && (validStaffTabs as string[]).includes(candidate)
+        ? (candidate as StaffConsoleTab)
+        : "roster";
+    if ((picked === "invites" || picked === "activity") && !isOwner) return "roster";
+    if (picked === "payroll" && !canViewPayroll) return "roster";
+    return picked;
+  };
 
-  const [activeTab, setActiveTab] = useState<"roster" | "attendance" | "payroll" | "tasks" | "invites" | "activity">(
-    initialTab
+  const [fallbackTab, setFallbackTab] = useState<StaffConsoleTab>(() =>
+    sanitizeTab(urlTab || defaultTab || "roster")
   );
+  const activeTab: StaffConsoleTab = urlTab
+    ? sanitizeTab(urlTab)
+    : sanitizeTab(fallbackTab || defaultTab || "roster");
+
+  const selectTab = (nextTab: StaffConsoleTab) => {
+    const safe = sanitizeTab(nextTab);
+    setFallbackTab(safe);
+    if (urlTab) {
+      const nextParams = new URLSearchParams(searchParams);
+      nextParams.set("tab", safe);
+      setSearchParams(nextParams, { replace: true });
+    }
+  };
+
   const [profiles, setProfiles] = useState<StaffProfileRecord[]>(() => staffService.getStaffProfiles());
+  const [rosterSearch, setRosterSearch] = useState("");
+  const [rosterStatusFilter, setRosterStatusFilter] = useState<"all" | "active" | "disabled">("all");
   const [attendanceList, setAttendanceList] = useState<StaffAttendanceRecord[]>(() => staffService.getAttendance());
   const [attDate, setAttDate] = useState(() => new Date().toISOString().split("T")[0]);
   const [leaves, setLeaves] = useState<StaffLeaveRequest[]>(() => staffService.getLeaves());
@@ -72,22 +102,48 @@ export const StaffConsole: React.FC<StaffConsoleProps> = ({ defaultTab }) => {
   const [salHra, setSalHra] = useState<number>(2000);
   const [salDed, setSalDed] = useState<number>(0);
   const [tasks, setTasks] = useState<OpsTaskItem[]>(() => opsTaskService.getTasks());
-  const [taskTitle, setTaskTitle] = useState("");
-  const [taskAssignee, setTaskAssignee] = useState("");
-  const [taskPriority, setTaskPriority] = useState<"High" | "Medium" | "Low">("Medium");
-  const [taskDue, setTaskDue] = useState(() => new Date().toISOString().split("T")[0]);
   const [leaveStaffId, setLeaveStaffId] = useState("");
   const [leaveFrom, setLeaveFrom] = useState(() => new Date().toISOString().split("T")[0]);
   const [leaveTo, setLeaveTo] = useState(() => new Date().toISOString().split("T")[0]);
   const [leaveDays, setLeaveDays] = useState(1);
   const [leaveReason, setLeaveReason] = useState("");
   const [invites, setInvites] = useState<StaffInvite[]>([]);
+  const [inviteStatusFilter, setInviteStatusFilter] = useState<"all" | "active" | "redeemed" | "revoked">("all");
   const [accounts, setAccounts] = useState<UserProfile[]>([]);
   const [auditLogs, setAuditLogs] = useState<AuditLogEntry[]>(() => auditService.getAuditLogs());
   const [inviteEmail, setInviteEmail] = useState("");
   const [inviteRole, setInviteRole] = useState<StaffInvite["role"]>("receptionist");
   const [inviteStudentId, setInviteStudentId] = useState("");
   const [busy, setBusy] = useState(false);
+
+  const filteredProfiles = useMemo(() => {
+    const q = rosterSearch.trim().toLowerCase();
+    return profiles.filter((p) => {
+      if (rosterStatusFilter !== "all" && p.status !== rosterStatusFilter) return false;
+      if (!q) return true;
+      return (
+        p.displayName.toLowerCase().includes(q) ||
+        p.jobTitle.toLowerCase().includes(q) ||
+        p.email.toLowerCase().includes(q) ||
+        (p.phone || "").toLowerCase().includes(q)
+      );
+    });
+  }, [profiles, rosterSearch, rosterStatusFilter]);
+
+  const filteredInvites = useMemo(() => {
+    if (inviteStatusFilter === "all") return invites;
+    return invites.filter((inv) => inv.status === inviteStatusFilter);
+  }, [invites, inviteStatusFilter]);
+
+  const pendingInviteCount = useMemo(
+    () => invites.filter((i) => i.status === "active").length,
+    [invites]
+  );
+
+  const findLinkedAccount = (p: StaffProfileRecord): UserProfile | undefined =>
+    accounts.find(
+      (a) => (p.uid && a.uid === p.uid) || (p.email && a.email.toLowerCase() === p.email.toLowerCase())
+    );
 
   // Add/Edit staff roster sheet
   const [isFormOpen, setIsFormOpen] = useState(false);
@@ -251,113 +307,200 @@ export const StaffConsole: React.FC<StaffConsoleProps> = ({ defaultTab }) => {
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
         <div>
           <h1 className="text-xl sm:text-2xl font-display font-bold text-foreground">
-            Staff & Shift Operations
+            {activeTab === "tasks" ? "Tasks & Operational Audits" : "Staff & Team"}
           </h1>
           <p className="text-xs text-muted-foreground">
-            Staff roster profiles, shift coverage, multi-device invites & operator accountability
+            {activeTab === "tasks"
+              ? "Personal assignments, property checklists, priorities & completion evidence"
+              : "Active roster, operator login invitations, attendance, leave & payroll"}
           </p>
         </div>
 
         <HasPermission permission="manage:system">
-          <Button
-            size="sm"
-            onClick={openAddForm}
-            className="rounded-full text-xs font-bold space-x-1.5 shadow-md h-10 px-4 self-start sm:self-auto"
-          >
-            <Plus className="h-4 w-4" />
-            <span>Add Staff Profile</span>
-          </Button>
+          <div className="flex flex-wrap items-center gap-2 self-start sm:self-auto">
+            {activeTab === "roster" && (
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={() => selectTab("invites")}
+                className="rounded-full text-xs font-semibold h-9 px-3.5"
+              >
+                <UserPlus className="h-3.5 w-3.5 mr-1.5" />
+                <span>Invite Staff ({pendingInviteCount} open)</span>
+              </Button>
+            )}
+            <Button
+              size="sm"
+              onClick={openAddForm}
+              className="rounded-full text-xs font-bold space-x-1.5 shadow-md h-9 px-4"
+            >
+              <Plus className="h-4 w-4" />
+              <span>Add Staff Profile</span>
+            </Button>
+          </div>
         </HasPermission>
       </div>
 
-      {/* Tabs */}
-      <div className="flex items-center space-x-1 bg-neutral-200/60 dark:bg-neutral-800/60 p-1 rounded-xl overflow-x-auto">
+      {/* Canonical Staff & Team Tabs */}
+      <div
+        role="tablist"
+        aria-label="Staff and team sections"
+        className="flex items-center space-x-1 bg-neutral-200/60 dark:bg-neutral-800/60 p-1 rounded-xl overflow-x-auto"
+      >
         <button
-          onClick={() => setActiveTab("roster")}
-          className={`flex-1 py-2 px-2 text-xs font-bold rounded-lg transition-all whitespace-nowrap ${
+          role="tab"
+          aria-selected={activeTab === "roster"}
+          onClick={() => selectTab("roster")}
+          className={`flex-1 py-2 px-2.5 text-xs font-bold rounded-lg transition-all whitespace-nowrap cursor-pointer ${
             activeTab === "roster" ? "bg-card text-foreground shadow-sm" : "text-muted-foreground"
           }`}
         >
-          Roster ({profiles.length})
+          Active Staff ({profiles.length})
         </button>
-        <button
-          onClick={() => setActiveTab("attendance")}
-          className={`flex-1 py-2 px-2 text-xs font-bold rounded-lg transition-all whitespace-nowrap ${
-            activeTab === "attendance" ? "bg-card text-foreground shadow-sm" : "text-muted-foreground"
-          }`}
-        >
-          Attendance & Leaves
-        </button>
-        {hasPermission("manage:finance") && (
+        {isOwner && (
           <button
-            onClick={() => setActiveTab("payroll")}
-            className={`flex-1 py-2 px-2 text-xs font-bold rounded-lg transition-all whitespace-nowrap ${
-              activeTab === "payroll" ? "bg-card text-foreground shadow-sm" : "text-muted-foreground"
+            role="tab"
+            aria-selected={activeTab === "invites"}
+            onClick={() => selectTab("invites")}
+            className={`flex-1 py-2 px-2.5 text-xs font-bold rounded-lg transition-all whitespace-nowrap cursor-pointer ${
+              activeTab === "invites" ? "bg-card text-foreground shadow-sm" : "text-muted-foreground"
             }`}
           >
-            Payroll & Salaries
+            Invitations &amp; Access ({pendingInviteCount} active)
           </button>
         )}
         <button
-          onClick={() => setActiveTab("tasks")}
-          className={`flex-1 py-2 px-2 text-xs font-bold rounded-lg transition-all whitespace-nowrap ${
+          role="tab"
+          aria-selected={activeTab === "attendance"}
+          onClick={() => selectTab("attendance")}
+          className={`flex-1 py-2 px-2.5 text-xs font-bold rounded-lg transition-all whitespace-nowrap cursor-pointer ${
+            activeTab === "attendance" ? "bg-card text-foreground shadow-sm" : "text-muted-foreground"
+          }`}
+        >
+          Attendance &amp; Leaves
+        </button>
+        {canViewPayroll && (
+          <button
+            role="tab"
+            aria-selected={activeTab === "payroll"}
+            onClick={() => selectTab("payroll")}
+            className={`flex-1 py-2 px-2.5 text-xs font-bold rounded-lg transition-all whitespace-nowrap cursor-pointer ${
+              activeTab === "payroll" ? "bg-card text-foreground shadow-sm" : "text-muted-foreground"
+            }`}
+          >
+            Payroll &amp; Salaries
+          </button>
+        )}
+        <button
+          role="tab"
+          aria-selected={activeTab === "tasks"}
+          onClick={() => selectTab("tasks")}
+          className={`flex-1 py-2 px-2.5 text-xs font-bold rounded-lg transition-all whitespace-nowrap cursor-pointer ${
             activeTab === "tasks" ? "bg-card text-foreground shadow-sm" : "text-muted-foreground"
           }`}
         >
           Tasks ({tasks.length})
         </button>
         {isOwner && (
-          <>
-            <button
-              onClick={() => setActiveTab("invites")}
-              className={`flex-1 py-2 px-2 text-xs font-bold rounded-lg transition-all whitespace-nowrap ${
-                activeTab === "invites" ? "bg-card text-foreground shadow-sm" : "text-muted-foreground"
-              }`}
-            >
-              Access & Invites ({accounts.length})
-            </button>
-            <button
-              onClick={() => setActiveTab("activity")}
-              className={`flex-1 py-2 px-2 text-xs font-bold rounded-lg transition-all whitespace-nowrap ${
-                activeTab === "activity" ? "bg-card text-foreground shadow-sm" : "text-muted-foreground"
-              }`}
-            >
-              Activity ({auditLogs.length})
-            </button>
-          </>
+          <button
+            role="tab"
+            aria-selected={activeTab === "activity"}
+            onClick={() => selectTab("activity")}
+            className={`flex-1 py-2 px-2.5 text-xs font-bold rounded-lg transition-all whitespace-nowrap cursor-pointer ${
+              activeTab === "activity" ? "bg-card text-foreground shadow-sm" : "text-muted-foreground"
+            }`}
+          >
+            Activity ({auditLogs.length})
+          </button>
         )}
       </div>
 
       {/* TAB 1: ROSTER PROFILES */}
       {activeTab === "roster" && (
-        <>
+        <div className="space-y-3">
+          <div className="flex flex-col sm:flex-row gap-2">
+            <div className="relative flex-1">
+              <Search className="h-3.5 w-3.5 text-muted-foreground absolute left-3 top-2.5" />
+              <Input
+                placeholder="Search team by name, designation, email or phone..."
+                value={rosterSearch}
+                onChange={(e) => setRosterSearch(e.target.value)}
+                className="pl-8 h-9 text-xs"
+              />
+            </div>
+            <div className="inline-flex rounded-xl bg-muted/60 p-1 text-xs shrink-0 self-start">
+              {(["all", "active", "disabled"] as const).map((status) => (
+                <button
+                  key={status}
+                  type="button"
+                  onClick={() => setRosterStatusFilter(status)}
+                  className={`px-2.5 py-1 rounded-lg font-semibold capitalize cursor-pointer ${
+                    rosterStatusFilter === status
+                      ? "bg-card text-foreground shadow-xs"
+                      : "text-muted-foreground"
+                  }`}
+                >
+                  {status}
+                </button>
+              ))}
+            </div>
+          </div>
+
           <div className="md:hidden space-y-2.5">
-            {profiles.length === 0 ? (
-              <EmptyState title="No Staff Profiles" description="Add receptionists, wardens, cooks & guards." />
+            {filteredProfiles.length === 0 ? (
+              <EmptyState title="No Matching Staff" description="Adjust filters or add receptionists, wardens, cooks & guards." />
             ) : (
-              profiles.map((p) => (
+              filteredProfiles.map((p) => {
+                const linkedAccount = findLinkedAccount(p);
+                return (
                 <div key={p.id} className="p-3.5 rounded-2xl bg-card border border-border/70 shadow-sm space-y-2">
-                  <div className="flex items-start justify-between">
-                    <div>
-                      <h3 className="font-bold text-sm text-foreground">{p.displayName}</h3>
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <h3 className="font-bold text-sm text-foreground truncate">{p.displayName}</h3>
                       <span className="text-[11px] font-semibold text-primary block">{p.jobTitle}</span>
                       <span className="text-[11px] text-muted-foreground flex items-center gap-1 mt-0.5">
-                        <Clock className="h-3 w-3" /> {p.shift}
+                        <Clock className="h-3 w-3 shrink-0" /> {p.shift}
                       </span>
                     </div>
-                    <span
-                      className={`px-2 py-0.5 rounded-full text-[10px] font-bold uppercase ${
-                        p.status === "disabled"
-                          ? "bg-rose-500/10 text-rose-600"
-                          : "bg-emerald-500/10 text-emerald-600"
-                      }`}
-                    >
-                      {p.status}
-                    </span>
+                    <div className="flex flex-col items-end gap-1 shrink-0">
+                      <span
+                        className={`px-2 py-0.5 rounded-full text-[10px] font-bold uppercase ${
+                          p.status === "disabled"
+                            ? "bg-rose-500/10 text-rose-600"
+                            : "bg-emerald-500/10 text-emerald-600"
+                        }`}
+                      >
+                        {p.status}
+                      </span>
+                      {isOwner && (
+                        <span
+                          className={`px-2 py-0.5 rounded-full text-[9px] font-semibold border ${
+                            linkedAccount
+                              ? "bg-primary/10 text-primary border-primary/20"
+                              : "bg-muted text-muted-foreground border-border"
+                          }`}
+                        >
+                          {linkedAccount ? `Login: ${ROLE_LABELS[linkedAccount.role] || linkedAccount.role}` : "No App Login"}
+                        </span>
+                      )}
+                    </div>
                   </div>
                   <div className="flex items-center justify-between pt-2 border-t border-border/40 text-xs">
                     <span className="text-[11px] text-muted-foreground">Joined: {p.joinedAt}</span>
                     <div className="flex items-center gap-1.5">
+                      {isOwner && !linkedAccount && (
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          className="h-8 text-[11px] px-2.5"
+                          onClick={() => {
+                            setInviteEmail(p.email || "");
+                            selectTab("invites");
+                          }}
+                        >
+                          Invite Login
+                        </Button>
+                      )}
                       {p.phone && (
                         <a
                           href={`tel:${p.phone}`}
@@ -375,20 +518,21 @@ export const StaffConsole: React.FC<StaffConsoleProps> = ({ defaultTab }) => {
                     </div>
                   </div>
                 </div>
-              ))
+                );
+              })
             )}
           </div>
 
           <div className="hidden md:block">
             <Card className="border-border/60 p-0 overflow-hidden shadow-sm">
-              {profiles.length === 0 ? (
-                <EmptyState title="No Staff Profiles" description="Add team profiles to track shifts and contacts." />
+              {filteredProfiles.length === 0 ? (
+                <EmptyState title="No Matching Staff" description="Add team profiles or adjust filters to view shift contacts." />
               ) : (
                 <Table>
                   <TableHeader>
                     <TableRow>
                       <TableHead>Staff Member</TableHead>
-                      <TableHead>Job Role</TableHead>
+                      <TableHead>Job Role &amp; Access</TableHead>
                       <TableHead>Shift Schedule</TableHead>
                       <TableHead>Contact</TableHead>
                       <TableHead>Joined</TableHead>
@@ -397,13 +541,28 @@ export const StaffConsole: React.FC<StaffConsoleProps> = ({ defaultTab }) => {
                     </TableRow>
                   </TableHeader>
                   <TableBody>
-                    {profiles.map((p) => (
+                    {filteredProfiles.map((p) => {
+                      const linkedAccount = findLinkedAccount(p);
+                      return (
                       <TableRow key={p.id}>
                         <TableCell>
                           <div className="font-semibold text-foreground">{p.displayName}</div>
                           <div className="text-[11px] text-muted-foreground">{p.email || "No email"}</div>
                         </TableCell>
-                        <TableCell className="text-xs font-medium">{p.jobTitle}</TableCell>
+                        <TableCell className="text-xs font-medium">
+                          <div>{p.jobTitle}</div>
+                          {isOwner && (
+                            <span
+                              className={`inline-block mt-0.5 px-1.5 py-0.5 rounded text-[10px] font-semibold border ${
+                                linkedAccount
+                                  ? "bg-primary/10 text-primary border-primary/20"
+                                  : "bg-muted text-muted-foreground border-border"
+                              }`}
+                            >
+                              {linkedAccount ? `Login: ${ROLE_LABELS[linkedAccount.role] || linkedAccount.role}` : "Roster Only"}
+                            </span>
+                          )}
+                        </TableCell>
                         <TableCell className="text-xs text-muted-foreground">{p.shift}</TableCell>
                         <TableCell className="text-xs font-mono">{p.phone || "-"}</TableCell>
                         <TableCell className="text-xs font-mono">{p.joinedAt}</TableCell>
@@ -420,6 +579,19 @@ export const StaffConsole: React.FC<StaffConsoleProps> = ({ defaultTab }) => {
                         </TableCell>
                         <TableCell className="text-right">
                           <div className="flex justify-end gap-1">
+                            {isOwner && !linkedAccount && (
+                              <Button
+                                size="sm"
+                                variant="outline"
+                                className="h-8 text-[11px] px-2"
+                                onClick={() => {
+                                  setInviteEmail(p.email || "");
+                                  selectTab("invites");
+                                }}
+                              >
+                                Invite Login
+                              </Button>
+                            )}
                             {(isOwner || (p.uid && p.uid === user?.uid)) && (
                               <Button size="icon" variant="ghost" className="h-8 w-8" onClick={() => openEditForm(p)}>
                                 <Edit3 className="h-3.5 w-3.5" />
@@ -438,13 +610,14 @@ export const StaffConsole: React.FC<StaffConsoleProps> = ({ defaultTab }) => {
                           </div>
                         </TableCell>
                       </TableRow>
-                    ))}
+                      );
+                    })}
                   </TableBody>
                 </Table>
               )}
             </Card>
           </div>
-        </>
+        </div>
       )}
 
       {/* TAB 2: INVITES & LIVE OPERATOR ACCOUNTS (OWNER ONLY) */}
@@ -527,24 +700,55 @@ export const StaffConsole: React.FC<StaffConsoleProps> = ({ defaultTab }) => {
 
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
             <Card className="p-4 border-border/60 space-y-2.5">
-              <h3 className="text-xs font-bold uppercase tracking-wider text-muted-foreground">
-                Invite Codes ({invites.length})
-              </h3>
-              {invites.length === 0 ? (
-                <p className="text-xs text-muted-foreground">No staff invites created yet.</p>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h3 className="text-xs font-bold uppercase tracking-wider text-muted-foreground">
+                  Invite Codes ({filteredInvites.length})
+                </h3>
+                <div className="inline-flex rounded-lg bg-muted/60 p-0.5 text-[10px]">
+                  {(["all", "active", "redeemed", "revoked"] as const).map((st) => (
+                    <button
+                      key={st}
+                      type="button"
+                      onClick={() => setInviteStatusFilter(st)}
+                      className={`px-2 py-0.5 rounded-md font-semibold capitalize cursor-pointer ${
+                        inviteStatusFilter === st
+                          ? "bg-card text-foreground shadow-xs"
+                          : "text-muted-foreground"
+                      }`}
+                    >
+                      {st === "active" ? "Pending" : st}
+                    </button>
+                  ))}
+                </div>
+              </div>
+              {filteredInvites.length === 0 ? (
+                <p className="text-xs text-muted-foreground">No invitations match this filter.</p>
               ) : (
-                invites.map((inv) => (
+                filteredInvites.map((inv) => (
                   <div
                     key={inv.id}
-                    className="flex items-center justify-between p-2.5 rounded-xl bg-secondary/40 border border-border/40 text-xs"
+                    className="flex flex-wrap items-center justify-between gap-2 p-2.5 rounded-xl bg-secondary/40 border border-border/40 text-xs"
                   >
-                    <div>
-                      <span className="font-mono font-bold text-primary block">{inv.id}</span>
-                      <span className="text-[11px] text-muted-foreground">
-                        {inv.email || "Any valid staff email"} · {inv.status}
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-1.5 flex-wrap">
+                        <span className="font-mono font-bold text-primary">{inv.id}</span>
+                        <span
+                          className={`px-1.5 py-0.5 rounded-full text-[9px] font-bold uppercase ${
+                            inv.status === "active"
+                              ? "bg-emerald-500/15 text-emerald-700"
+                              : inv.status === "redeemed"
+                              ? "bg-blue-500/15 text-blue-700"
+                              : "bg-rose-500/15 text-rose-700"
+                          }`}
+                        >
+                          {inv.status === "active" ? "Pending Acceptance" : inv.status}
+                        </span>
+                      </div>
+                      <span className="text-[11px] text-muted-foreground block truncate">
+                        {inv.email || "Any valid staff email"} · {ROLE_LABELS[inv.role] || inv.role}
                       </span>
                     </div>
-                    <div className="flex items-center gap-1">
+                    <div className="flex items-center gap-1 shrink-0">
                       <Button
                         size="sm"
                         variant="ghost"
@@ -579,9 +783,19 @@ export const StaffConsole: React.FC<StaffConsoleProps> = ({ defaultTab }) => {
             </Card>
 
             <Card className="p-4 border-border/60 space-y-2.5">
-              <h3 className="text-xs font-bold uppercase tracking-wider text-muted-foreground">
-                Cloud Operator Accounts ({accounts.length})
-              </h3>
+              <div className="flex items-center justify-between gap-2">
+                <h3 className="text-xs font-bold uppercase tracking-wider text-muted-foreground">
+                  Team Login Accounts &amp; Roles ({accounts.length})
+                </h3>
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  className="h-7 text-[11px] text-primary"
+                  onClick={() => navigate("/dashboard/settings?tab=staff&tier=advanced")}
+                >
+                  Role Permissions Matrix →
+                </Button>
+              </div>
               {accounts.length === 0 ? (
                 <p className="text-xs text-muted-foreground">No synced user accounts found.</p>
               ) : (
@@ -590,17 +804,17 @@ export const StaffConsole: React.FC<StaffConsoleProps> = ({ defaultTab }) => {
                     key={acc.uid}
                     className="flex items-center justify-between p-2.5 rounded-xl bg-secondary/40 border border-border/40 text-xs"
                   >
-                    <div>
-                      <span className="font-semibold block">{acc.displayName || acc.email}</span>
-                      <span className="text-[11px] text-muted-foreground">
-                        {acc.email} · {acc.role} · {acc.status || "active"}
+                    <div className="min-w-0">
+                      <span className="font-semibold block truncate">{acc.displayName || acc.email}</span>
+                      <span className="text-[11px] text-muted-foreground block truncate">
+                        {acc.email} · {ROLE_LABELS[acc.role] || acc.role} · {acc.status || "active"}
                       </span>
                     </div>
                     {acc.uid !== user?.uid && (
                       <Button
                         size="sm"
                         variant="outline"
-                        className="h-7 text-xs"
+                        className="h-7 text-xs shrink-0"
                         onClick={() => void handleToggleAccountStatus(acc)}
                       >
                         {acc.status === "disabled" ? "Enable" : "Disable"}
@@ -848,95 +1062,16 @@ export const StaffConsole: React.FC<StaffConsoleProps> = ({ defaultTab }) => {
         </div>
       )}
 
-      {/* TAB: STAFF TASK MANAGEMENT */}
+      {/* TAB: CANONICAL TASK MANAGEMENT */}
       {activeTab === "tasks" && (
-        <Card className="p-4 space-y-3 border-border/60">
-          <h3 className="text-sm font-bold">Staff Tasks & Completion Evidence</h3>
-          <div className="grid grid-cols-1 sm:grid-cols-5 gap-2 text-xs">
-            <Input
-              placeholder="Task description..."
-              value={taskTitle}
-              onChange={(e) => setTaskTitle(e.target.value)}
-              className="sm:col-span-2 h-9"
-            />
-            <select
-              value={taskAssignee}
-              onChange={(e) => setTaskAssignee(e.target.value)}
-              className="h-9 rounded-lg border border-input bg-background px-2"
-            >
-              <option value="">Assign to Staff...</option>
-              {profiles.map((p) => (
-                <option key={p.id} value={p.id}>{p.displayName}</option>
-              ))}
-            </select>
-            <select
-              value={taskPriority}
-              onChange={(e) => setTaskPriority(e.target.value as "High" | "Medium" | "Low")}
-              className="h-9 rounded-lg border border-input bg-background px-2"
-            >
-              <option value="High">High</option>
-              <option value="Medium">Medium</option>
-              <option value="Low">Low</option>
-            </select>
-            <div className="flex gap-1.5">
-              <Input type="date" value={taskDue} onChange={(e) => setTaskDue(e.target.value)} className="h-9 text-xs" />
-              <Button
-                size="sm"
-                className="h-9 shrink-0"
-                onClick={() => {
-                  if (!taskTitle.trim()) return;
-                  const assignee = profiles.find((p) => p.id === taskAssignee);
-                  opsTaskService.addTask(
-                    {
-                      title: taskTitle.trim(),
-                      dueDate: taskDue,
-                      priority: taskPriority,
-                      completed: false,
-                      assignedToUid: assignee?.uid,
-                      assignedToName: assignee?.displayName,
-                    },
-                    actorName
-                  );
-                  setTaskTitle("");
-                  toast.success("Task assigned.");
-                  void reloadData();
-                }}
-              >
-                Assign
-              </Button>
-            </div>
-          </div>
-          <div className="space-y-2 pt-1">
-            {tasks.map((t) => (
-              <div key={t.id} className="p-3 rounded-xl border border-border/60 text-xs flex flex-wrap items-center justify-between gap-2">
-                <div>
-                  <div className="font-semibold">{t.title}</div>
-                  <div className="text-[11px] text-muted-foreground">
-                    Priority: {t.priority} · Due: {t.dueDate} {t.assignedToName ? `· Assigned: ${t.assignedToName}` : ""}
-                    {t.completionNotes ? ` · Note: ${t.completionNotes}` : ""}
-                  </div>
-                </div>
-                <select
-                  value={t.status || (t.completed ? "Completed" : "Pending")}
-                  onChange={(e) => {
-                    const nextStatus = e.target.value as OpsTaskStatus;
-                    opsTaskService.updateTaskProgress(t.id, {
-                      status: nextStatus,
-                      completionNotes: nextStatus === "Completed" ? `Completed by ${actorName}` : undefined,
-                      actorName,
-                    });
-                    void reloadData();
-                  }}
-                  className="h-8 rounded-lg border border-input bg-background px-2 text-xs font-medium"
-                >
-                  <option value="Pending">Pending</option>
-                  <option value="In Progress">In Progress</option>
-                  <option value="Completed">Completed</option>
-                </select>
-              </div>
-            ))}
-          </div>
-        </Card>
+        <CanonicalTasksView
+          tasks={tasks}
+          profiles={profiles}
+          hostelId={hostelId}
+          actorName={actorName}
+          user={user}
+          onTasksChanged={reloadData}
+        />
       )}
 
       {/* TAB 3: STAFF ACTIVITY VISIBILITY (OWNER ONLY) */}

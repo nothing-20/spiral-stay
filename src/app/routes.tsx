@@ -176,7 +176,7 @@ export const router = createBrowserRouter([
               },
               {
                 path: "operations/shifts",
-                element: <StaffConsole />,
+                element: <StaffConsole key="staff-attendance" defaultTab="attendance" />,
               },
               {
                 path: "operations/workflows",
