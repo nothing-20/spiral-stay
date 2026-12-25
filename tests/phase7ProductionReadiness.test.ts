@@ -352,8 +352,33 @@ test("Phase 7 — Infrastructure preflight, 18 Cloud Functions & 29 indexes read
   const blockingFails = preflight.items.filter((i) => i.blocking && !i.ok);
   assert.deepEqual(blockingFails, [], `Unexpected blocking preflight failures: ${JSON.stringify(blockingFails)}`);
 
-  const idxCount = (JSON.parse(readFileSync(path.join(rootDir, "firestore.indexes.json"), "utf8")).indexes || []).length;
-  assert.equal(idxCount, 29);
+  const indexDoc = JSON.parse(readFileSync(path.join(rootDir, "firestore.indexes.json"), "utf8")) as {
+    indexes: Array<{
+      collectionGroup: string;
+      queryScope: string;
+      fields: Array<{ fieldPath: string; order: string }>;
+    }>;
+  };
+  assert.equal(indexDoc.indexes.length, 29);
+
+  const seenIndexSigs = new Set<string>();
+  for (const idx of indexDoc.indexes) {
+    assert.ok(idx.collectionGroup.length > 0, "collectionGroup must be non-empty");
+    assert.equal(idx.queryScope, "COLLECTION");
+    assert.ok(Array.isArray(idx.fields) && idx.fields.length >= 2, `Composite index ${idx.collectionGroup} needs >=2 fields`);
+    for (const f of idx.fields) {
+      assert.ok(f.fieldPath.length > 0);
+      assert.ok(f.order === "ASCENDING" || f.order === "DESCENDING", `Invalid order ${f.order} in ${idx.collectionGroup}`);
+    }
+    const sig = `${idx.collectionGroup}:${idx.fields.map((f) => `${f.fieldPath}:${f.order}`).join(",")}`;
+    assert.equal(seenIndexSigs.has(sig), false, `Duplicate composite index: ${sig}`);
+    seenIndexSigs.add(sig);
+  }
+
+  const rulesSrc = readFileSync(path.join(rootDir, "firestore.rules"), "utf8");
+  assert.match(rulesSrc, /match \/platformPlans\/\{planId\}\s*\{\s*allow read: if true;/);
+  assert.match(rulesSrc, /match \/_systemDiagnostics\/\{probeId\}\s*\{\s*allow read, write: if false;/);
+  assert.match(rulesSrc, /match \/platformBackupLogs\/\{backupId\}\s*\{\s*allow read: if isPlatformSuperAdmin\(\);\s*allow write: if false;/);
 
   assert.equal(DEFAULT_PRODUCTION_APP_URL, "https://app.stay.spiralworld.in");
   assert.equal(getPublicAppOrigin("https://app.stay.spiralworld.in/"), "https://app.stay.spiralworld.in");
