@@ -32,7 +32,8 @@ export function resolveServerGatewayCredentials(
     };
   }
   return {
-    mode: process.env.CASHFREE_ENV === "live" ? "live" : mode,
+    // Defense in depth: CASHFREE_ENV=live must never override an explicit sandbox ceiling.
+    mode: mode === "live" && process.env.CASHFREE_ENV === "live" ? "live" : "sandbox",
     keyId: process.env.CASHFREE_APP_ID?.trim() || undefined,
     keySecret: process.env.CASHFREE_SECRET_KEY?.trim() || undefined,
     webhookSecret: process.env.CASHFREE_WEBHOOK_SECRET?.trim() || undefined,
