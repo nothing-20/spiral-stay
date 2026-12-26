@@ -384,12 +384,16 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
           const userDocRef = doc(firestore, 'users', firebaseUser.uid);
           let userDoc = await getDoc(userDocRef);
 
-          // If registration batch is actively committing, wait briefly for users/{uid}
+          // If registration batch is actively committing, wait up to 10s (mobile networks) for users/{uid}
           if (!userDoc.exists() && localStorage.getItem(REGISTRATION_LOCK_KEY) === '1') {
-            for (let attempt = 0; attempt < 8; attempt += 1) {
+            for (let attempt = 0; attempt < 40; attempt += 1) {
               await new Promise((resolve) => setTimeout(resolve, 250));
               userDoc = await getDoc(userDocRef);
               if (userDoc.exists()) break;
+              if (localStorage.getItem(REGISTRATION_LOCK_KEY) !== '1') {
+                userDoc = await getDoc(userDocRef);
+                break;
+              }
             }
           }
 

@@ -70,13 +70,23 @@ service cloud.firestore {
         && currentUser().linkedStudentId == studentId;
     }
 
+    function isInviteNotExpired(data) {
+      return (
+        (!('expiresAtMs' in data) || data.expiresAtMs == null || (data.expiresAtMs is int && request.time.toMillis() < data.expiresAtMs))
+        && (!('expiresAt' in data) || data.expiresAt == null || data.expiresAt == '' || data.expiresAt is string)
+      );
+    }
+
     function validInvite(hostelId, inviteCode) {
       let invitePath = /databases/$(database)/documents/hostels/$(hostelId)/invites/$(inviteCode);
       return exists(invitePath)
         && get(invitePath).data.status == 'active'
+        && isInviteNotExpired(get(invitePath).data)
         && (!('email' in get(invitePath).data)
+            || get(invitePath).data.email == null
             || get(invitePath).data.email == ''
-            || (request.auth.token.email is string
+            || (get(invitePath).data.email is string
+                && request.auth.token.email is string
                 && get(invitePath).data.email.lower() == request.auth.token.email.lower()));
     }
 
@@ -220,6 +230,20 @@ service cloud.firestore {
         && !('aadhaarNumber' in request.resource.data)
         && !('parentPhone' in request.resource.data);
       allow delete: if isSignedIn() && hasProfile() && isOwner(resource.data.hostelId);
+    }
+
+    // Private invitation lookup index (Admin SDK readable only; never exposed to clients)
+    match /inviteDirectory/{inviteCode} {
+      allow read: if false;
+      allow create, update: if isSignedIn()
+        && hasProfile()
+        && request.resource.data.inviteCode == inviteCode
+        && request.resource.data.hostelId is string
+        && isOwner(request.resource.data.hostelId);
+      allow delete: if isSignedIn()
+        && hasProfile()
+        && resource.data.hostelId is string
+        && isOwner(resource.data.hostelId);
     }
 
     // =========================================================
@@ -402,11 +426,20 @@ service cloud.firestore {
             && getAfter(/databases/$(database)/documents/hostels/$(request.resource.data.hostelId)).data.ownerUid == request.auth.uid
           )
           || (
-            request.resource.data.role in ['operations', 'org_admin', 'property_manager', 'accountant', 'receptionist', 'staff', 'tenant']
+            request.resource.data.role in [
+              'operations', 'org_admin', 'property_manager', 'accountant',
+              'receptionist', 'staff', 'tenant', 'kitchen', 'waiter', 'customer'
+            ]
             && 'inviteCode' in request.resource.data
             && request.resource.data.inviteCode is string
             && validInvite(request.resource.data.hostelId, request.resource.data.inviteCode)
             && get(/databases/$(database)/documents/hostels/$(request.resource.data.hostelId)/invites/$(request.resource.data.inviteCode)).data.role == request.resource.data.role
+            && (
+              !('organisationId' in get(/databases/$(database)/documents/hostels/$(request.resource.data.hostelId)/invites/$(request.resource.data.inviteCode)).data)
+              || get(/databases/$(database)/documents/hostels/$(request.resource.data.hostelId)/invites/$(request.resource.data.inviteCode)).data.organisationId == null
+              || get(/databases/$(database)/documents/hostels/$(request.resource.data.hostelId)/invites/$(request.resource.data.inviteCode)).data.organisationId == ''
+              || request.resource.data.get('organisationId', '') == get(/databases/$(database)/documents/hostels/$(request.resource.data.hostelId)/invites/$(request.resource.data.inviteCode)).data.organisationId
+            )
             && request.resource.data.get('linkedStudentId', null)
                == get(/databases/$(database)/documents/hostels/$(request.resource.data.hostelId)/invites/$(request.resource.data.inviteCode)).data.get('linkedStudentId', null)
             && (
@@ -491,9 +524,12 @@ service cloud.firestore {
           isOwner(hostelId)
           || (
             resource.data.status == 'active'
+            && isInviteNotExpired(resource.data)
             && (!('email' in resource.data)
+                || resource.data.email == null
                 || resource.data.email == ''
-                || (request.auth.token.email is string
+                || (resource.data.email is string
+                    && request.auth.token.email is string
                     && resource.data.email.lower() == request.auth.token.email.lower()))
           )
         );
@@ -508,11 +544,14 @@ service cloud.firestore {
           || (
             isSignedIn()
             && resource.data.status == 'active'
+            && isInviteNotExpired(resource.data)
             && request.resource.data.status == 'redeemed'
             && request.resource.data.redeemedByUid == request.auth.uid
             && (!('email' in resource.data)
+                || resource.data.email == null
                 || resource.data.email == ''
-                || (request.auth.token.email is string
+                || (resource.data.email is string
+                    && request.auth.token.email is string
                     && resource.data.email.lower() == request.auth.token.email.lower()))
           );
       }

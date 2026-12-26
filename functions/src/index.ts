@@ -42,6 +42,12 @@ import {
   toggleOrgSubscriptionRenewalServer,
 } from "./services/saasBillingService";
 import {
+  InvitationRedemptionError,
+  redeemInvitationServer,
+  type InviteHostelMatch,
+  type JoinTypeFilter,
+} from "./services/invitationRedemptionService";
+import {
   CASHFREE_WEBHOOK_SECRETS,
   GATEWAY_ORDER_SECRETS,
   RAZORPAY_WEBHOOK_SECRETS,
@@ -939,6 +945,96 @@ export const verifyLatestBackupStatus = onCall(
       requestedAt: latest.requestedAt,
       outputUriPrefix: latest.outputUriPrefix,
     };
+  }
+);
+
+export const redeemInvitation = onCall(
+  { enforceAppCheck: ENFORCE_APP_CHECK },
+  async (request) => {
+    const authUid = request.auth?.uid;
+    let authEmail =
+      typeof request.auth?.token.email === "string"
+        ? request.auth.token.email.trim().toLowerCase()
+        : "";
+    let authName =
+      typeof request.auth?.token.name === "string" ? request.auth.token.name.trim() : "";
+
+    if (authUid && !authEmail) {
+      const authRecord = await adminAuth.getUser(authUid).catch(() => null);
+      authEmail = String(authRecord?.email || "").trim().toLowerCase();
+      if (!authName) authName = String(authRecord?.displayName || "").trim();
+    }
+
+    if (!authUid || !authEmail) {
+      throw new HttpsError(
+        "unauthenticated",
+        "Sign in or create an account with a valid email address before redeeming an invitation."
+      );
+    }
+
+    const data = (request.data || {}) as Record<string, unknown>;
+    const inviteCode = typeof data.inviteCode === "string" ? data.inviteCode : "";
+    const hostelId = typeof data.hostelId === "string" ? data.hostelId : undefined;
+    const displayName =
+      typeof data.displayName === "string" && data.displayName.trim()
+        ? data.displayName.trim()
+        : authName;
+    const expectedJoinType: JoinTypeFilter | undefined =
+      data.expectedJoinType === "resident" || data.expectedJoinType === "staff"
+        ? data.expectedJoinType
+        : undefined;
+
+    const lookupAdapter = {
+      async findInviteAcrossHostels(code: string): Promise<InviteHostelMatch[]> {
+        const hostelRefs = await adminDb.collection("hostels").listDocuments();
+        if (hostelRefs.length === 0) return [];
+        const matches: InviteHostelMatch[] = [];
+        for (let i = 0; i < hostelRefs.length; i += 100) {
+          const chunk = hostelRefs.slice(i, i + 100);
+          const inviteRefs = chunk.map((hRef) =>
+            adminDb.doc(`hostels/${hRef.id}/invites/${code}`)
+          );
+          const snaps = await adminDb.getAll(...inviteRefs);
+          for (const snap of snaps) {
+            if (snap.exists) {
+              const parentHostelId = snap.ref.parent.parent?.id;
+              if (parentHostelId) {
+                matches.push({ hostelId: parentHostelId, inviteId: snap.id });
+              }
+            }
+          }
+        }
+        return matches;
+      },
+    };
+
+    try {
+      return await redeemInvitationServer(dbAdapter, lookupAdapter, {
+        uid: authUid,
+        authEmail,
+        displayName,
+        inviteCode,
+        hostelId,
+        expectedJoinType,
+      });
+    } catch (err) {
+      if (err instanceof InvitationRedemptionError) {
+        logStructured("warn", "invite-redemption", "Invitation redemption rejected", {
+          uid: authUid,
+          code: err.code,
+          reason: err.message,
+        });
+        throw new HttpsError(err.code, err.message);
+      }
+      logStructured("error", "invite-redemption", "Unexpected invitation redemption failure", {
+        uid: authUid,
+        reason: err instanceof Error ? err.message : "unknown",
+      });
+      throw new HttpsError(
+        "internal",
+        "SERVER_ERROR: Could not complete invitation verification. Please try again."
+      );
+    }
   }
 );
 

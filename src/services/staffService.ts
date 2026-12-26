@@ -77,9 +77,9 @@ export const staffService = {
     createdByUid: string,
     role: StaffInvite["role"] = "operations",
     linkedStudentId?: string,
-    options?: { organisationId?: string; hostelName?: string }
+    options?: { organisationId?: string; hostelName?: string; expiresInDays?: number }
   ): Promise<StaffInvite> {
-    if (role === "tenant") {
+    if (role === "tenant" || role === "customer") {
       if (!linkedStudentId || !linkedStudentId.trim()) {
         throw new Error("Tenant portal invite requires selecting an active resident.");
       }
@@ -90,6 +90,9 @@ export const staffService = {
     const matchedHostel = propertyService.getHostels().find((h) => h.id === hostelId);
     const resolvedOrgId = options?.organisationId || matchedHostel?.organisationId;
     const resolvedHostelName = options?.hostelName || matchedHostel?.name;
+    const expiresInDays = Math.max(1, Number(options?.expiresInDays ?? 7));
+    const createdAtMs = Date.now();
+    const expiresAtMs = createdAtMs + expiresInDays * 86400000;
 
     const invite: StaffInvite = {
       id: generateInviteCode(),
@@ -100,7 +103,9 @@ export const staffService = {
       role,
       ...(linkedStudentId ? { linkedStudentId } : {}),
       status: "active",
-      createdAt: new Date().toISOString(),
+      expiresAt: new Date(expiresAtMs).toISOString(),
+      expiresAtMs,
+      createdAt: new Date(createdAtMs).toISOString(),
       createdBy,
       createdByUid,
     };
@@ -110,13 +115,23 @@ export const staffService = {
       localStorage.setItem(MOCK_INVITES_KEY, JSON.stringify([invite, ...existing]));
     } else {
       await setDoc(doc(db, "hostels", hostelId, "invites", invite.id), invite);
+      // Best-effort private directory record so invited users can register with Invitation Code alone
+      await setDoc(doc(db, "inviteDirectory", invite.id), {
+        inviteCode: invite.id,
+        hostelId,
+        ...(resolvedOrgId ? { organisationId: resolvedOrgId } : {}),
+        role,
+        status: "active",
+        expiresAtMs,
+        createdAt: invite.createdAt,
+      }).catch(() => undefined);
     }
 
     auditService.recordAudit({
       action: "StaffInvited",
       module: "staff",
       entityId: invite.id,
-      summary: `Created staff invite ${invite.id}${invite.email ? ` for ${invite.email}` : ""}.`,
+      summary: `Created ${role === "tenant" || role === "customer" ? "resident" : "staff"} invite ${invite.id}${invite.email ? ` for ${invite.email}` : ""}.`,
       actorName: createdBy,
       actorUid: createdByUid,
     });
@@ -132,6 +147,7 @@ export const staffService = {
       localStorage.setItem(MOCK_INVITES_KEY, JSON.stringify(updated));
     } else {
       await updateDoc(doc(db, "hostels", hostelId, "invites", inviteCode), { status: "revoked" });
+      await updateDoc(doc(db, "inviteDirectory", inviteCode), { status: "revoked" }).catch(() => undefined);
     }
 
     auditService.recordAudit({

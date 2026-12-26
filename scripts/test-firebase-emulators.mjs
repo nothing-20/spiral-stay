@@ -2363,6 +2363,171 @@ async function run() {
   );
   console.log("✔ Phase 7 platformPlans public read, _systemDiagnostics lock & platformBackupLogs isolation verified");
 
+  // ── Invite Registration Workflow Security Rules Tests ──────────────────────
+  const futureExpMs = Date.now() + 7 * 86400000;
+  const pastExpMs = Date.now() - 60_000;
+
+  // 1. Valid kitchen staff invite with null email + inviteDirectory lock
+  await setDoc(doc(ownerA.db, "hostels", hostelA, "invites", "INV-KITCHEN-NULL"), {
+    id: "INV-KITCHEN-NULL",
+    hostelId: hostelA,
+    organisationId: orgIdA,
+    email: null,
+    role: "kitchen",
+    status: "active",
+    expiresAtMs: futureExpMs,
+    createdByUid: ownerAUid,
+  });
+  await setDoc(doc(ownerA.db, "inviteDirectory", "INV-KITCHEN-NULL"), {
+    inviteCode: "INV-KITCHEN-NULL",
+    hostelId: hostelA,
+    organisationId: orgIdA,
+    role: "kitchen",
+    status: "active",
+    expiresAtMs: futureExpMs,
+  });
+  // inviteDirectory must never be readable by clients (owner, anon, or staff)
+  await expectDenied("Owner cannot read private inviteDirectory", getDoc(doc(ownerA.db, "inviteDirectory", "INV-KITCHEN-NULL")));
+  await expectDenied("Anon cannot read private inviteDirectory", getDoc(doc(anon.db, "inviteDirectory", "INV-KITCHEN-NULL")));
+  await expectDenied(
+    "OwnerB cannot overwrite hostelA inviteDirectory entry",
+    setDoc(doc(ownerB.db, "inviteDirectory", "INV-SPOOF-B"), {
+      inviteCode: "INV-SPOOF-B",
+      hostelId: hostelA,
+      status: "active",
+    })
+  );
+
+  const kitchenClient = makeClient("kitchen-invite-client");
+  const kitchenCred = await createUserWithEmailAndPassword(kitchenClient.auth, "kitchen@example.com", "Secret123!");
+  const kitchenBatch = writeBatch(kitchenClient.db);
+  kitchenBatch.set(doc(kitchenClient.db, "users", kitchenCred.user.uid), {
+    uid: kitchenCred.user.uid,
+    email: "kitchen@example.com",
+    role: "kitchen",
+    hostelId: hostelA,
+    organisationId: orgIdA,
+    inviteCode: "INV-KITCHEN-NULL",
+    status: "active",
+  });
+  kitchenBatch.update(doc(kitchenClient.db, "hostels", hostelA, "invites", "INV-KITCHEN-NULL"), {
+    status: "redeemed",
+    redeemedByUid: kitchenCred.user.uid,
+  });
+  await kitchenBatch.commit();
+
+  // 2. Expired, Revoked, Used, Wrong-Org, Email-Mismatch, and Role-Escalation rejections
+  await setDoc(doc(ownerA.db, "hostels", hostelA, "invites", "INV-EXPIRED-MS"), {
+    id: "INV-EXPIRED-MS",
+    hostelId: hostelA,
+    email: "",
+    role: "receptionist",
+    status: "active",
+    expiresAtMs: pastExpMs,
+    createdByUid: ownerAUid,
+  });
+  await setDoc(doc(ownerA.db, "hostels", hostelA, "invites", "INV-REVOKED-RULE"), {
+    id: "INV-REVOKED-RULE",
+    hostelId: hostelA,
+    email: "",
+    role: "receptionist",
+    status: "revoked",
+    expiresAtMs: futureExpMs,
+    createdByUid: ownerAUid,
+  });
+  await setDoc(doc(ownerA.db, "hostels", hostelA, "invites", "INV-ORG-BOUND"), {
+    id: "INV-ORG-BOUND",
+    hostelId: hostelA,
+    organisationId: orgIdA,
+    email: "orgbound@example.com",
+    role: "staff",
+    status: "active",
+    expiresAtMs: futureExpMs,
+    createdByUid: ownerAUid,
+  });
+
+  const attClient = makeClient("invite-attacker-client");
+  const attCred = await createUserWithEmailAndPassword(attClient.auth, "orgbound@example.com", "Secret123!");
+  await expectDenied(
+    "Expired invite rejected on client read",
+    getDoc(doc(attClient.db, "hostels", hostelA, "invites", "INV-EXPIRED-MS"))
+  );
+  const expBatch = writeBatch(attClient.db);
+  expBatch.set(doc(attClient.db, "users", attCred.user.uid), {
+    uid: attCred.user.uid,
+    email: "orgbound@example.com",
+    role: "receptionist",
+    hostelId: hostelA,
+    inviteCode: "INV-EXPIRED-MS",
+    status: "active",
+  });
+  expBatch.update(doc(attClient.db, "hostels", hostelA, "invites", "INV-EXPIRED-MS"), {
+    status: "redeemed",
+    redeemedByUid: attCred.user.uid,
+  });
+  await expectDenied("Expired invite rejected on batch redeem", expBatch.commit());
+
+  await expectDenied(
+    "Revoked invite rejected on client read",
+    getDoc(doc(attClient.db, "hostels", hostelA, "invites", "INV-REVOKED-RULE"))
+  );
+
+  // Already-redeemed invite replay denied
+  const replayBatch = writeBatch(attClient.db);
+  replayBatch.set(doc(attClient.db, "users", attCred.user.uid), {
+    uid: attCred.user.uid,
+    email: "orgbound@example.com",
+    role: "kitchen",
+    hostelId: hostelA,
+    organisationId: orgIdA,
+    inviteCode: "INV-KITCHEN-NULL",
+    status: "active",
+  });
+  replayBatch.update(doc(attClient.db, "hostels", hostelA, "invites", "INV-KITCHEN-NULL"), {
+    status: "redeemed",
+    redeemedByUid: attCred.user.uid,
+  });
+  await expectDenied("Already-redeemed invite replay rejected", replayBatch.commit());
+
+  // Organisation mismatch spoof rejected
+  const wrongOrgBatch = writeBatch(attClient.db);
+  wrongOrgBatch.set(doc(attClient.db, "users", attCred.user.uid), {
+    uid: attCred.user.uid,
+    email: "orgbound@example.com",
+    role: "staff",
+    hostelId: hostelA,
+    organisationId: "ORG-WRONG-SPOOF",
+    inviteCode: "INV-ORG-BOUND",
+    status: "active",
+  });
+  wrongOrgBatch.update(doc(attClient.db, "hostels", hostelA, "invites", "INV-ORG-BOUND"), {
+    status: "redeemed",
+    redeemedByUid: attCred.user.uid,
+  });
+  await expectDenied("Cross-organisation spoof on invite redeem rejected", wrongOrgBatch.commit());
+
+  // Role escalation (owner/org_owner) via invite creation or direct user creation denied
+  await expectDenied(
+    "Owner cannot mint org_owner invite",
+    setDoc(doc(ownerA.db, "hostels", hostelA, "invites", "INV-OWNER-ILLEGAL"), {
+      id: "INV-OWNER-ILLEGAL",
+      hostelId: hostelA,
+      role: "org_owner",
+      status: "active",
+    })
+  );
+  await expectDenied(
+    "Direct client write to users without invite denied",
+    setDoc(doc(attClient.db, "users", attCred.user.uid), {
+      uid: attCred.user.uid,
+      email: "orgbound@example.com",
+      role: "receptionist",
+      hostelId: hostelA,
+      status: "active",
+    })
+  );
+  console.log("✔ Complete invite security workflow (expiry, revoked, replay, org lock, inviteDirectory & escalation) verified");
+
   console.log("✔ Phase E/F SaaS governance, billing immutability, invite locks & support isolation verified");
   console.log("=== ALL FIREBASE EMULATOR SECURITY & SYNC CHECKS PASSED ===");
   process.exit(0);

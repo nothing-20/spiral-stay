@@ -411,6 +411,7 @@ test("Phase 7 — Infrastructure preflight, 18 Cloud Functions & 29 indexes read
     "onInAppNotificationCreated",
     "runScheduledFirestoreBackup",
     "verifyLatestBackupStatus",
+    "redeemInvitation",
     "healthCheck",
   ]) {
     assert.ok(fnSrc.includes(`export const ${fnName}`), `Missing Cloud Function export: ${fnName}`);

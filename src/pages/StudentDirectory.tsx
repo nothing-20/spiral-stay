@@ -308,7 +308,7 @@ export const StudentDirectory: React.FC = () => {
         }
       );
       const originUrl = getPublicAppOrigin();
-      const url = `${originUrl}/register?hostelId=${encodeURIComponent(hostelId)}&invite=${encodeURIComponent(created.id)}`;
+      const url = `${originUrl}/register?hostelId=${encodeURIComponent(hostelId)}&invite=${encodeURIComponent(created.id)}&type=resident`;
       setPortalInvite({ studentId: stu.id, code: created.id, url });
       void navigator.clipboard?.writeText(`Tenant Portal Invite\nLink: ${url}\nHostel ID: ${hostelId}\nInvite Code: ${created.id}`);
       toast.success(`Tenant portal invite ${created.id} created and link copied.`);

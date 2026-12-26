@@ -756,7 +756,9 @@ export const StaffConsole: React.FC<StaffConsoleProps> = ({ defaultTab }) => {
                         className="h-7 px-2 text-[11px]"
                         onClick={() => {
                           const originUrl = getPublicAppOrigin();
-                          const link = `${originUrl}/register?hostelId=${encodeURIComponent(hostelId)}&invite=${encodeURIComponent(inv.id)}`;
+                          const inviteType =
+                            inv.role === "tenant" || inv.role === "customer" ? "resident" : "staff";
+                          const link = `${originUrl}/register?hostelId=${encodeURIComponent(hostelId)}&invite=${encodeURIComponent(inv.id)}&type=${inviteType}`;
                           void navigator.clipboard?.writeText(
                             `Link: ${link}\nHostel ID: ${hostelId}\nInvite Code: ${inv.id}`
                           );

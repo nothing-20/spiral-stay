@@ -99,7 +99,7 @@ export const Login: React.FC = () => {
       if (!userDoc.exists()) {
         await signOut(auth);
         setErrorMsg(
-          "No hostel profile found for this account. Please register a new hostel or use a staff invite."
+          "No hostel profile found for this account yet. Use your Invitation Code on the registration page (with this same email & password) to finish linking your workspace."
         );
         return;
       }
@@ -169,9 +169,16 @@ export const Login: React.FC = () => {
       </CardHeader>
       <CardContent>
         {errorMsg && (
-          <div className="mb-4 p-3 rounded-lg bg-destructive/10 border border-destructive/20 text-destructive text-xs flex items-center space-x-2">
-            <AlertTriangle className="h-4 w-4 shrink-0" />
-            <span>{errorMsg}</span>
+          <div className="mb-4 p-3 rounded-lg bg-destructive/10 border border-destructive/20 text-destructive text-xs flex items-start space-x-2">
+            <AlertTriangle className="h-4 w-4 shrink-0 mt-0.5" />
+            <div className="space-y-1">
+              <span className="block">{errorMsg}</span>
+              {errorMsg.includes("Invitation Code") && (
+                <Link to="/register?type=staff" className="inline-block font-semibold underline">
+                  Finish setup with Invitation Code
+                </Link>
+              )}
+            </div>
           </div>
         )}
         {infoMsg && (

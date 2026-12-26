@@ -481,7 +481,7 @@ export const AdmissionWizard: React.FC = () => {
         }
       );
       const originUrl = getPublicAppOrigin();
-      const url = `${originUrl}/register?hostelId=${encodeURIComponent(hostelId)}&invite=${encodeURIComponent(created.id)}`;
+      const url = `${originUrl}/register?hostelId=${encodeURIComponent(hostelId)}&invite=${encodeURIComponent(created.id)}&type=resident`;
       setGeneratedInvite({ code: created.id, url });
       void navigator.clipboard?.writeText(`Tenant Portal Link: ${url}\nHostel ID: ${hostelId}\nInvite Code: ${created.id}`);
       toast.success(`Tenant Portal Invite ${created.id} created & copied.`);

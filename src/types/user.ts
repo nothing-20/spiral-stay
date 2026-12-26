@@ -111,10 +111,15 @@ export interface StaffInvite {
     | 'accountant'
     | 'receptionist'
     | 'staff'
+    | 'kitchen'
+    | 'waiter'
     | 'operations'
-    | 'tenant';
+    | 'tenant'
+    | 'customer';
   linkedStudentId?: string;
   status: 'active' | 'redeemed' | 'revoked';
+  expiresAt?: string;
+  expiresAtMs?: number;
   createdAt: string;
   createdBy: string;
   createdByUid: string;
