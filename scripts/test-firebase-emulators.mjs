@@ -2363,6 +2363,50 @@ async function run() {
   );
   console.log("✔ Phase 7 platformPlans public read, _systemDiagnostics lock & platformBackupLogs isolation verified");
 
+  // ── Invite Redemption Edge Cases: kitchen role + null email vs email mismatch ─
+  await setDoc(doc(ownerA.db, "hostels", hostelA, "invites", "INV-KITCHEN-NULL"), {
+    id: "INV-KITCHEN-NULL",
+    hostelId: hostelA,
+    email: null,
+    role: "kitchen",
+    status: "active",
+    createdByUid: ownerAUid,
+  });
+  const kitchenClient = makeClient("kitchen-invite-client");
+  const kitchenCred = await createUserWithEmailAndPassword(kitchenClient.auth, "kitchen@example.com", "Secret123!");
+  const fetchedKitchenInv = await getDoc(doc(kitchenClient.db, "hostels", hostelA, "invites", "INV-KITCHEN-NULL"));
+  assert.equal(fetchedKitchenInv.data().role, "kitchen");
+  const kitchenBatch = writeBatch(kitchenClient.db);
+  kitchenBatch.set(doc(kitchenClient.db, "users", kitchenCred.user.uid), {
+    uid: kitchenCred.user.uid,
+    email: "kitchen@example.com",
+    role: "kitchen",
+    hostelId: hostelA,
+    inviteCode: "INV-KITCHEN-NULL",
+    status: "active",
+  });
+  kitchenBatch.update(doc(kitchenClient.db, "hostels", hostelA, "invites", "INV-KITCHEN-NULL"), {
+    status: "redeemed",
+    redeemedByUid: kitchenCred.user.uid,
+  });
+  await kitchenBatch.commit();
+
+  await setDoc(doc(ownerA.db, "hostels", hostelA, "invites", "INV-EMAIL-LOCK"), {
+    id: "INV-EMAIL-LOCK",
+    hostelId: hostelA,
+    email: "restricted@example.com",
+    role: "receptionist",
+    status: "active",
+    createdByUid: ownerAUid,
+  });
+  const mismatchClient = makeClient("mismatch-invite-client");
+  await createUserWithEmailAndPassword(mismatchClient.auth, "wrongemail@example.com", "Secret123!");
+  await expectDenied(
+    "Email-restricted invite cannot be read by mismatched email account",
+    getDoc(doc(mismatchClient.db, "hostels", hostelA, "invites", "INV-EMAIL-LOCK"))
+  );
+  console.log("✔ Invite redemption kitchen role, null email, and email-lock privacy rules verified");
+
   console.log("✔ Phase E/F SaaS governance, billing immutability, invite locks & support isolation verified");
   console.log("=== ALL FIREBASE EMULATOR SECURITY & SYNC CHECKS PASSED ===");
   process.exit(0);

@@ -75,8 +75,10 @@ service cloud.firestore {
       return exists(invitePath)
         && get(invitePath).data.status == 'active'
         && (!('email' in get(invitePath).data)
+            || get(invitePath).data.email == null
             || get(invitePath).data.email == ''
-            || (request.auth.token.email is string
+            || (get(invitePath).data.email is string
+                && request.auth.token.email is string
                 && get(invitePath).data.email.lower() == request.auth.token.email.lower()));
     }
 
@@ -402,7 +404,10 @@ service cloud.firestore {
             && getAfter(/databases/$(database)/documents/hostels/$(request.resource.data.hostelId)).data.ownerUid == request.auth.uid
           )
           || (
-            request.resource.data.role in ['operations', 'org_admin', 'property_manager', 'accountant', 'receptionist', 'staff', 'tenant']
+            request.resource.data.role in [
+              'operations', 'org_admin', 'property_manager', 'accountant',
+              'receptionist', 'staff', 'tenant', 'kitchen', 'waiter', 'customer'
+            ]
             && 'inviteCode' in request.resource.data
             && request.resource.data.inviteCode is string
             && validInvite(request.resource.data.hostelId, request.resource.data.inviteCode)
@@ -492,8 +497,10 @@ service cloud.firestore {
           || (
             resource.data.status == 'active'
             && (!('email' in resource.data)
+                || resource.data.email == null
                 || resource.data.email == ''
-                || (request.auth.token.email is string
+                || (resource.data.email is string
+                    && request.auth.token.email is string
                     && resource.data.email.lower() == request.auth.token.email.lower()))
           )
         );
@@ -511,8 +518,10 @@ service cloud.firestore {
             && request.resource.data.status == 'redeemed'
             && request.resource.data.redeemedByUid == request.auth.uid
             && (!('email' in resource.data)
+                || resource.data.email == null
                 || resource.data.email == ''
-                || (request.auth.token.email is string
+                || (resource.data.email is string
+                    && request.auth.token.email is string
                     && resource.data.email.lower() == request.auth.token.email.lower()))
           );
       }

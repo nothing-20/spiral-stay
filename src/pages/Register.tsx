@@ -330,7 +330,19 @@ export const Register: React.FC = () => {
           setSessionUser(ownerProfile);
         } else {
           const inviteRef = doc(db, "hostels", cleanHostelId, "invites", cleanInviteCode);
-          const inviteSnap = await getDoc(inviteRef);
+          let inviteSnap;
+          try {
+            inviteSnap = await getDoc(inviteRef);
+          } catch (inviteReadErr: unknown) {
+            const code = (inviteReadErr as { code?: string } | null)?.code;
+            if (code === "permission-denied") {
+              throw new Error(
+                `Could not access invite ${cleanInviteCode} for Hostel ${cleanHostelId}. Verify both IDs are correct, the invite is still Pending Acceptance, and ${cleanEmail} matches any email set on the invite.`,
+                { cause: inviteReadErr }
+              );
+            }
+            throw inviteReadErr;
+          }
           if (!inviteSnap.exists()) {
             throw new Error("Invalid invite code or Hostel ID.");
           }
@@ -357,6 +369,9 @@ export const Register: React.FC = () => {
             "receptionist",
             "staff",
             "tenant",
+            "kitchen",
+            "waiter",
+            "customer",
           ]);
           const assignedRole =
             inviteData.role && allowedInviteRoles.has(inviteData.role)
@@ -385,7 +400,18 @@ export const Register: React.FC = () => {
             redeemedByEmail: cleanEmail,
             redeemedAt: now,
           });
-          await batch.commit();
+          try {
+            await batch.commit();
+          } catch (commitErr: unknown) {
+            const code = (commitErr as { code?: string } | null)?.code;
+            if (code === "permission-denied") {
+              throw new Error(
+                `Invite ${cleanInviteCode} could not be redeemed. Confirm Hostel ID ${cleanHostelId} is valid, the invite is still active, and your email (${cleanEmail}) is authorized.`,
+                { cause: commitErr }
+              );
+            }
+            throw commitErr;
+          }
           resolvedRole = staffProfile.role;
           setSessionUser(staffProfile);
         }
