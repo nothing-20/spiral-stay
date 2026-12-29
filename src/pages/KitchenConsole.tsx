@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useMemo } from "react";
 import { inventoryService } from "../services/inventoryService";
 import { mealService } from "../services/mealService";
+import { tenantRequestService } from "../services/tenantRequestService";
 import { studentService } from "../services/studentService";
 import { useAuth } from "../hooks/useAuth";
 import { useToast } from "../hooks/useToast";
@@ -1148,6 +1149,66 @@ export const KitchenConsole: React.FC = () => {
                           {m.nonVegItems && <div className="text-muted-foreground">Non-Veg: {m.nonVegItems}</div>}
                         </div>
                       ))}
+                    </div>
+                  </Card>
+
+                  <Card className="p-4 space-y-3 lg:col-span-2">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <h3 className="font-semibold text-sm">
+                        Resident Meal Opt-Outs ({mealDate}) &amp; Food Feedback
+                      </h3>
+                    </div>
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs">
+                      <div className="space-y-1.5">
+                        <div className="font-semibold text-muted-foreground">Scheduled Opt-Outs</div>
+                        {mealService
+                          .getSubscriptions()
+                          .flatMap((s) =>
+                            (s.optOutEntries || [])
+                              .filter((o) => o.dateStr === mealDate)
+                              .map((o) => ({ sub: s, entry: o }))
+                          ).length === 0 ? (
+                          <p className="text-muted-foreground">No meal opt-outs recorded for {mealDate}.</p>
+                        ) : (
+                          mealService
+                            .getSubscriptions()
+                            .flatMap((s) =>
+                              (s.optOutEntries || [])
+                                .filter((o) => o.dateStr === mealDate)
+                                .map((o) => ({ sub: s, entry: o }))
+                            )
+                            .map(({ sub, entry }, idx) => (
+                              <div key={`${sub.id}-${idx}`} className="p-2 rounded border border-border/60 bg-muted/20">
+                                <div className="font-semibold">
+                                  {studentService.getStudent(sub.studentId)?.name || sub.studentId} · {entry.mealType}
+                                </div>
+                                <div className="text-muted-foreground">
+                                  {entry.reason || "No reason stated"} · Diet: {sub.dietaryPreference}
+                                </div>
+                              </div>
+                            ))
+                        )}
+                      </div>
+                      <div className="space-y-1.5">
+                        <div className="font-semibold text-muted-foreground">Resident Food Feedback &amp; Dietary Notes</div>
+                        {tenantRequestService.getRequests().filter((r) => r.type === "food_feedback").length === 0 ? (
+                          <p className="text-muted-foreground">No resident food feedback items yet.</p>
+                        ) : (
+                          tenantRequestService
+                            .getRequests()
+                            .filter((r) => r.type === "food_feedback")
+                            .slice(0, 6)
+                            .map((r) => (
+                              <div key={r.id} className="p-2 rounded border border-border/60 bg-muted/20">
+                                <div className="flex justify-between font-semibold">
+                                  <span>{r.studentName} · {r.title}</span>
+                                  <span>{r.status}</span>
+                                </div>
+                                <div className="text-muted-foreground">{r.details}</div>
+                              </div>
+                            ))
+                        )}
+                      </div>
                     </div>
                   </Card>
 

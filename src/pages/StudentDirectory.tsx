@@ -21,6 +21,8 @@ import { BottomSheet } from "../components/ui/BottomSheet";
 import { Table, TableHeader, TableBody, TableHead, TableRow, TableCell } from "../components/ui/Table";
 import { Tabs, TabsList, TabsTrigger, TabsContent } from "../components/ui/Tabs";
 import { EmptyState } from "../components/ui/EmptyState";
+import { tenantRequestService } from "../services/tenantRequestService";
+import { TenantRequestsAdminPanel } from "../components/staff/TenantRequestsAdminPanel";
 import {
   Search,
   MapPin,
@@ -31,6 +33,7 @@ import {
   CheckCircle2,
   ChevronRight,
   ShieldCheck,
+  ClipboardList,
   X,
 } from "lucide-react";
 
@@ -46,6 +49,13 @@ export const StudentDirectory: React.FC = () => {
 
   // Core Datasets
   const [students, setStudents] = useState<Student[]>(() => studentService.getStudents());
+  const [showRequestsPanel, setShowRequestsPanel] = useState(false);
+  const [pendingRequestCount, setPendingRequestCount] = useState(
+    () =>
+      tenantRequestService
+        .getRequests()
+        .filter((r) => r.status === "Submitted" || r.status === "UnderReview").length
+  );
   const [activeStudentId, setActiveStudentId] = useState<string | null>(
     () => searchParams.get("studentId")
   );
@@ -329,7 +339,16 @@ export const StudentDirectory: React.FC = () => {
           <p className="text-xs text-muted-foreground">{students.length} total residents registered</p>
         </div>
 
-        <div className="flex items-center space-x-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <Button
+            size="sm"
+            variant={showRequestsPanel ? "default" : "outline"}
+            onClick={() => setShowRequestsPanel((v) => !v)}
+            className="rounded-full text-xs font-bold h-10 px-3.5"
+          >
+            <ClipboardList className="h-3.5 w-3.5 mr-1.5" />
+            <span>Requests ({pendingRequestCount})</span>
+          </Button>
           <Button
             size="sm"
             variant="outline"
@@ -348,6 +367,19 @@ export const StudentDirectory: React.FC = () => {
           </Button>
         </div>
       </div>
+
+      {showRequestsPanel && (
+        <TenantRequestsAdminPanel
+          onUpdated={() => {
+            setStudents(studentService.getStudents());
+            setPendingRequestCount(
+              tenantRequestService
+                .getRequests()
+                .filter((r) => r.status === "Submitted" || r.status === "UnderReview").length
+            );
+          }}
+        />
+      )}
 
       {/* 2. SEARCH & HORIZONTAL FILTER CHIPS */}
       <div className="space-y-2.5">

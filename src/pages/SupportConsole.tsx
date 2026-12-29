@@ -2,6 +2,7 @@ import React, { useEffect, useState } from "react";
 import { useAuth } from "../hooks/useAuth";
 import { organisationService } from "../services/organisationService";
 import { supportService } from "../services/supportService";
+import { tenantSupportService } from "../services/tenantSupportService";
 import { storageService } from "../services/storageService";
 import { useToast } from "../hooks/useToast";
 import { Card, CardHeader, CardTitle, CardContent } from "../components/ui/Card";
@@ -34,11 +35,18 @@ export const SupportConsole: React.FC = () => {
 
   const [selectedTicketId, setSelectedTicketId] = useState<string>("");
   const [replyText, setReplyText] = useState("");
+  const [deskMode, setDeskMode] = useState<"org" | "resident">("org");
+  const [selectedTenantTicketId, setSelectedTenantTicketId] = useState<string>("");
+  const [tenantReplyText, setTenantReplyText] = useState("");
 
   useEffect(() => {
     const reload = () => setTick((t) => t + 1);
     window.addEventListener("hostelos_saas_updated", reload);
-    return () => window.removeEventListener("hostelos_saas_updated", reload);
+    window.addEventListener("hostelos_tenant_support_updated", reload);
+    return () => {
+      window.removeEventListener("hostelos_saas_updated", reload);
+      window.removeEventListener("hostelos_tenant_support_updated", reload);
+    };
   }, []);
 
   void tick;
@@ -119,16 +127,159 @@ export const SupportConsole: React.FC = () => {
 
   return (
     <div className="space-y-6">
-      <div>
-        <h1 className="text-xl sm:text-2xl font-display font-bold flex items-center gap-2">
-          <HelpCircle className="h-5 w-5 text-primary" />
-          <span>Organization Support & Helpdesk</span>
-        </h1>
-        <p className="text-xs text-muted-foreground">
-          Scoped strictly to {activeOrg.name} ({activeOrg.id}). Track billing, onboarding, and technical tickets with the Spiral Stay team.
-        </p>
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div>
+          <h1 className="text-xl sm:text-2xl font-display font-bold flex items-center gap-2">
+            <HelpCircle className="h-5 w-5 text-primary" />
+            <span>Support &amp; Resident Helpdesk</span>
+          </h1>
+          <p className="text-xs text-muted-foreground">
+            Scoped strictly to {activeOrg.name} ({activeOrg.id}). Switch between resident support queries and platform tickets.
+          </p>
+        </div>
+
+        <div className="inline-flex rounded-xl bg-muted p-1 text-xs font-semibold">
+          <button
+            type="button"
+            onClick={() => setDeskMode("org")}
+            className={`px-3 py-1.5 rounded-lg cursor-pointer ${deskMode === "org" ? "bg-card shadow-sm text-foreground" : "text-muted-foreground"}`}
+          >
+            Organization Desk ({tickets.length})
+          </button>
+          <button
+            type="button"
+            onClick={() => setDeskMode("resident")}
+            className={`px-3 py-1.5 rounded-lg cursor-pointer ${deskMode === "resident" ? "bg-card shadow-sm text-foreground" : "text-muted-foreground"}`}
+          >
+            Resident Helpdesk ({tenantSupportService.getTickets().length})
+          </button>
+        </div>
       </div>
 
+      {deskMode === "resident" && (() => {
+        const resTickets = tenantSupportService.getTickets();
+        const activeRes = resTickets.find((t) => t.id === selectedTenantTicketId) || resTickets[0] || null;
+        return (
+          <Card className="border-border/70">
+            <CardHeader className="py-3 px-4 border-b border-border/40">
+              <CardTitle className="text-sm font-bold">
+                Resident Helpdesk Conversations ({resTickets.length})
+              </CardTitle>
+            </CardHeader>
+            <CardContent className="p-4 grid grid-cols-1 md:grid-cols-2 gap-4 text-xs">
+              <div className="space-y-2 max-h-96 overflow-y-auto pr-1">
+                {resTickets.length === 0 ? (
+                  <p className="text-muted-foreground py-4">No resident support tickets submitted yet.</p>
+                ) : (
+                  resTickets.map((t) => (
+                    <button
+                      key={t.id}
+                      type="button"
+                      onClick={() => setSelectedTenantTicketId(t.id)}
+                      className={`w-full text-left p-3 rounded-xl border ${
+                        activeRes?.id === t.id ? "border-primary bg-primary/5" : "border-border bg-muted/20"
+                      }`}
+                    >
+                      <div className="flex justify-between font-semibold">
+                        <span className="text-primary font-mono">{t.ticketNumber} · {t.studentName}</span>
+                        <span>{t.status}</span>
+                      </div>
+                      <div className="font-semibold mt-1">{t.subject}</div>
+                      <div className="text-[11px] text-muted-foreground">{t.category} · {t.priority}</div>
+                    </button>
+                  ))
+                )}
+              </div>
+              <div className="border border-border rounded-xl p-3 space-y-3 min-h-[280px] flex flex-col justify-between">
+                {!activeRes ? (
+                  <div className="text-center text-muted-foreground py-8">Select a resident ticket to respond.</div>
+                ) : (
+                  <>
+                    <div className="space-y-2">
+                      <div className="flex items-start justify-between gap-2 border-b border-border pb-2">
+                        <div>
+                          <div className="font-bold text-sm">{activeRes.subject}</div>
+                          <div className="text-[11px] text-muted-foreground">
+                            {activeRes.studentName} · {activeRes.category} · Status: {activeRes.status}
+                          </div>
+                        </div>
+                        <div className="flex gap-1.5">
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            className="h-7 text-[11px]"
+                            onClick={() =>
+                              void tenantSupportService
+                                .replyToTicket({
+                                  ticketId: activeRes.id,
+                                  senderUid: user?.uid || "ops",
+                                  senderName: user?.displayName || "Property Management",
+                                  senderRole: "staff",
+                                  body: "Marked as Resolved by property management.",
+                                  nextStatus: "Resolved",
+                                })
+                                .then(() => {
+                                  setTick((t) => t + 1);
+                                  toast.success("Resident ticket resolved.");
+                                })
+                            }
+                          >
+                            Resolve
+                          </Button>
+                        </div>
+                      </div>
+                      <div className="space-y-1.5 max-h-48 overflow-y-auto">
+                        {activeRes.messages.map((m) => (
+                          <div key={m.id} className="p-2 rounded bg-muted/40 border border-border/50">
+                            <div className="flex justify-between text-[10px] text-muted-foreground">
+                              <span className="font-semibold text-foreground">{m.senderName} ({m.senderRole})</span>
+                              <span>{m.createdAt.slice(0, 16).replace("T", " ")}</span>
+                            </div>
+                            <p className="mt-0.5">{m.body}</p>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                    <form
+                      onSubmit={(e) => {
+                        e.preventDefault();
+                        if (!tenantReplyText.trim()) return;
+                        void tenantSupportService
+                          .replyToTicket({
+                            ticketId: activeRes.id,
+                            senderUid: user?.uid || "ops",
+                            senderName: user?.displayName || "Property Management",
+                            senderRole: "staff",
+                            body: tenantReplyText,
+                            nextStatus: "Awaiting Resident",
+                          })
+                          .then(() => {
+                            setTenantReplyText("");
+                            setTick((t) => t + 1);
+                            toast.success("Reply sent to resident.");
+                          });
+                      }}
+                      className="flex gap-1.5 pt-2 border-t border-border"
+                    >
+                      <Input
+                        value={tenantReplyText}
+                        onChange={(e) => setTenantReplyText(e.target.value)}
+                        placeholder="Reply to resident..."
+                        className="h-8 text-xs flex-1"
+                      />
+                      <Button type="submit" size="sm" className="h-8 px-3">
+                        <Send className="h-3.5 w-3.5" />
+                      </Button>
+                    </form>
+                  </>
+                )}
+              </div>
+            </CardContent>
+          </Card>
+        );
+      })()}
+
+      {deskMode === "org" && (
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">
         {/* Create New Ticket */}
         <Card className="border-border/70">
@@ -303,6 +454,7 @@ export const SupportConsole: React.FC = () => {
           </CardContent>
         </Card>
       </div>
+      )}
     </div>
   );
 };

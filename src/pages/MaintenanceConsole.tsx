@@ -38,10 +38,17 @@ const CATEGORIES: ComplaintCategory[] = [
   "Plumbing",
   "Electrical",
   "Wi-Fi / Internet",
-  "Furniture",
+  "Housekeeping",
   "Cleaning / Housekeeping",
+  "Furniture",
+  "Furniture & Appliances",
+  "Bathroom",
+  "Security",
   "Security / Lock",
+  "Food & Meals",
+  "Water Supply",
   "Appliance",
+  "General Maintenance",
   "Other",
 ];
 
@@ -77,6 +84,8 @@ export const MaintenanceConsole: React.FC = () => {
   // Update form state inside detail drawer
   const [resolutionNotes, setResolutionNotes] = useState("");
   const [reassignStaff, setReassignStaff] = useState("");
+  const [replyText, setReplyText] = useState("");
+  const [replySending, setReplySending] = useState(false);
 
   const loadData = () => {
     setComplaints(maintenanceService.getComplaints());
@@ -93,7 +102,7 @@ export const MaintenanceConsole: React.FC = () => {
   const staffList = staffService.getStaffProfiles().filter((s) => s.status === "active");
 
   const stats = useMemo(() => {
-    const open = complaints.filter((c) => c.status === "Open").length;
+    const open = complaints.filter((c) => ["Open", "Submitted", "Acknowledged", "Assigned"].includes(c.status)).length;
     const inProgress = complaints.filter((c) => c.status === "In Progress").length;
     const overdue = complaints.filter((c) => isComplaintOverdue(c)).length;
     const resolved = complaints.filter((c) => c.status === "Resolved" || c.status === "Closed").length;
@@ -233,9 +242,9 @@ export const MaintenanceConsole: React.FC = () => {
   };
 
   const statusBadge = (s: ComplaintStatus) => {
-    if (s === "Open") return "bg-rose-500/10 text-rose-600";
-    if (s === "In Progress") return "bg-amber-500/10 text-amber-600";
-    if (s === "Resolved") return "bg-emerald-500/10 text-emerald-600";
+    if (s === "Open" || s === "Submitted") return "bg-rose-500/10 text-rose-600";
+    if (s === "Acknowledged" || s === "Assigned" || s === "In Progress") return "bg-amber-500/10 text-amber-600";
+    if (s === "Resolved" || s === "Closed") return "bg-emerald-500/10 text-emerald-600";
     return "bg-neutral-200 text-neutral-700";
   };
 
@@ -304,11 +313,15 @@ export const MaintenanceConsole: React.FC = () => {
         <div className="flex items-center space-x-1.5 overflow-x-auto pb-1 scrollbar-none">
           {[
             { id: "all", label: `All (${complaints.length})` },
+            { id: "Submitted", label: "Submitted" },
             { id: "Open", label: `Open (${stats.open})` },
+            { id: "Acknowledged", label: "Acknowledged" },
+            { id: "Assigned", label: "Assigned" },
             { id: "In Progress", label: `In Progress (${stats.inProgress})` },
             { id: "overdue", label: `Overdue (${stats.overdue})` },
             { id: "Resolved", label: "Resolved" },
             { id: "Closed", label: "Closed" },
+            { id: "Rejected", label: "Rejected" },
           ].map((chip) => (
             <button
               key={chip.id}
@@ -593,7 +606,20 @@ export const MaintenanceConsole: React.FC = () => {
         footer={
           selectedComplaint && (
             <div className="w-full flex flex-wrap gap-2">
-              {selectedComplaint.status !== "In Progress" && selectedComplaint.status !== "Closed" && (
+              {(selectedComplaint.status === "Open" || selectedComplaint.status === "Submitted") && (
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={() => void handleUpdateStatus(selectedComplaint, "Acknowledged")}
+                  className="h-10 text-xs font-bold"
+                >
+                  Acknowledge
+                </Button>
+              )}
+              {selectedComplaint.status !== "In Progress" &&
+                selectedComplaint.status !== "Closed" &&
+                selectedComplaint.status !== "Rejected" &&
+                selectedComplaint.status !== "Cancelled" && (
                 <Button
                   size="sm"
                   variant="outline"
@@ -603,13 +629,28 @@ export const MaintenanceConsole: React.FC = () => {
                   <Clock className="h-3.5 w-3.5 mr-1.5" /> Start Work
                 </Button>
               )}
-              {selectedComplaint.status !== "Resolved" && selectedComplaint.status !== "Closed" && (
+              {selectedComplaint.status !== "Resolved" &&
+                selectedComplaint.status !== "Closed" &&
+                selectedComplaint.status !== "Rejected" &&
+                selectedComplaint.status !== "Cancelled" && (
                 <Button
                   size="sm"
                   onClick={() => void handleUpdateStatus(selectedComplaint, "Resolved")}
                   className="flex-1 h-10 text-xs font-bold bg-emerald-600 hover:bg-emerald-700 text-white"
                 >
                   <CheckCircle2 className="h-3.5 w-3.5 mr-1.5" /> Mark Resolved
+                </Button>
+              )}
+              {selectedComplaint.status !== "Closed" &&
+                selectedComplaint.status !== "Rejected" &&
+                selectedComplaint.status !== "Cancelled" && (
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={() => void handleUpdateStatus(selectedComplaint, "Rejected")}
+                  className="h-10 text-xs font-bold text-rose-600"
+                >
+                  Reject
                 </Button>
               )}
               {selectedComplaint.status === "Resolved" && (
@@ -717,6 +758,70 @@ export const MaintenanceConsole: React.FC = () => {
                   placeholder="Optional repair note..."
                   className="h-9 text-xs"
                 />
+              </div>
+            </div>
+
+            {selectedComplaint.resolutionRating && (
+              <div className="p-2.5 rounded-lg border border-emerald-500/30 bg-emerald-500/10 text-xs">
+                <div className="font-bold text-emerald-700 dark:text-emerald-300">
+                  Resident Rating: {selectedComplaint.resolutionRating}/5 Stars
+                </div>
+                {selectedComplaint.resolutionFeedback && (
+                  <p className="text-muted-foreground mt-0.5">{selectedComplaint.resolutionFeedback}</p>
+                )}
+              </div>
+            )}
+
+            <div className="space-y-2 pt-2 border-t">
+              <span className="font-bold block">Resident Communication Thread</span>
+              <div className="space-y-1.5 max-h-36 overflow-y-auto">
+                {(selectedComplaint.messages || []).length === 0 ? (
+                  <p className="text-muted-foreground text-[11px]">No resident follow-up messages yet.</p>
+                ) : (
+                  (selectedComplaint.messages || []).map((msg) => (
+                    <div key={msg.id} className="p-2 rounded-lg bg-muted/40 border border-border/50 text-[11px]">
+                      <div className="flex justify-between font-semibold">
+                        <span>{msg.senderName} ({msg.senderRole})</span>
+                        <span className="text-muted-foreground">{msg.createdAt.slice(0, 16).replace("T", " ")}</span>
+                      </div>
+                      <p className="mt-0.5">{msg.message}</p>
+                    </div>
+                  ))
+                )}
+              </div>
+              <div className="flex gap-2">
+                <Input
+                  value={replyText}
+                  onChange={(e) => setReplyText(e.target.value)}
+                  placeholder="Send message to resident..."
+                  className="h-8 text-xs flex-1"
+                />
+                <Button
+                  size="sm"
+                  disabled={replySending || !replyText.trim()}
+                  onClick={() => {
+                    if (!selectedComplaint || !replyText.trim()) return;
+                    setReplySending(true);
+                    void maintenanceService
+                      .addComplaintMessage({
+                        complaintId: selectedComplaint.id,
+                        senderName: user?.displayName || "Property Operations",
+                        senderRole: "staff",
+                        message: replyText,
+                      })
+                      .then((updated) => {
+                        setReplyText("");
+                        setSelectedComplaint(updated);
+                        loadData();
+                        toast.success("Reply sent to resident.");
+                      })
+                      .catch((err) => toast.error(err instanceof Error ? err.message : "Failed"))
+                      .finally(() => setReplySending(false));
+                  }}
+                  className="h-8 text-xs font-bold"
+                >
+                  Reply
+                </Button>
               </div>
             </div>
 
