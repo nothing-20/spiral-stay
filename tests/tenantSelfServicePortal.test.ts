@@ -572,4 +572,8 @@ test("Document Vault & Tenant Portal inline preview, readable digital agreements
   const mainSrc = readFileSync(path.join(rootDir, "src", "main.tsx"), "utf8");
   assert.ok(mainSrc.includes("controllerchange"));
   assert.ok(mainSrc.includes("reg?.update()"));
+
+  const cssSrc = readFileSync(path.join(rootDir, "src", "app", "index.css"), "utf8");
+  assert.ok(cssSrc.includes("color-scheme: dark;"));
+  assert.ok(cssSrc.includes("select option"));
 });
