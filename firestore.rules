@@ -402,7 +402,7 @@ service cloud.firestore {
             && getAfter(/databases/$(database)/documents/hostels/$(request.resource.data.hostelId)).data.ownerUid == request.auth.uid
           )
           || (
-            request.resource.data.role in ['operations', 'org_admin', 'property_manager', 'accountant', 'receptionist', 'staff', 'tenant']
+            request.resource.data.role in ['operations', 'org_admin', 'property_manager', 'accountant', 'receptionist', 'staff', 'kitchen', 'waiter', 'tenant']
             && 'inviteCode' in request.resource.data
             && request.resource.data.inviteCode is string
             && validInvite(request.resource.data.hostelId, request.resource.data.inviteCode)
@@ -983,7 +983,8 @@ service cloud.firestore {
       // STAFF DIRECTORY PROFILES & SHIFT ROSTER
       // -------------------------------------------------------
       match /staffProfiles/{staffId} {
-        allow read: if isOpsOrOwner(hostelId);
+        allow read: if isOpsOrOwner(hostelId)
+          || (isStaffMember(hostelId) && resource.data.uid == request.auth.uid);
         allow create: if isOwner(hostelId)
           && request.resource.data.role in [
             'operations', 'org_admin', 'property_manager', 'accountant',
@@ -1000,17 +1001,27 @@ service cloud.firestore {
       }
 
       match /suppliers/{supplierId} {
-        allow read, create, update: if isOpsOrOwner(hostelId);
+        allow read: if isStaffMember(hostelId);
+        allow create, update: if isStaffMember(hostelId)
+          && request.resource.data.id == supplierId;
         allow delete: if isOwner(hostelId);
       }
 
       match /consumptionLogs/{recordId} {
-        allow read, create: if isOpsOrOwner(hostelId);
+        allow read: if isStaffMember(hostelId);
+        allow create: if isStaffMember(hostelId)
+          && request.resource.data.id == recordId
+          && request.resource.data.quantity is number
+          && request.resource.data.quantity > 0;
         allow update, delete: if isOwner(hostelId);
       }
 
       match /wasteLogs/{recordId} {
-        allow read, create: if isOpsOrOwner(hostelId);
+        allow read: if isStaffMember(hostelId);
+        allow create: if isStaffMember(hostelId)
+          && request.resource.data.id == recordId
+          && request.resource.data.quantity is number
+          && request.resource.data.quantity > 0;
         allow update, delete: if isOwner(hostelId);
       }
 
@@ -1024,7 +1035,23 @@ service cloud.firestore {
       }
 
       match /opsTasks/{taskId} {
-        allow read, create, update, delete: if isOpsOrOwner(hostelId);
+        allow read: if isStaffMember(hostelId);
+        allow create, delete: if isOpsOrOwner(hostelId);
+        allow update: if isOpsOrOwner(hostelId)
+          || (
+            isStaffMember(hostelId)
+            && request.resource.data.id == resource.data.id
+            && request.resource.data.title == resource.data.title
+            && request.resource.data.dueDate == resource.data.dueDate
+            && request.resource.data.priority == resource.data.priority
+            && request.resource.data.get('propertyId', null) == resource.data.get('propertyId', null)
+            && request.resource.data.get('createdByUid', null) == resource.data.get('createdByUid', null)
+            && request.resource.data.status in ['Pending', 'In Progress', 'Completed']
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+              'status', 'completed', 'completionNotes', 'completionEvidenceRef',
+              'completedAt', 'completedBy', 'updatedAt', 'cloudUpdatedAt', 'updatedByUid'
+            ])
+          );
       }
 
       match /sopTemplates/{tplId} {
