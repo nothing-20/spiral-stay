@@ -5,7 +5,7 @@ import { studentService } from "../services/studentService";
 import { opsTaskService, OpsTaskItem } from "../services/opsTaskService";
 import { auditService, AuditLogEntry } from "../services/auditService";
 import { CanonicalTasksView } from "../components/staff/CanonicalTasksView";
-import { ROLE_LABELS } from "../types/user";
+import { normalizeCanonicalRole, ROLE_LABELS, UserRole } from "../types/user";
 import { getPublicAppOrigin } from "../utils/appUrl";
 import {
   AttendanceStatus,
@@ -300,6 +300,19 @@ export const StaffConsole: React.FC<StaffConsoleProps> = ({ defaultTab }) => {
       await reloadData();
     } catch (err: unknown) {
       toast.error(err instanceof Error ? err.message : "Failed to update account access.");
+    }
+  };
+
+  const handleChangeAccountRole = async (account: UserProfile, nextRole: UserRole) => {
+    if (account.role === nextRole) return;
+    try {
+      await staffService.updateStaffMember(account.uid, { role: nextRole }, actorName);
+      toast.success(
+        `${account.displayName || account.email} updated to ${ROLE_LABELS[nextRole] || nextRole}.`
+      );
+      await reloadData();
+    } catch (err: unknown) {
+      toast.error(err instanceof Error ? err.message : "Failed to update staff role.");
     }
   };
 
@@ -663,7 +676,8 @@ export const StaffConsole: React.FC<StaffConsoleProps> = ({ defaultTab }) => {
                 <option value="receptionist">Receptionist</option>
                 <option value="property_manager">Property Manager</option>
                 <option value="accountant">Accountant</option>
-                <option value="staff">Facility / Kitchen Staff</option>
+                <option value="kitchen">Kitchen Staff</option>
+                <option value="staff">Facility Staff</option>
                 <option value="org_admin">Organisation Admin</option>
                 <option value="operations">Operations (Legacy)</option>
                 <option value="tenant">Tenant Portal</option>
@@ -800,10 +814,18 @@ export const StaffConsole: React.FC<StaffConsoleProps> = ({ defaultTab }) => {
               {accounts.length === 0 ? (
                 <p className="text-xs text-muted-foreground">No synced user accounts found.</p>
               ) : (
-                accounts.map((acc) => (
+                accounts.map((acc) => {
+                  const canonRole = normalizeCanonicalRole(acc.role);
+                  const canSwitchRole =
+                    isOwner &&
+                    acc.uid !== user?.uid &&
+                    canonRole !== "tenant" &&
+                    canonRole !== "org_owner" &&
+                    canonRole !== "super_admin";
+                  return (
                   <div
                     key={acc.uid}
-                    className="flex items-center justify-between p-2.5 rounded-xl bg-secondary/40 border border-border/40 text-xs"
+                    className="flex flex-wrap items-center justify-between gap-2 p-2.5 rounded-xl bg-secondary/40 border border-border/40 text-xs"
                   >
                     <div className="min-w-0">
                       <span className="font-semibold block truncate">{acc.displayName || acc.email}</span>
@@ -812,17 +834,35 @@ export const StaffConsole: React.FC<StaffConsoleProps> = ({ defaultTab }) => {
                       </span>
                     </div>
                     {acc.uid !== user?.uid && (
-                      <Button
-                        size="sm"
-                        variant="outline"
-                        className="h-7 text-xs shrink-0"
-                        onClick={() => void handleToggleAccountStatus(acc)}
-                      >
-                        {acc.status === "disabled" ? "Enable" : "Disable"}
-                      </Button>
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        {canSwitchRole && (
+                          <select
+                            aria-label={`Change role for ${acc.displayName || acc.email}`}
+                            value={acc.role}
+                            onChange={(e) => void handleChangeAccountRole(acc, e.target.value as UserRole)}
+                            className="h-7 rounded-md border border-input bg-background text-foreground px-2 text-[11px]"
+                          >
+                            <option value="kitchen">Kitchen Staff</option>
+                            <option value="staff">Facility Staff</option>
+                            <option value="receptionist">Receptionist</option>
+                            <option value="property_manager">Property Manager</option>
+                            <option value="accountant">Accountant</option>
+                            <option value="org_admin">Organisation Admin</option>
+                          </select>
+                        )}
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          className="h-7 text-xs shrink-0"
+                          onClick={() => void handleToggleAccountStatus(acc)}
+                        >
+                          {acc.status === "disabled" ? "Enable" : "Disable"}
+                        </Button>
+                      </div>
                     )}
                   </div>
-                ))
+                  );
+                })
               )}
             </Card>
           </div>

@@ -155,6 +155,9 @@ export const StaffHomeView: React.FC<StaffHomeViewProps> = ({
     };
   }, [refreshTick, user, todayStr, todayDay, canReadKitchen]);
 
+  const isKitchenOnly = user?.role === "kitchen";
+  const showMaintenanceWidget = !isKitchenOnly || data.myIssuesCount > 0;
+
   const metrics: HomeMetricItem[] = [
     {
       id: "tasks",
@@ -165,18 +168,22 @@ export const StaffHomeView: React.FC<StaffHomeViewProps> = ({
       icon: ClipboardList,
       to: "/dashboard/operations/tasks",
     },
-    {
-      id: "issues",
-      label: "Assigned Issues",
-      value: data.visibleIssues.length,
-      hint:
-        data.myIssuesCount > 0
-          ? `${data.myIssuesCount} assigned to you`
-          : "Open maintenance queue",
-      tone: data.visibleIssues.length > 0 ? "warning" : "success",
-      icon: Wrench,
-      to: "/dashboard/operations/maintenance",
-    },
+    ...(showMaintenanceWidget
+      ? [
+          {
+            id: "issues",
+            label: "Assigned Issues",
+            value: data.visibleIssues.length,
+            hint:
+              data.myIssuesCount > 0
+                ? `${data.myIssuesCount} assigned to you`
+                : "Open maintenance queue",
+            tone: (data.visibleIssues.length > 0 ? "warning" : "success") as HomeMetricItem["tone"],
+            icon: Wrench,
+            to: "/dashboard/operations/maintenance",
+          },
+        ]
+      : []),
     {
       id: "attendance",
       label: "Today's Shift",
@@ -360,51 +367,53 @@ export const StaffHomeView: React.FC<StaffHomeViewProps> = ({
           ))}
         </HomeActionListCard>
 
-        {/* Assigned Maintenance / Facility Issues */}
-        <HomeActionListCard
-          title="Assigned Maintenance Issues"
-          subtitle="Update repair status directly as you work"
-          icon={Wrench}
-          count={data.visibleIssues.length}
-          viewAllTo="/dashboard/operations/maintenance"
-          hasItems={data.visibleIssues.length > 0}
-          emptyTitle="No pending maintenance issues"
-          emptyDescription="Assigned facility issues will appear here."
-        >
-          {data.visibleIssues.slice(0, 4).map((issue) => (
-            <div
-              key={issue.id}
-              className="p-2.5 rounded-xl border border-border/60 bg-muted/20 flex items-center justify-between gap-2 text-xs"
-            >
-              <div className="min-w-0">
-                <p className="font-bold text-foreground truncate">{issue.title}</p>
-                <p className="text-[11px] text-muted-foreground truncate">
-                  {issue.roomNumber ? `Room ${issue.roomNumber} · ` : ""}
-                  {issue.priority} · {issue.status}
-                </p>
-              </div>
-              <div className="flex items-center gap-1.5 shrink-0">
-                {issue.status === "Open" && (
+        {/* Assigned Maintenance / Facility Issues (omitted for Kitchen Staff unless an issue is assigned) */}
+        {showMaintenanceWidget && (
+          <HomeActionListCard
+            title="Assigned Maintenance Issues"
+            subtitle="Update repair status directly as you work"
+            icon={Wrench}
+            count={data.visibleIssues.length}
+            viewAllTo="/dashboard/operations/maintenance"
+            hasItems={data.visibleIssues.length > 0}
+            emptyTitle="No pending maintenance issues"
+            emptyDescription="Assigned facility issues will appear here."
+          >
+            {data.visibleIssues.slice(0, 4).map((issue) => (
+              <div
+                key={issue.id}
+                className="p-2.5 rounded-xl border border-border/60 bg-muted/20 flex items-center justify-between gap-2 text-xs"
+              >
+                <div className="min-w-0">
+                  <p className="font-bold text-foreground truncate">{issue.title}</p>
+                  <p className="text-[11px] text-muted-foreground truncate">
+                    {issue.roomNumber ? `Room ${issue.roomNumber} · ` : ""}
+                    {issue.priority} · {issue.status}
+                  </p>
+                </div>
+                <div className="flex items-center gap-1.5 shrink-0">
+                  {issue.status === "Open" && (
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      onClick={() => void handleIssueStatus(issue.id, "In Progress")}
+                      className="h-7 text-[11px]"
+                    >
+                      Start
+                    </Button>
+                  )}
                   <Button
                     size="sm"
-                    variant="outline"
-                    onClick={() => void handleIssueStatus(issue.id, "In Progress")}
+                    onClick={() => void handleIssueStatus(issue.id, "Resolved")}
                     className="h-7 text-[11px]"
                   >
-                    Start
+                    Resolve
                   </Button>
-                )}
-                <Button
-                  size="sm"
-                  onClick={() => void handleIssueStatus(issue.id, "Resolved")}
-                  className="h-7 text-[11px]"
-                >
-                  Resolve
-                </Button>
+                </div>
               </div>
-            </div>
-          ))}
-        </HomeActionListCard>
+            ))}
+          </HomeActionListCard>
+        )}
 
         {/* Kitchen & Meal Schedule (only when permitted) */}
         {canReadKitchen && (
