@@ -556,7 +556,7 @@ test("Document Vault & Tenant Portal inline preview, readable digital agreements
   const routesSrc = readFileSync(path.join(rootDir, "src", "app", "routes.tsx"), "utf8");
   assert.ok(routesSrc.includes("Document Vault Restricted Segment"));
 
-  const fnSrc = readFileSync(path.join(rootDir, "functions", "src", "index.ts"), "utf8");
+  const fnSrc = readFileSync(path.join(rootDir, "functions-claims", "src", "index.ts"), "utf8");
   assert.ok(fnSrc.includes("export const syncStorageClaims"));
   assert.ok(fnSrc.includes("export const syncUserStorageClaimsOnWrite"));
 
