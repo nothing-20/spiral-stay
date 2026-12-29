@@ -35,6 +35,7 @@ export interface DocVersion {
   downloadURL?: string;
   storagePath?: string;
   mimeType?: string;
+  textContent?: string;
 }
 
 export interface HostelDocument {
@@ -49,8 +50,10 @@ export interface HostelDocument {
   downloadURL?: string;
   storagePath?: string;
   mimeType?: string;
+  textContent?: string;
   uploadedAt: string;
   uploadedBy: string;
+  uploadedByUid?: string;
   verificationStatus: "Pending" | "Verified" | "Rejected";
   verifiedBy?: string;
   verifiedAt?: string;

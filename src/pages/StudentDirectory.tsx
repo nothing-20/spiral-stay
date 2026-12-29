@@ -877,16 +877,22 @@ export const StudentDirectory: React.FC = () => {
                       Uploaded Vault Files ({activeStudentDocs.length})
                     </span>
                     {activeStudentDocs.map((doc) => (
-                      <div key={doc.id} className="p-2.5 rounded-xl bg-secondary/40 border border-border/50 flex items-center justify-between">
-                        <div>
-                          <span className="font-semibold block">{doc.name}</span>
+                      <div key={doc.id} className="p-2.5 rounded-xl bg-secondary/40 border border-border/50 flex items-center justify-between gap-2">
+                        <div className="min-w-0">
+                          <span className="font-semibold block truncate">{doc.name}</span>
                           <span className="text-[10px] text-muted-foreground">{doc.type} · {doc.verificationStatus}</span>
                         </div>
-                        {doc.downloadURL && (
-                          <a href={doc.downloadURL} target="_blank" rel="noreferrer" className="text-primary font-bold hover:underline">
-                            Open
-                          </a>
-                        )}
+                        <button
+                          type="button"
+                          onClick={() =>
+                            navigate(
+                              `/dashboard/owner/documents?studentId=${activeStudent.id}&docId=${encodeURIComponent(doc.id)}`
+                            )
+                          }
+                          className="text-primary font-bold hover:underline shrink-0 text-xs cursor-pointer"
+                        >
+                          View / Open
+                        </button>
                       </div>
                     ))}
                   </div>

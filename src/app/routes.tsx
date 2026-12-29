@@ -203,10 +203,6 @@ export const router = createBrowserRouter([
                 element: <PropertyManagement />,
               },
               {
-                path: "owner/documents",
-                element: <DocumentConsole />,
-              },
-              {
                 path: "owner/twin",
                 element: <DigitalTwin />,
               },
@@ -233,6 +229,30 @@ export const router = createBrowserRouter([
               {
                 path: "operations/notifications",
                 element: <AnnouncementsConsole />,
+              },
+            ],
+          },
+
+          // Document Vault Restricted Segment (Authorized Staff, Receptionist, Managers, Accountant & Owners; excludes general kitchen/waiter/staff)
+          {
+            element: (
+              <ProtectedRoute
+                allowedRoles={[
+                  "owner",
+                  "org_owner",
+                  "org_admin",
+                  "operations",
+                  "property_manager",
+                  "receptionist",
+                  "accountant",
+                  "super_admin",
+                ]}
+              />
+            ),
+            children: [
+              {
+                path: "owner/documents",
+                element: <DocumentConsole />,
               },
             ],
           },
