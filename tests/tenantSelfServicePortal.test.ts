@@ -555,4 +555,17 @@ test("Document Vault & Tenant Portal inline preview, readable digital agreements
 
   const routesSrc = readFileSync(path.join(rootDir, "src", "app", "routes.tsx"), "utf8");
   assert.ok(routesSrc.includes("Document Vault Restricted Segment"));
+
+  const fnSrc = readFileSync(path.join(rootDir, "functions", "src", "index.ts"), "utf8");
+  assert.ok(fnSrc.includes("export const syncStorageClaims"));
+  assert.ok(fnSrc.includes("export const syncUserStorageClaimsOnWrite"));
+
+  const storageRulesSrc = readFileSync(path.join(rootDir, "storage.rules"), "utf8");
+  assert.ok(storageRulesSrc.includes("function hasStorageClaims()"));
+  assert.ok(storageRulesSrc.includes("function isTenantSelfStorage(hostelId, studentId)"));
+  assert.ok(storageRulesSrc.includes("request.auth.token.linkedStudentId == studentId"));
+
+  const storageSvcSrc = readFileSync(path.join(rootDir, "src", "services", "storageService.ts"), "utf8");
+  assert.ok(storageSvcSrc.includes("tryRefreshClaimsAndRetryUpload"));
+  assert.ok(storageSvcSrc.includes("buildInlineFallbackMetadata"));
 });

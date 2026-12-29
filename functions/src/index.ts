@@ -4,7 +4,7 @@ import { getAuth } from "firebase-admin/auth";
 import { getFirestore, type Firestore } from "firebase-admin/firestore";
 import { getMessaging } from "firebase-admin/messaging";
 import { setGlobalOptions } from "firebase-functions/v2";
-import { onDocumentCreated } from "firebase-functions/v2/firestore";
+import { onDocumentCreated, onDocumentWritten } from "firebase-functions/v2/firestore";
 import { HttpsError, onCall, onRequest } from "firebase-functions/v2/https";
 import { onSchedule } from "firebase-functions/v2/scheduler";
 import * as logger from "firebase-functions/logger";
@@ -939,6 +939,89 @@ export const verifyLatestBackupStatus = onCall(
       requestedAt: latest.requestedAt,
       outputUriPrefix: latest.outputUriPrefix,
     };
+  }
+);
+
+async function syncStorageClaimsForUid(uid: string): Promise<{
+  synced: boolean;
+  role: string | null;
+  hostelId: string | null;
+  linkedStudentId: string | null;
+  status: string;
+}> {
+  const [userSnap, authUser] = await Promise.all([
+    adminDb.doc(`users/${uid}`).get(),
+    adminAuth.getUser(uid),
+  ]);
+  const existingClaims = { ...(authUser.customClaims || {}) };
+  if (!userSnap.exists) {
+    await adminAuth.setCustomUserClaims(uid, {
+      ...existingClaims,
+      role: null,
+      hostelId: null,
+      linkedStudentId: null,
+      assignedPropertyIds: [],
+      status: "disabled",
+    });
+    return { synced: true, role: null, hostelId: null, linkedStudentId: null, status: "disabled" };
+  }
+
+  const profile = userSnap.data() || {};
+  const role = typeof profile.role === "string" && profile.role.trim() ? profile.role.trim() : null;
+  const hostelId = typeof profile.hostelId === "string" && profile.hostelId.trim() ? profile.hostelId.trim() : null;
+  const linkedStudentId =
+    typeof profile.linkedStudentId === "string" && profile.linkedStudentId.trim()
+      ? profile.linkedStudentId.trim()
+      : null;
+  const assignedPropertyIds = Array.isArray(profile.assignedPropertyIds)
+    ? profile.assignedPropertyIds
+        .filter((id): id is string => typeof id === "string" && id.trim().length > 0)
+        .slice(0, 25)
+    : [];
+  const status = profile.status === "disabled" ? "disabled" : "active";
+
+  await adminAuth.setCustomUserClaims(uid, {
+    ...existingClaims,
+    role,
+    hostelId,
+    linkedStudentId,
+    assignedPropertyIds,
+    status,
+  });
+
+  return { synced: true, role, hostelId, linkedStudentId, status };
+}
+
+export const syncStorageClaims = onCall(
+  { enforceAppCheck: ENFORCE_APP_CHECK },
+  async (request) => {
+    const uid = request.auth?.uid;
+    if (!uid) {
+      throw new HttpsError("unauthenticated", "Authentication required to sync session claims.");
+    }
+    try {
+      return await syncStorageClaimsForUid(uid);
+    } catch (err) {
+      logStructured("error", "storage-claims", "Failed to synchronize user custom claims", {
+        reason: err instanceof Error ? err.message : "unknown",
+      });
+      throw new HttpsError("internal", "Could not synchronize user access claims.");
+    }
+  }
+);
+
+export const syncUserStorageClaimsOnWrite = onDocumentWritten(
+  { document: "users/{uid}", database: firestoreDatabaseId },
+  async (event) => {
+    const uid = event.params.uid;
+    if (!uid) return;
+    try {
+      await syncStorageClaimsForUid(uid);
+    } catch (err) {
+      logStructured("warn", "storage-claims", "Background user claims sync skipped", {
+        reason: err instanceof Error ? err.message : "unknown",
+      });
+    }
   }
 );
 

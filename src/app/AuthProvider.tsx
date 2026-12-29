@@ -1,9 +1,11 @@
 import React, { createContext, useContext, useEffect, useRef, useState } from 'react';
 import { onAuthStateChanged, signOut, User as FirebaseUser } from 'firebase/auth';
 import { doc, getDoc, onSnapshot, updateDoc } from 'firebase/firestore';
+import { httpsCallable } from 'firebase/functions';
 import {
   auth,
   db,
+  functions,
   isFirebaseConfigured,
   isProductionRuntime,
   purgeFirestorePersistenceAndReset,
@@ -448,6 +450,27 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
               resolvedProfile.linkedStudentId,
               resolvedProfile.organisationId
             );
+
+            // Sync custom claims non-blockingly so Storage rules work cleanly with named Firestore DB (`default`)
+            if (functions) {
+              void firebaseUser
+                .getIdTokenResult()
+                .then(async (tokenResult) => {
+                  const c = tokenResult.claims;
+                  const needsSync =
+                    c.hostelId !== resolvedProfile.hostelId ||
+                    c.role !== resolvedProfile.role ||
+                    (resolvedProfile.linkedStudentId || null) !== (c.linkedStudentId || null);
+                  if (needsSync && functions) {
+                    const syncFn = httpsCallable(functions, 'syncStorageClaims');
+                    await syncFn({});
+                    await firebaseUser.getIdToken(true);
+                  }
+                })
+                .catch(() => {
+                  // Non-blocking: Storage service provides encrypted Firestore fallback when claims callable is unavailable
+                });
+            }
           }
 
           // Live listener on users/{uid}: immediately revoke access if owner disables this account mid-session

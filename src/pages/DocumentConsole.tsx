@@ -10,6 +10,7 @@ import { isInPropertyScope, resolveUserPropertyScope } from "../utils/propertySc
 import {
   buildReadableDocumentText,
   getDocumentPreviewKind,
+  openOrDownloadDocumentUrl,
   triggerPdfDownload,
 } from "../utils/documentPreview";
 import { useToast } from "../hooks/useToast";
@@ -462,7 +463,7 @@ export const DocumentConsole: React.FC = () => {
     try {
       const url = await storageService.resolveAuthorizedDownloadUrl(storagePath, fallbackUrl);
       if (url) {
-        window.open(url, "_blank", "noopener,noreferrer");
+        openOrDownloadDocumentUrl(url, fileName, "open");
         return;
       }
       if (textContent) {
@@ -1091,23 +1092,23 @@ export const DocumentConsole: React.FC = () => {
                 <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
                   {effectiveUrl && (
                     <>
-                      <a
-                        href={effectiveUrl}
-                        target="_blank"
-                        rel="noreferrer"
-                        className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-primary text-primary-foreground text-[11px] font-bold hover:opacity-90"
+                      <Button
+                        type="button"
+                        size="sm"
+                        className="h-8 text-[11px]"
+                        onClick={() => openOrDownloadDocumentUrl(effectiveUrl, previewDoc.fileName, "open")}
                       >
-                        <ExternalLink className="h-3.5 w-3.5" /> Open Attachment
-                      </a>
-                      <a
-                        href={effectiveUrl}
-                        target="_blank"
-                        rel="noreferrer"
-                        download={previewDoc.fileName}
-                        className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg border border-border bg-background text-foreground text-[11px] font-semibold hover:bg-muted"
+                        <ExternalLink className="h-3.5 w-3.5 mr-1" /> Open Attachment
+                      </Button>
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        className="h-8 text-[11px]"
+                        onClick={() => openOrDownloadDocumentUrl(effectiveUrl, previewDoc.fileName, "download")}
                       >
-                        <Download className="h-3.5 w-3.5" /> Download
-                      </a>
+                        <Download className="h-3.5 w-3.5 mr-1" /> Download
+                      </Button>
                     </>
                   )}
                   {!effectiveUrl && readableText && (
