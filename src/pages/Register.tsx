@@ -362,6 +362,8 @@ export const Register: React.FC = () => {
             "accountant",
             "receptionist",
             "staff",
+            "kitchen",
+            "waiter",
             "tenant",
           ]);
           const assignedRole =

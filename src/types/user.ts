@@ -111,6 +111,8 @@ export interface StaffInvite {
     | 'accountant'
     | 'receptionist'
     | 'staff'
+    | 'kitchen'
+    | 'waiter'
     | 'operations'
     | 'tenant';
   linkedStudentId?: string;

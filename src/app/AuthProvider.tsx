@@ -492,7 +492,16 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
               clearClientSessionState('Your operator account has been disabled by the hostel owner.');
               await signOut(firebaseAuth).catch(() => undefined);
               await purgeFirestorePersistenceAndReset({ reinitialize: true });
+              return;
             }
+            const nextLiveRole = normalizeRole(liveData.role);
+            setUser((prev) => {
+              if (!prev || prev.role === nextLiveRole) return prev;
+              if (prev.hostelId) {
+                cloudSyncService.setSessionContext(prev.hostelId, prev.uid, nextLiveRole);
+              }
+              return { ...prev, role: nextLiveRole };
+            });
           });
 
           updateDoc(userDocRef, { lastLogin: new Date().toISOString() }).catch(() => {

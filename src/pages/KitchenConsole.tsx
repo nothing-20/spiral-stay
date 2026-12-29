@@ -329,9 +329,13 @@ export const KitchenConsole: React.FC = () => {
       {/* 2. COMPACT 3-STAT KITCHEN CARD */}
       <div className="grid grid-cols-3 gap-1.5 sm:gap-2.5 p-2.5 sm:p-3.5 rounded-2xl bg-card border border-border/70 shadow-sm text-center">
         <div className="space-y-0.5 min-w-0">
-          <span className="text-[10px] text-muted-foreground font-semibold uppercase block truncate">Meal Cost</span>
+          <span className="text-[10px] text-muted-foreground font-semibold uppercase block truncate">
+            {user?.role === "kitchen" ? "Active Meal Plans" : "Meal Cost"}
+          </span>
           <span className="text-sm sm:text-lg font-bold font-display text-foreground">
-            ₹{dashboardStats.todayConsumptionCost.toLocaleString()}
+            {user?.role === "kitchen"
+              ? `${mealSubs.filter((s) => s.active).length}`
+              : `₹${dashboardStats.todayConsumptionCost.toLocaleString()}`}
           </span>
         </div>
 
@@ -345,9 +349,13 @@ export const KitchenConsole: React.FC = () => {
         </div>
 
         <div className="space-y-0.5 min-w-0">
-          <span className="text-[10px] text-muted-foreground font-semibold uppercase block truncate">Stock Value</span>
+          <span className="text-[10px] text-muted-foreground font-semibold uppercase block truncate">
+            {user?.role === "kitchen" ? "Stock Items" : "Stock Value"}
+          </span>
           <span className="text-sm sm:text-lg font-bold font-display text-foreground">
-            ₹{dashboardStats.totalInventoryValue.toLocaleString()}
+            {user?.role === "kitchen"
+              ? `${items.length}`
+              : `₹${dashboardStats.totalInventoryValue.toLocaleString()}`}
           </span>
         </div>
       </div>

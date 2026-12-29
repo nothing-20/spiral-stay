@@ -286,4 +286,12 @@ test("UX-6 Tenant Portal, Super Admin Console & Routes preserve mobile fixed she
   assert.ok(staffSrc.includes("CanonicalTasksView"));
   assert.ok(staffSrc.includes("Staff & Team"));
   assert.ok(staffSrc.includes("Role Permissions Matrix"));
+  assert.ok(staffSrc.includes('value="kitchen"'));
+  assert.ok(staffSrc.includes("handleChangeAccountRole"));
+
+  const regSrc = readFileSync(path.join(rootDir, "src", "pages", "Register.tsx"), "utf8");
+  assert.ok(regSrc.includes('"kitchen"'));
+
+  const kitchenSrc = readFileSync(path.join(rootDir, "src", "pages", "KitchenConsole.tsx"), "utf8");
+  assert.ok(kitchenSrc.includes('user?.role === "kitchen" ? "Active Meal Plans"'));
 });
