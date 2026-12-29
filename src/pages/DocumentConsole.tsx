@@ -10,7 +10,7 @@ import { isInPropertyScope, resolveUserPropertyScope } from "../utils/propertySc
 import {
   buildReadableDocumentText,
   getDocumentPreviewKind,
-  triggerTextDownload,
+  triggerPdfDownload,
 } from "../utils/documentPreview";
 import { useToast } from "../hooks/useToast";
 import { useDialog } from "../hooks/useDialog";
@@ -466,7 +466,7 @@ export const DocumentConsole: React.FC = () => {
         return;
       }
       if (textContent) {
-        triggerTextDownload(fileName, textContent);
+        triggerPdfDownload(fileName, textContent);
         return;
       }
       toast.warning("No uploaded file attachment is linked to this version.");
@@ -1116,9 +1116,9 @@ export const DocumentConsole: React.FC = () => {
                       size="sm"
                       variant="outline"
                       className="h-8 text-[11px]"
-                      onClick={() => triggerTextDownload(previewDoc.fileName, readableText)}
+                      onClick={() => triggerPdfDownload(previewDoc.fileName, readableText, previewDoc.name)}
                     >
-                      <Download className="h-3.5 w-3.5 mr-1" /> Download Agreement (.txt)
+                      <Download className="h-3.5 w-3.5 mr-1" /> Download PDF
                     </Button>
                   )}
                   {!previewLoading && !effectiveUrl && !readableText && (

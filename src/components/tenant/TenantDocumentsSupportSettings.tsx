@@ -40,7 +40,7 @@ import { tenantSupportService } from "../../services/tenantSupportService";
 import {
   buildReadableDocumentText,
   getDocumentPreviewKind,
-  triggerTextDownload,
+  triggerPdfDownload,
 } from "../../utils/documentPreview";
 import { TenantNavId } from "./TenantHomeOverview";
 
@@ -149,7 +149,7 @@ export const TenantDocumentsSection: React.FC<{
       }
       const readableText = buildReadableDocumentText(doc);
       if (readableText) {
-        triggerTextDownload(doc.fileName, readableText);
+        triggerPdfDownload(doc.fileName, readableText, doc.name);
         return;
       }
       onToast("error", "File download link is unavailable.");
@@ -424,10 +424,10 @@ export const TenantDocumentsSection: React.FC<{
                 ) : readableText ? (
                   <button
                     type="button"
-                    onClick={() => triggerTextDownload(previewDoc.fileName, readableText)}
+                    onClick={() => triggerPdfDownload(previewDoc.fileName, readableText, previewDoc.name)}
                     className="px-3 py-1.5 rounded-lg bg-primary text-primary-foreground text-xs font-semibold inline-flex items-center gap-1 cursor-pointer"
                   >
-                    <Download className="h-3.5 w-3.5" /> Download (.txt)
+                    <Download className="h-3.5 w-3.5" /> Download PDF
                   </button>
                 ) : null}
                 <button

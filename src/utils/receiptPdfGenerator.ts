@@ -8,7 +8,7 @@ function escapePdfText(text: string): string {
     .replace(/\)/g, "\\)");
 }
 
-function buildSinglePagePdfBytes(lines: Array<{ text: string; size?: number; bold?: boolean }>): Uint8Array {
+export function buildSinglePagePdfBytes(lines: Array<{ text: string; size?: number; bold?: boolean }>): Uint8Array {
   const cmds: string[] = ["BT"];
   let y = 780;
   for (const line of lines) {
