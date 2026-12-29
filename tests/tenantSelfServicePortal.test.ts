@@ -568,4 +568,8 @@ test("Document Vault & Tenant Portal inline preview, readable digital agreements
   const storageSvcSrc = readFileSync(path.join(rootDir, "src", "services", "storageService.ts"), "utf8");
   assert.ok(storageSvcSrc.includes("tryRefreshClaimsAndRetryUpload"));
   assert.ok(storageSvcSrc.includes("buildInlineFallbackMetadata"));
+
+  const mainSrc = readFileSync(path.join(rootDir, "src", "main.tsx"), "utf8");
+  assert.ok(mainSrc.includes("controllerchange"));
+  assert.ok(mainSrc.includes("reg?.update()"));
 });
