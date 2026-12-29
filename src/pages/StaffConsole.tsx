@@ -658,7 +658,7 @@ export const StaffConsole: React.FC<StaffConsoleProps> = ({ defaultTab }) => {
               <select
                 value={inviteRole}
                 onChange={(e) => setInviteRole(e.target.value as StaffInvite["role"])}
-                className="h-9 rounded-md border border-input bg-transparent px-2.5 text-xs shrink-0"
+                className="h-9 rounded-md border border-input bg-background text-foreground px-2.5 text-xs shrink-0"
               >
                 <option value="receptionist">Receptionist</option>
                 <option value="property_manager">Property Manager</option>
@@ -680,7 +680,7 @@ export const StaffConsole: React.FC<StaffConsoleProps> = ({ defaultTab }) => {
                       setInviteEmail(matchedStu.email);
                     }
                   }}
-                  className="h-9 rounded-md border border-input bg-transparent px-2.5 text-xs shrink-0"
+                  className="h-9 rounded-md border border-input bg-background text-foreground px-2.5 text-xs shrink-0"
                 >
                   <option value="">Select active resident *</option>
                   {studentService
