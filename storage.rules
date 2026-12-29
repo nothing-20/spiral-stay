@@ -16,34 +16,106 @@ service firebase.storage {
         && firestore.exists(/databases/default/documents/users/$(request.auth.uid));
     }
 
-    function isActiveMember(hostelId) {
-      return hasProfile()
-        && (!('status' in userDoc()) || userDoc().status == 'active')
+    // Prefer Firebase Auth custom claims (required in production when Firestore uses named DB `default` instead of `(default)`),
+    // falling back to Firestore cross-service lookup in emulators or legacy un-minted sessions.
+    function hasStorageClaims() {
+      return isSignedIn()
+        && ('role' in request.auth.token)
+        && request.auth.token.role is string
+        && ('hostelId' in request.auth.token)
+        && request.auth.token.hostelId is string;
+    }
+
+    function claimActiveMember(hostelId) {
+      return hasStorageClaims()
+        && (!('status' in request.auth.token) || request.auth.token.status == 'active')
         && (
-          userDoc().hostelId == hostelId
-          || ('assignedPropertyIds' in userDoc() && hostelId in userDoc().assignedPropertyIds)
+          request.auth.token.hostelId == hostelId
+          || ('assignedPropertyIds' in request.auth.token
+              && request.auth.token.assignedPropertyIds is list
+              && hostelId in request.auth.token.assignedPropertyIds)
+        );
+    }
+
+    function isActiveMember(hostelId) {
+      return claimActiveMember(hostelId)
+        || (
+          !hasStorageClaims()
+          && hasProfile()
+          && (!('status' in userDoc()) || userDoc().status == 'active')
+          && (
+            userDoc().hostelId == hostelId
+            || ('assignedPropertyIds' in userDoc() && hostelId in userDoc().assignedPropertyIds)
+          )
         );
     }
 
     function isStaffOrManager(hostelId) {
-      return isActiveMember(hostelId)
-        && userDoc().role in [
-          'owner', 'org_owner', 'org_admin', 'property_manager',
-          'accountant', 'receptionist', 'staff', 'operations', 'kitchen', 'waiter', 'super_admin'
-        ];
+      return isActiveMember(hostelId) && (
+        (
+          hasStorageClaims()
+          && request.auth.token.role in [
+            'owner', 'org_owner', 'org_admin', 'property_manager',
+            'accountant', 'receptionist', 'staff', 'operations', 'kitchen', 'waiter', 'super_admin'
+          ]
+        )
+        || (
+          !hasStorageClaims()
+          && userDoc().role in [
+            'owner', 'org_owner', 'org_admin', 'property_manager',
+            'accountant', 'receptionist', 'staff', 'operations', 'kitchen', 'waiter', 'super_admin'
+          ]
+        )
+      );
     }
 
     function isDocsAuthorized(hostelId) {
-      return isActiveMember(hostelId)
-        && userDoc().role in [
-          'owner', 'org_owner', 'org_admin', 'property_manager',
-          'accountant', 'receptionist', 'operations', 'super_admin'
-        ];
+      return isActiveMember(hostelId) && (
+        (
+          hasStorageClaims()
+          && request.auth.token.role in [
+            'owner', 'org_owner', 'org_admin', 'property_manager',
+            'accountant', 'receptionist', 'operations', 'super_admin'
+          ]
+        )
+        || (
+          !hasStorageClaims()
+          && userDoc().role in [
+            'owner', 'org_owner', 'org_admin', 'property_manager',
+            'accountant', 'receptionist', 'operations', 'super_admin'
+          ]
+        )
+      );
     }
 
     function isOwner(hostelId) {
-      return isActiveMember(hostelId)
-        && (userDoc().role in ['owner', 'org_owner', 'org_admin', 'super_admin']);
+      return isActiveMember(hostelId) && (
+        (
+          hasStorageClaims()
+          && request.auth.token.role in ['owner', 'org_owner', 'org_admin', 'super_admin']
+        )
+        || (
+          !hasStorageClaims()
+          && userDoc().role in ['owner', 'org_owner', 'org_admin', 'super_admin']
+        )
+      );
+    }
+
+    function isTenantSelfStorage(hostelId, studentId) {
+      return isActiveMember(hostelId) && (
+        (
+          hasStorageClaims()
+          && request.auth.token.role in ['tenant', 'customer']
+          && ('linkedStudentId' in request.auth.token)
+          && request.auth.token.linkedStudentId == studentId
+        )
+        || (
+          !hasStorageClaims()
+          && userDoc().role in ['tenant', 'customer']
+          && ('linkedStudentId' in userDoc())
+          && userDoc().linkedStudentId == studentId
+        )
+      );
     }
 
     function isAllowedFile() {
@@ -58,22 +130,10 @@ service firebase.storage {
     // Authorized document operators (owners, managers, receptionists, accountants) can read/update resident KYC files;
     // general kitchen/waiter/maintenance staff are blocked; tenants can ONLY read and create new uploads in their own folder.
     match /hostels/{hostelId}/documents/Student/{studentId}/{fileName} {
-      allow read: if isDocsAuthorized(hostelId)
-        || (
-          isActiveMember(hostelId)
-          && userDoc().role in ['tenant', 'customer']
-          && 'linkedStudentId' in userDoc()
-          && userDoc().linkedStudentId == studentId
-        );
+      allow read: if isDocsAuthorized(hostelId) || isTenantSelfStorage(hostelId, studentId);
       allow create: if (
         (isDocsAuthorized(hostelId) && resource == null)
-        || (
-          resource == null
-          && isActiveMember(hostelId)
-          && userDoc().role in ['tenant', 'customer']
-          && 'linkedStudentId' in userDoc()
-          && userDoc().linkedStudentId == studentId
-        )
+        || (resource == null && isTenantSelfStorage(hostelId, studentId))
       ) && isAllowedFile();
       allow update: if isDocsAuthorized(hostelId) && isAllowedFile();
       allow delete: if isOwner(hostelId);
@@ -88,40 +148,18 @@ service firebase.storage {
 
     // Resident avatar photos scoped strictly to linkedStudentId
     match /hostels/{hostelId}/residents/{studentId}/{fileName} {
-      allow read: if isStaffOrManager(hostelId)
-        || (
-          isActiveMember(hostelId)
-          && userDoc().role in ['tenant', 'customer']
-          && 'linkedStudentId' in userDoc()
-          && userDoc().linkedStudentId == studentId
-        );
-      allow create: if resource == null
-        && isActiveMember(hostelId)
-        && userDoc().role in ['tenant', 'customer']
-        && 'linkedStudentId' in userDoc()
-        && userDoc().linkedStudentId == studentId
-        && isAllowedFile();
+      allow read: if isStaffOrManager(hostelId) || isTenantSelfStorage(hostelId, studentId);
+      allow create: if resource == null && isTenantSelfStorage(hostelId, studentId) && isAllowedFile();
       allow delete: if isOwner(hostelId);
     }
 
     // Complaint evidence and tenant support attachments scoped strictly to maintenance/support paths
     match /hostels/{hostelId}/{module}/Student/{studentId}/{fileName} {
       allow read: if module in ['maintenance', 'support']
-        && (
-          isStaffOrManager(hostelId)
-          || (
-            isActiveMember(hostelId)
-            && userDoc().role in ['tenant', 'customer']
-            && 'linkedStudentId' in userDoc()
-            && userDoc().linkedStudentId == studentId
-          )
-        );
+        && (isStaffOrManager(hostelId) || isTenantSelfStorage(hostelId, studentId));
       allow create: if resource == null
         && module in ['maintenance', 'support']
-        && isActiveMember(hostelId)
-        && userDoc().role in ['tenant', 'customer']
-        && 'linkedStudentId' in userDoc()
-        && userDoc().linkedStudentId == studentId
+        && isTenantSelfStorage(hostelId, studentId)
         && isAllowedFile();
       allow delete: if module in ['maintenance', 'support'] && isOwner(hostelId);
     }

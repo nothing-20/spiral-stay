@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import {
   AlertTriangle,
@@ -40,6 +40,7 @@ import { tenantSupportService } from "../../services/tenantSupportService";
 import {
   buildReadableDocumentText,
   getDocumentPreviewKind,
+  openOrDownloadDocumentUrl,
   triggerPdfDownload,
 } from "../../utils/documentPreview";
 import { TenantNavId } from "./TenantHomeOverview";
@@ -58,6 +59,7 @@ export const TenantDocumentsSection: React.FC<{
   const [docTitle, setDocTitle] = useState("");
   const [expiryDate, setExpiryDate] = useState("");
   const [file, setFile] = useState<File | null>(null);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [uploading, setUploading] = useState(false);
 
   const [corrDocName, setCorrDocName] = useState("");
@@ -106,6 +108,9 @@ export const TenantDocumentsSection: React.FC<{
       setDocTitle("");
       setExpiryDate("");
       setFile(null);
+      if (fileInputRef.current) {
+        fileInputRef.current.value = "";
+      }
       onRefresh();
       onToast("success", "Document uploaded securely and queued for property verification.");
     } catch (err) {
@@ -144,7 +149,7 @@ export const TenantDocumentsSection: React.FC<{
     try {
       const url = await storageService.resolveAuthorizedDownloadUrl(doc.storagePath, doc.downloadURL);
       if (url) {
-        window.open(url, "_blank", "noopener,noreferrer");
+        openOrDownloadDocumentUrl(url, doc.fileName, "download");
         return;
       }
       const readableText = buildReadableDocumentText(doc);
@@ -230,6 +235,7 @@ export const TenantDocumentsSection: React.FC<{
           <div>
             <label className="block text-xs font-medium mb-1">Select File (PDF / Image) *</label>
             <input
+              ref={fileInputRef}
               type="file"
               accept="image/*,application/pdf"
               required
@@ -413,14 +419,22 @@ export const TenantDocumentsSection: React.FC<{
               </div>
               <div className="flex justify-end gap-2 p-4 border-t border-border bg-muted/10">
                 {effectiveUrl ? (
-                  <a
-                    href={effectiveUrl}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="px-3 py-1.5 rounded-lg bg-primary text-primary-foreground text-xs font-semibold inline-flex items-center gap-1"
-                  >
-                    <ExternalLink className="h-3.5 w-3.5" /> Open Original
-                  </a>
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => openOrDownloadDocumentUrl(effectiveUrl, previewDoc.fileName, "open")}
+                      className="px-3 py-1.5 rounded-lg bg-primary text-primary-foreground text-xs font-semibold inline-flex items-center gap-1 cursor-pointer"
+                    >
+                      <ExternalLink className="h-3.5 w-3.5" /> Open Original
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => openOrDownloadDocumentUrl(effectiveUrl, previewDoc.fileName, "download")}
+                      className="px-3 py-1.5 rounded-lg border border-border text-xs font-semibold hover:bg-muted inline-flex items-center gap-1 cursor-pointer"
+                    >
+                      <Download className="h-3.5 w-3.5" /> Download
+                    </button>
+                  </>
                 ) : readableText ? (
                   <button
                     type="button"

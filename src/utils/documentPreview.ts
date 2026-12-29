@@ -168,3 +168,53 @@ export function triggerPdfDownload(fileName: string, content: string, title?: st
   document.body.removeChild(anchor);
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
+
+/**
+ * Safely opens or downloads both HTTPS Storage URLs and inline base64 `data:` URLs without
+ * triggering browser top-frame data-URL navigation blocks.
+ */
+export function openOrDownloadDocumentUrl(
+  url: string,
+  fileName: string,
+  mode: "open" | "download" = "open"
+): void {
+  if (!url.startsWith("data:")) {
+    if (mode === "open") {
+      window.open(url, "_blank", "noopener,noreferrer");
+      return;
+    }
+    const anchor = document.createElement("a");
+    anchor.href = url;
+    anchor.download = fileName;
+    anchor.target = "_blank";
+    anchor.rel = "noreferrer";
+    document.body.appendChild(anchor);
+    anchor.click();
+    document.body.removeChild(anchor);
+    return;
+  }
+
+  const commaIdx = url.indexOf(",");
+  if (commaIdx === -1) return;
+  const header = url.slice(5, commaIdx);
+  const mimeType = header.split(";")[0] || "application/octet-stream";
+  const body = url.slice(commaIdx + 1);
+  const isBase64 = header.includes(";base64");
+  const binary = isBase64 ? atob(body) : decodeURIComponent(body);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i += 1) {
+    bytes[i] = binary.charCodeAt(i);
+  }
+  const blobUrl = URL.createObjectURL(new Blob([bytes], { type: mimeType }));
+  if (mode === "open") {
+    window.open(blobUrl, "_blank", "noopener,noreferrer");
+  } else {
+    const anchor = document.createElement("a");
+    anchor.href = blobUrl;
+    anchor.download = fileName;
+    document.body.appendChild(anchor);
+    anchor.click();
+    document.body.removeChild(anchor);
+  }
+  setTimeout(() => URL.revokeObjectURL(blobUrl), 15000);
+}
