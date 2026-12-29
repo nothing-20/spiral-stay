@@ -41,6 +41,7 @@ export const StudentDirectory: React.FC = () => {
   const { user: currentUser } = useAuth();
   const { hasPermission } = usePermission();
   const canViewPii = hasPermission("view:pii");
+  const canDeleteResident = hasPermission("manage:system");
   const toast = useToast();
   const dialog = useDialog();
   const navigate = useNavigate();
@@ -87,7 +88,13 @@ export const StudentDirectory: React.FC = () => {
 
   // Notes state buffer
   const [noteInput, setNoteInput] = useState("");
-  const [portalInvite, setPortalInvite] = useState<{ studentId: string; code: string; url: string } | null>(null);
+  const [portalInvite, setPortalInvite] = useState<{
+    studentId: string;
+    code: string;
+    url: string;
+    hostelId: string;
+    email?: string;
+  } | null>(null);
   const [invitingTenant, setInvitingTenant] = useState(false);
 
   const loadStudents = () => {
@@ -304,7 +311,7 @@ export const StudentDirectory: React.FC = () => {
     if (invitingTenant) return;
     setInvitingTenant(true);
     try {
-      const hostelId = currentUser?.hostelId || cloudSyncService.getActiveHostelId() || "H-101";
+      const hostelId = stu.propertyId || currentUser?.hostelId || cloudSyncService.getActiveHostelId() || "H-101";
       const created = await staffService.createInvite(
         hostelId,
         stu.email || "",
@@ -319,13 +326,43 @@ export const StudentDirectory: React.FC = () => {
       );
       const originUrl = getPublicAppOrigin();
       const url = `${originUrl}/register?hostelId=${encodeURIComponent(hostelId)}&invite=${encodeURIComponent(created.id)}`;
-      setPortalInvite({ studentId: stu.id, code: created.id, url });
-      void navigator.clipboard?.writeText(`Tenant Portal Invite\nLink: ${url}\nHostel ID: ${hostelId}\nInvite Code: ${created.id}`);
+      setPortalInvite({
+        studentId: stu.id,
+        code: created.id,
+        url,
+        hostelId,
+        email: stu.email?.trim() || undefined,
+      });
+      void navigator.clipboard?.writeText(
+        `Tenant Portal Invite\nLink: ${url}\nHostel ID: ${hostelId}\nInvite Code: ${created.id}${stu.email ? `\nEmail: ${stu.email.trim()}` : ""}`
+      );
       toast.success(`Tenant portal invite ${created.id} created and link copied.`);
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Could not generate tenant portal invite.");
     } finally {
       setInvitingTenant(false);
+    }
+  };
+
+  const handlePermanentDeleteResident = async (stu: Student) => {
+    const confirmed = await dialog.confirm({
+      title: "Permanently Remove Resident Record?",
+      message: `Remove ${stu.name} (${stu.id}) from the active database and free their bed? Use Checkout instead if you want to keep stay history.`,
+      confirmLabel: "Delete Permanently",
+      variant: "destructive",
+    });
+    if (!confirmed) return;
+    try {
+      await studentService.deleteStudentAtomic(
+        stu.id,
+        currentUser?.displayName || currentUser?.email || "Owner",
+        { actorRole: currentUser?.role }
+      );
+      toast.success(`Resident record ${stu.name} (${stu.id}) permanently removed.`);
+      setActiveStudentId(null);
+      loadStudents();
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Unable to remove resident record.");
     }
   };
 
@@ -696,6 +733,18 @@ export const StudentDirectory: React.FC = () => {
                   Portal Invite
                 </Button>
               )}
+
+              {canDeleteResident && (
+                <Button
+                  variant="destructive"
+                  onClick={() => {
+                    if (activeStudent) void handlePermanentDeleteResident(activeStudent);
+                  }}
+                  className="h-11 text-xs font-semibold px-3"
+                >
+                  Delete Record
+                </Button>
+              )}
             </div>
           )
         }
@@ -707,6 +756,10 @@ export const StudentDirectory: React.FC = () => {
                 <div className="flex items-center justify-between font-bold text-emerald-700 dark:text-emerald-300">
                   <span>Tenant Portal Onboarding Ready</span>
                   <span className="font-mono">{portalInvite.code}</span>
+                </div>
+                <div className="text-[11px] text-foreground">
+                  Hostel ID: <span className="font-mono font-semibold">{portalInvite.hostelId}</span>
+                  {portalInvite.email ? ` · Must register with email: ${portalInvite.email}` : ""}
                 </div>
                 <p className="text-[11px] text-muted-foreground break-all">{portalInvite.url}</p>
               </div>

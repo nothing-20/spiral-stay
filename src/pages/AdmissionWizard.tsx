@@ -567,65 +567,80 @@ export const AdmissionWizard: React.FC = () => {
         }
       );
 
+      // Persist admitted state immediately so a post-admission upload/invoice hiccup never re-runs admission
+      setAdmittedStudent({
+        id: createdStudent.id,
+        name: createdStudent.name,
+        email: createdStudent.email,
+      });
+      setGeneratedInvite(null);
+
       // 2. Upload KYC / Agreement documents into Document Vault + Firebase Storage
-      if (aadhaarFile) {
-        const uploaded = await storageService.uploadDocumentFile(
-          "Student",
-          createdStudent.id,
-          `DOC-${Date.now()}-AADHAAR`,
-          aadhaarFile
-        );
-        await documentService.addDocument({
-          name: `${createdStudent.name} - Aadhaar ID`,
-          entityType: "Student",
-          entityId: createdStudent.id,
-          entityName: createdStudent.name,
-          type: "Identity Proof",
-          fileName: uploaded.fileName,
-          fileSize: uploaded.fileSize,
-          downloadURL: uploaded.downloadURL,
-          storagePath: uploaded.storagePath,
-          mimeType: uploaded.mimeType,
-          uploadedBy: actorName,
-          tags: ["KYC", "Aadhaar", "Admission"],
-        });
-      }
-      if (agreementFile || typedSignature.trim()) {
-        if (agreementFile) {
-          const uploadedAgr = await storageService.uploadDocumentFile(
+      const warnings: string[] = [];
+      try {
+        if (aadhaarFile) {
+          const uploaded = await storageService.uploadDocumentFile(
             "Student",
             createdStudent.id,
-            `DOC-${Date.now()}-AGR`,
-            agreementFile
+            `DOC-${Date.now()}-AADHAAR`,
+            aadhaarFile
           );
           await documentService.addDocument({
-            name: `${createdStudent.name} - Signed Agreement`,
+            name: `${createdStudent.name} - Aadhaar ID`,
             entityType: "Student",
             entityId: createdStudent.id,
             entityName: createdStudent.name,
-            type: "Agreement",
-            fileName: uploadedAgr.fileName,
-            fileSize: uploadedAgr.fileSize,
-            downloadURL: uploadedAgr.downloadURL,
-            storagePath: uploadedAgr.storagePath,
-            mimeType: uploadedAgr.mimeType,
+            type: "Identity Proof",
+            fileName: uploaded.fileName,
+            fileSize: uploaded.fileSize,
+            downloadURL: uploaded.downloadURL,
+            storagePath: uploaded.storagePath,
+            mimeType: uploaded.mimeType,
             uploadedBy: actorName,
-            tags: ["Agreement", "Admission"],
-          });
-        } else {
-          await documentService.addDocument({
-            name: `${createdStudent.name} - Digital Admission Agreement`,
-            entityType: "Student",
-            entityId: createdStudent.id,
-            entityName: createdStudent.name,
-            type: "Agreement",
-            fileName: `digital_agreement_${createdStudent.id}.txt`,
-            fileSize: "4 KB",
-            notes: `Digitally signed by '${typedSignature.trim()}' during admission.`,
-            uploadedBy: actorName,
-            tags: ["Digital-Signed", "Agreement"],
+            tags: ["KYC", "Aadhaar", "Admission"],
           });
         }
+        if (agreementFile || typedSignature.trim()) {
+          if (agreementFile) {
+            const uploadedAgr = await storageService.uploadDocumentFile(
+              "Student",
+              createdStudent.id,
+              `DOC-${Date.now()}-AGR`,
+              agreementFile
+            );
+            await documentService.addDocument({
+              name: `${createdStudent.name} - Signed Agreement`,
+              entityType: "Student",
+              entityId: createdStudent.id,
+              entityName: createdStudent.name,
+              type: "Agreement",
+              fileName: uploadedAgr.fileName,
+              fileSize: uploadedAgr.fileSize,
+              downloadURL: uploadedAgr.downloadURL,
+              storagePath: uploadedAgr.storagePath,
+              mimeType: uploadedAgr.mimeType,
+              uploadedBy: actorName,
+              tags: ["Agreement", "Admission"],
+            });
+          } else {
+            await documentService.addDocument({
+              name: `${createdStudent.name} - Digital Admission Agreement`,
+              entityType: "Student",
+              entityId: createdStudent.id,
+              entityName: createdStudent.name,
+              type: "Agreement",
+              fileName: `digital_agreement_${createdStudent.id}.txt`,
+              fileSize: "4 KB",
+              notes: `Digitally signed by '${typedSignature.trim()}' during admission.`,
+              uploadedBy: actorName,
+              tags: ["Digital-Signed", "Agreement"],
+            });
+          }
+        }
+      } catch (docErr) {
+        warnings.push(
+          docErr instanceof Error ? `KYC upload warning: ${docErr.message}` : "KYC upload skipped."
+        );
       }
 
       // 3. Dispatch StudentAdmitted Event (initializes Ledger + Deposit transaction)
@@ -651,33 +666,37 @@ export const AdmissionWizard: React.FC = () => {
 
       // 4. Generate initial Monthly Rent Invoice if enabled
       if (generateFirstInvoice && ledgerPreview.totalMonthly > 0) {
-        const currentPeriod = new Date().toISOString().slice(0, 7);
-        const dueDay = rentPlans.find((p) => p.id === selectedPlanId)?.dueDay || 5;
-        const dueDate = `${currentPeriod}-${String(Math.min(28, Math.max(1, dueDay))).padStart(2, "0")}`;
-        await invoiceService.createCustomInvoice({
-          studentId: createdStudent.id,
-          kind: "Monthly Rent",
-          amount: ledgerPreview.totalMonthly,
-          label: `Initial Monthly Rent (${currentPeriod})`,
-          dueDate,
-          periodKey: currentPeriod,
-          operator: actorName,
-          clientRequestId: `ADM-RENT-${createdStudent.id}-${currentPeriod}`,
-          notes: paymentRef ? `Ref at admission: ${paymentRef}` : "Generated on admission",
-        });
+        try {
+          const currentPeriod = new Date().toISOString().slice(0, 7);
+          const dueDay = rentPlans.find((p) => p.id === selectedPlanId)?.dueDay || 5;
+          const dueDate = `${currentPeriod}-${String(Math.min(28, Math.max(1, dueDay))).padStart(2, "0")}`;
+          await invoiceService.createCustomInvoice({
+            studentId: createdStudent.id,
+            kind: "Monthly Rent",
+            amount: ledgerPreview.totalMonthly,
+            label: `Initial Monthly Rent (${currentPeriod})`,
+            dueDate,
+            periodKey: currentPeriod,
+            operator: actorName,
+            clientRequestId: `ADM-RENT-${createdStudent.id}-${currentPeriod}`,
+            notes: paymentRef ? `Ref at admission: ${paymentRef}` : "Generated on admission",
+          });
+        } catch (invErr) {
+          warnings.push(
+            invErr instanceof Error ? `Initial invoice warning: ${invErr.message}` : "Invoice skipped."
+          );
+        }
       }
 
       if (activeDraftId) {
         admissionService.deleteDraft(activeDraftId);
         setSavedDrafts(admissionService.getDrafts(scope.primaryHostelId));
       }
-      setAdmittedStudent({
-        id: createdStudent.id,
-        name: createdStudent.name,
-        email: createdStudent.email,
-      });
-      setGeneratedInvite(null);
-      toast.success("Hostel admission authorized successfully!");
+      if (warnings.length > 0) {
+        toast.warning(`Resident admitted (${createdStudent.id}). ${warnings.join(" ")}`);
+      } else {
+        toast.success("Hostel admission authorized successfully!");
+      }
       setCurrentStep(8); // completed
     } catch (err: unknown) {
       toast.error(err instanceof Error ? err.message : "Failed processing admission.");
