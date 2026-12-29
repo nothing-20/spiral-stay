@@ -395,12 +395,19 @@ export const studentService = {
         : existing.communicationPreferences,
     };
 
-    studentService.saveStudents(list.map((s) => (s.id === studentId ? updated : s)));
-    await cloudSyncService.persistDoc(
-      "students",
-      updated.id,
-      updated as unknown as Record<string, unknown>
-    );
+    const nextList = list.map((s) => (s.id === studentId ? updated : s));
+    studentService.saveStudents(nextList);
+    try {
+      await cloudSyncService.persistDoc(
+        "students",
+        updated.id,
+        updated as unknown as Record<string, unknown>,
+        { throwOnError: true }
+      );
+    } catch (err) {
+      studentService.saveStudents(list);
+      throw err;
+    }
     return updated;
   },
 

@@ -138,7 +138,12 @@ export const visitorService = {
       updatedAt: now,
     };
     writeVisitors(list.map((v) => (v.id === visitorId ? updated : v)));
-    await cloudSyncService.persistDoc("visitors", updated.id, { ...updated });
+    try {
+      await cloudSyncService.persistDoc("visitors", updated.id, { ...updated }, { throwOnError: true });
+    } catch (err) {
+      writeVisitors(list);
+      throw err;
+    }
     return updated;
   },
 
@@ -153,7 +158,12 @@ export const visitorService = {
       updatedAt: new Date().toISOString(),
     };
     writeVisitors(list.map((v) => (v.id === visitorId ? updated : v)));
-    await cloudSyncService.persistDoc("visitors", updated.id, { ...updated });
+    try {
+      await cloudSyncService.persistDoc("visitors", updated.id, { ...updated }, { throwOnError: true });
+    } catch (err) {
+      writeVisitors(list);
+      throw err;
+    }
     return updated;
   },
 
@@ -243,7 +253,12 @@ export const visitorService = {
 
     const current = readVisitors();
     writeVisitors([record, ...current]);
-    await cloudSyncService.persistDoc("visitors", record.id, { ...record });
+    try {
+      await cloudSyncService.persistDoc("visitors", record.id, { ...record }, { throwOnError: true });
+    } catch (err) {
+      writeVisitors(current);
+      throw err;
+    }
     return record;
   },
 
@@ -265,7 +280,12 @@ export const visitorService = {
       updatedAt: new Date().toISOString(),
     };
     writeVisitors(list.map((v) => (v.id === visitorId ? updated : v)));
-    await cloudSyncService.persistDoc("visitors", updated.id, { ...updated });
+    try {
+      await cloudSyncService.persistDoc("visitors", updated.id, { ...updated }, { throwOnError: true });
+    } catch (err) {
+      writeVisitors(list);
+      throw err;
+    }
     return updated;
   },
 };

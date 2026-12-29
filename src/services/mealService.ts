@@ -232,7 +232,12 @@ export const mealService = {
       ? existingList.map((s) => (s.id === sub.id ? sub : s))
       : [sub, ...existingList];
     writeArr(SUBS_KEY, next);
-    await cloudSyncService.persistDoc("mealSubscriptions", sub.id, { ...sub });
+    try {
+      await cloudSyncService.persistDoc("mealSubscriptions", sub.id, { ...sub }, { throwOnError: true });
+    } catch (err) {
+      writeArr(SUBS_KEY, existingList);
+      throw err;
+    }
     return sub;
   },
 
@@ -306,7 +311,12 @@ export const mealService = {
       ? existingList.map((s) => (s.id === sub.id ? sub : s))
       : [sub, ...existingList];
     writeArr(SUBS_KEY, next);
-    await cloudSyncService.persistDoc("mealSubscriptions", sub.id, { ...sub });
+    try {
+      await cloudSyncService.persistDoc("mealSubscriptions", sub.id, { ...sub }, { throwOnError: true });
+    } catch (err) {
+      writeArr(SUBS_KEY, existingList);
+      throw err;
+    }
     return sub;
   },
 

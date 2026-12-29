@@ -87,7 +87,12 @@ export const tenantRequestService = {
     };
 
     writeRequests([record, ...existing]);
-    await cloudSyncService.persistDoc("tenantRequests", record.id, { ...record });
+    try {
+      await cloudSyncService.persistDoc("tenantRequests", record.id, { ...record }, { throwOnError: true });
+    } catch (err) {
+      writeRequests(existing);
+      throw err;
+    }
     return record;
   },
 
@@ -114,7 +119,12 @@ export const tenantRequestService = {
       ],
     };
     writeRequests(all.map((r) => (r.id === reqId ? updated : r)));
-    await cloudSyncService.persistDoc("tenantRequests", updated.id, { ...updated });
+    try {
+      await cloudSyncService.persistDoc("tenantRequests", updated.id, { ...updated }, { throwOnError: true });
+    } catch (err) {
+      writeRequests(all);
+      throw err;
+    }
     return updated;
   },
 

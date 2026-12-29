@@ -39,6 +39,7 @@ import { organisationService } from "../services/organisationService";
 import { documentService } from "../services/documentService";
 import { tenantRequestService } from "../services/tenantRequestService";
 import { tenantSupportService } from "../services/tenantSupportService";
+import { cloudSyncService } from "../services/cloudSyncService";
 import { usePageSeo } from "../utils/seo";
 import {
   TenantHomeOverview,
@@ -133,6 +134,7 @@ export const TenantPortal: React.FC = () => {
     const events = [
       "hostelos_cloud_synced",
       "hostelos_cloud_sync_updated",
+      "hostelos_sync_status",
       "hostelos_payments_updated",
       "hostelos_event_published",
       "hostelos_settings_updated",
@@ -289,6 +291,23 @@ export const TenantPortal: React.FC = () => {
   };
 
   if (!student || !tenantData) {
+    const syncStatus = cloudSyncService.getStatus();
+    const awaitingCloudHydration =
+      cloudSyncService.isCloudEnabled() &&
+      Boolean(user?.linkedStudentId) &&
+      (syncStatus.syncState === "idle" || syncStatus.syncState === "syncing");
+
+    if (awaitingCloudHydration) {
+      return (
+        <div className="min-h-screen bg-background flex flex-col items-center justify-center p-6 text-center space-y-3">
+          <RefreshCw className="h-7 w-7 animate-spin text-primary" />
+          <p className="text-sm font-medium text-muted-foreground">
+            Loading your resident portal from cloud...
+          </p>
+        </div>
+      );
+    }
+
     return (
       <div className="min-h-screen bg-background flex flex-col items-center justify-center p-6 text-center">
         <div className="max-w-md w-full bg-card border border-border rounded-2xl p-6 shadow-sm space-y-4">

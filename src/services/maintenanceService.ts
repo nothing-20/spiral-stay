@@ -194,7 +194,12 @@ export const maintenanceService = {
 
     const current = maintenanceService.getComplaints();
     maintenanceService.saveComplaints([record, ...current]);
-    await cloudSyncService.persistDoc("complaints", record.id, { ...record });
+    try {
+      await cloudSyncService.persistDoc("complaints", record.id, { ...record }, { throwOnError: true });
+    } catch (err) {
+      maintenanceService.saveComplaints(current);
+      throw err;
+    }
 
     auditService.recordAudit({
       action: "ComplaintCreated",
@@ -358,7 +363,12 @@ export const maintenanceService = {
     };
 
     maintenanceService.saveComplaints(list.map((c) => (c.id === input.complaintId ? updated : c)));
-    await cloudSyncService.persistDoc("complaints", updated.id, { ...updated });
+    try {
+      await cloudSyncService.persistDoc("complaints", updated.id, { ...updated }, { throwOnError: true });
+    } catch (err) {
+      maintenanceService.saveComplaints(list);
+      throw err;
+    }
     return updated;
   },
 
@@ -397,7 +407,12 @@ export const maintenanceService = {
       ],
     };
     maintenanceService.saveComplaints(list.map((c) => (c.id === input.complaintId ? updated : c)));
-    await cloudSyncService.persistDoc("complaints", updated.id, { ...updated });
+    try {
+      await cloudSyncService.persistDoc("complaints", updated.id, { ...updated }, { throwOnError: true });
+    } catch (err) {
+      maintenanceService.saveComplaints(list);
+      throw err;
+    }
     return updated;
   },
 
@@ -439,7 +454,12 @@ export const maintenanceService = {
       ],
     };
     maintenanceService.saveComplaints(list.map((c) => (c.id === input.complaintId ? updated : c)));
-    await cloudSyncService.persistDoc("complaints", updated.id, { ...updated });
+    try {
+      await cloudSyncService.persistDoc("complaints", updated.id, { ...updated }, { throwOnError: true });
+    } catch (err) {
+      maintenanceService.saveComplaints(list);
+      throw err;
+    }
     return updated;
   },
 
@@ -470,7 +490,12 @@ export const maintenanceService = {
       ],
     };
     maintenanceService.saveComplaints(list.map((c) => (c.id === input.complaintId ? updated : c)));
-    await cloudSyncService.persistDoc("complaints", updated.id, { ...updated });
+    try {
+      await cloudSyncService.persistDoc("complaints", updated.id, { ...updated }, { throwOnError: true });
+    } catch (err) {
+      maintenanceService.saveComplaints(list);
+      throw err;
+    }
     return updated;
   },
 };

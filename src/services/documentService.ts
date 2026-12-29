@@ -167,8 +167,14 @@ export const documentService = {
 
     docs.unshift(newDoc);
     documentService.saveDocuments(docs);
-    await cloudSyncService.persistDoc("documents", newDoc.id, { ...newDoc });
-    if (newDoc.entityType === "Student" && newDoc.entityId) {
+    try {
+      await cloudSyncService.persistDoc("documents", newDoc.id, { ...newDoc }, { throwOnError: true });
+    } catch (err) {
+      documentService.saveDocuments(docs.filter((d) => d.id !== newDoc.id));
+      throw err;
+    }
+    const actorCanon = normalizeCanonicalRole(cloudSyncService.getActorRole());
+    if (newDoc.entityType === "Student" && newDoc.entityId && actorCanon !== "tenant") {
       documentService.syncStudentKycChecklist(newDoc.entityId);
     }
     auditService.recordAudit({
@@ -231,7 +237,8 @@ export const documentService = {
 
     documentService.saveDocuments(docs);
     void cloudSyncService.persistDoc("documents", docs[idx].id, { ...docs[idx] });
-    if (docs[idx].entityType === "Student" && docs[idx].entityId) {
+    const actorCanon = normalizeCanonicalRole(cloudSyncService.getActorRole());
+    if (docs[idx].entityType === "Student" && docs[idx].entityId && actorCanon !== "tenant") {
       documentService.syncStudentKycChecklist(docs[idx].entityId);
     }
     auditService.recordAudit({

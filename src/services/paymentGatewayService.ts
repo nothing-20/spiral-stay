@@ -381,15 +381,16 @@ export const paymentGatewayService = {
       if (fnBase) {
         try {
           const resp = await fetch(`${fnBase}/getPublicPaymentPage?token=${encodeURIComponent(token)}`);
+          const isJson = (resp.headers.get("content-type") || "").toLowerCase().includes("application/json");
           if (resp.status === 200 || resp.status === 410) {
             const data = (await resp.json()) as PublicPaymentLinkView;
             return sanitizePublicView(data);
           }
-          if (resp.status === 404 || resp.status === 400) {
+          if (isJson && (resp.status === 404 || resp.status === 400)) {
             return null;
           }
         } catch {
-          // Fall through to direct Firestore lookup if Cloud Functions endpoint is unreachable
+          // Fall through to direct Firestore lookup if Cloud Functions endpoint is unreachable or undeployed
         }
       }
       if (db) {
