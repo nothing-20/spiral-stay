@@ -83,6 +83,8 @@ export const COLLECTION_CACHE_MAP = {
   lateFeeCharges: "hostelos_db_late_fee_charges",
   walletTransactions: "hostelos_db_wallet_transactions",
   walletRefundRequests: "hostelos_db_wallet_refund_requests",
+  tenantRequests: "hostelos_db_tenant_requests",
+  tenantSupportTickets: "hostelos_db_tenant_support_tickets",
 } as const;
 
 export type SyncedCollectionName = keyof typeof COLLECTION_CACHE_MAP;
@@ -176,6 +178,7 @@ const NOTIFY_MAP: Partial<Record<SyncedCollectionName | SingletonName, string[]>
 
 let activeHostelId: string | null = null;
 let activeActorUid: string | null = null;
+let activeActorRole: string | null = null;
 let unsubscribers: Unsubscribe[] = [];
 let statusState: CloudSyncStatus = {
   mode: isFirebaseConfigured ? "cloud" : "mock",
@@ -291,9 +294,10 @@ export const cloudSyncService = {
     return owner.hostelId !== hostelId || owner.uid !== uid;
   },
 
-  setSessionContext(hostelId: string | null, uid: string | null, _role: string | null): void {
+  setSessionContext(hostelId: string | null, uid: string | null, role: string | null): void {
     activeHostelId = hostelId;
     activeActorUid = uid;
+    activeActorRole = role;
     updateStatus({
       mode: isFirebaseConfigured ? "cloud" : "mock",
       hostelId,
@@ -709,6 +713,8 @@ export const cloudSyncService = {
           "visitors",
           "mealSubscriptions",
           "mealParticipation",
+          "tenantRequests",
+          "tenantSupportTickets",
         ];
         for (const colName of tenantOwnedCols) {
           const storageKey = COLLECTION_CACHE_MAP[colName];
@@ -909,6 +915,17 @@ export const cloudSyncService = {
     data: Record<string, unknown>
   ): Promise<void> {
     if (!cloudSyncService.isCloudEnabled() || !db || !activeHostelId) return;
+
+    const actorCanon = normalizeCanonicalRole(activeActorRole);
+    if (
+      actorCanon === "tenant" &&
+      (collectionName === "auditLogs" ||
+        collectionName === "events" ||
+        collectionName === "automationLogs" ||
+        collectionName === "timelineEvents")
+    ) {
+      return;
+    }
 
     const targetRef =
       collectionName === "hostels"

@@ -262,9 +262,18 @@ export const VisitorConsole: React.FC = () => {
                 {filtered.map((v) => (
                   <TableRow key={v.id}>
                     <TableCell>
-                      <div className="font-semibold text-sm">{v.visitorName}</div>
+                      <div className="font-semibold text-sm flex items-center gap-1.5">
+                        <span>{v.visitorName}</span>
+                        {v.requestedByRole === "tenant" && (
+                          <span className="px-1.5 py-0.5 rounded bg-primary/10 text-primary text-[10px] font-bold">
+                            Resident Req
+                          </span>
+                        )}
+                      </div>
                       <div className="text-xs text-muted-foreground">
-                        {v.visitorPhone} {v.idProofLast4 ? `• ${v.idProofType || "ID"} ****${v.idProofLast4}` : ""}
+                        {v.visitorPhone}
+                        {v.relationship ? ` · ${v.relationship}` : ""}
+                        {v.idProofLast4 ? ` • ${v.idProofType || "ID"} ****${v.idProofLast4}` : ""}
                       </div>
                     </TableCell>
                     <TableCell className="text-xs">{v.purpose}</TableCell>
@@ -272,6 +281,11 @@ export const VisitorConsole: React.FC = () => {
                       {v.studentName ? `${v.studentName}${v.roomNumber ? ` (Rm ${v.roomNumber})` : ""}` : "General / Office"}
                     </TableCell>
                     <TableCell className="text-xs text-muted-foreground">
+                      {v.expectedVisitDate && (
+                        <div className="font-medium text-foreground">
+                          Expected: {v.expectedVisitDate} {v.expectedVisitTime || ""}
+                        </div>
+                      )}
                       <div>In: {new Date(v.checkInTime).toLocaleString()}</div>
                       {v.checkOutTime && <div>Out: {new Date(v.checkOutTime).toLocaleString()}</div>}
                     </TableCell>

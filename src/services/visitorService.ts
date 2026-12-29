@@ -191,4 +191,81 @@ export const visitorService = {
     });
     return updated;
   },
+
+  async requestVisitorByTenant(input: {
+    studentId: string;
+    visitorName: string;
+    visitorPhone: string;
+    purpose: VisitorPurpose;
+    relationship?: string;
+    expectedVisitDate: string;
+    expectedVisitTime: string;
+    expectedDurationHours?: number;
+    notes?: string;
+    requestedBy: string;
+  }): Promise<VisitorRecord> {
+    const cleanName = input.visitorName.trim();
+    const cleanPhone = input.visitorPhone.trim();
+    if (!cleanName || cleanPhone.replace(/\D/g, "").length < 7) {
+      throw new Error("Visitor name and valid 7+ digit phone number are required.");
+    }
+    if (!input.expectedVisitDate || !input.expectedVisitTime) {
+      throw new Error("Expected visit date and time are required.");
+    }
+
+    const student = studentService.getStudent(input.studentId);
+    if (!student) throw new Error("Resident profile not found.");
+    const room = propertyService.getRooms().find((r) => r.id === student.roomId);
+    const now = new Date().toISOString();
+    const visitIso = `${input.expectedVisitDate}T${input.expectedVisitTime}:00`;
+
+    const record: VisitorRecord = {
+      id: `VIS-${Date.now().toString(36).toUpperCase()}-${Math.floor(100 + Math.random() * 899)}`,
+      hostelId: cloudSyncService.getActiveHostelId() || "H-101",
+      visitorName: cleanName,
+      visitorPhone: cleanPhone,
+      purpose: input.purpose,
+      relationship: input.relationship?.trim() || undefined,
+      expectedVisitDate: input.expectedVisitDate,
+      expectedVisitTime: input.expectedVisitTime,
+      expectedDurationHours: Math.max(1, Number(input.expectedDurationHours || 2)),
+      requestedByRole: "tenant",
+      studentId: student.id,
+      studentName: student.name,
+      roomNumber: room?.roomNumber,
+      status: "PendingApproval",
+      checkInTime: visitIso,
+      recordedBy: input.requestedBy,
+      notes: input.notes?.trim() || undefined,
+      createdAt: now,
+      updatedAt: now,
+    };
+
+    const current = readVisitors();
+    writeVisitors([record, ...current]);
+    await cloudSyncService.persistDoc("visitors", record.id, { ...record });
+    return record;
+  },
+
+  async cancelVisitorRequest(
+    visitorId: string,
+    studentId: string,
+    actorName: string
+  ): Promise<VisitorRecord> {
+    const list = readVisitors();
+    const target = list.find((v) => v.id === visitorId && v.studentId === studentId);
+    if (!target) throw new Error("Visitor request not found.");
+    if (target.status !== "PendingApproval") {
+      throw new Error("Only pending visitor requests can be cancelled.");
+    }
+    const updated: VisitorRecord = {
+      ...target,
+      status: "Cancelled",
+      notes: target.notes ? `${target.notes} (Cancelled by ${actorName})` : `Cancelled by ${actorName}`,
+      updatedAt: new Date().toISOString(),
+    };
+    writeVisitors(list.map((v) => (v.id === visitorId ? updated : v)));
+    await cloudSyncService.persistDoc("visitors", updated.id, { ...updated });
+    return updated;
+  },
 };
