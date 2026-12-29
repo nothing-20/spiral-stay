@@ -699,13 +699,15 @@ service cloud.firestore {
       // -------------------------------------------------------
       match /documents/{docId} {
         allow read: if isOpsOrOwner(hostelId)
-          || (resource.data.entityType == 'Student' && isTenantSelf(hostelId, resource.data.entityId));
+          || (resource.data.entityType == 'Student' && isTenantSelf(hostelId, resource.data.entityId))
+          || (isActiveMember(hostelId) && ('uploadedByUid' in resource.data) && resource.data.uploadedByUid == request.auth.uid);
         allow create: if isOpsOrOwner(hostelId)
           || (
             isTenantSelf(hostelId, request.resource.data.entityId)
             && request.resource.data.id == docId
             && request.resource.data.entityType == 'Student'
             && request.resource.data.verificationStatus == 'Pending'
+            && (!('uploadedByUid' in request.resource.data) || request.resource.data.uploadedByUid == request.auth.uid)
             && (!('archived' in request.resource.data) || request.resource.data.archived == false)
             && request.resource.data.fileName is string
             && request.resource.data.fileName.size() > 0

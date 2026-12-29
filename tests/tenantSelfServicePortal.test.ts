@@ -13,6 +13,7 @@ import { propertyService } from "../src/services/propertyService";
 import { cloudSyncService } from "../src/services/cloudSyncService";
 import { documentService } from "../src/services/documentService";
 import { computeProfileCompletion } from "../src/components/tenant/TenantHomeOverview";
+import { buildReadableDocumentText, getDocumentPreviewKind } from "../src/utils/documentPreview";
 
 const rootDir = process.cwd();
 
@@ -493,4 +494,50 @@ test("Admission recovery, Owner permanent delete RBAC, and Portal Invite/Registe
 
   const regSrc = readFileSync(path.join(rootDir, "src", "pages", "Register.tsx"), "utf8");
   assert.ok(regSrc.includes("permission-denied") || regSrc.includes("Missing or insufficient permissions"));
+});
+
+test("Document Vault & Tenant Portal inline preview, readable digital agreements, and RBAC route alignment", () => {
+  assert.equal(getDocumentPreviewKind("id_front.jpg", undefined, undefined, undefined), "image");
+  assert.equal(getDocumentPreviewKind("lease.pdf", "application/pdf", undefined, undefined), "pdf");
+  assert.equal(
+    getDocumentPreviewKind("digital_agreement_STU-1.txt", undefined, undefined, undefined),
+    "text"
+  );
+
+  const legacyDigitalDoc = {
+    id: "DOC-164",
+    name: "Resident - Digital Admission Agreement",
+    entityType: "Student" as const,
+    entityId: "STU-164",
+    entityName: "Resident Test",
+    type: "Agreement",
+    fileName: "digital_agreement_STU-164.txt",
+    fileSize: "4 KB",
+    uploadedAt: "2026-12-25T10:00:00Z",
+    uploadedBy: "Owner",
+    verificationStatus: "Pending" as const,
+    tags: ["Digital-Signed", "Agreement"],
+    notes: "Digitally signed by 'RESIDENT TEST' during admission.",
+    archived: false,
+    versions: [],
+  };
+  const fallbackText = buildReadableDocumentText(legacyDigitalDoc);
+  assert.ok(fallbackText && fallbackText.includes("Digitally signed by 'RESIDENT TEST'"));
+
+  const dmsSrc = readFileSync(path.join(rootDir, "src", "pages", "DocumentConsole.tsx"), "utf8");
+  assert.ok(dmsSrc.includes("resolveAuthorizedDownloadUrl"));
+  assert.ok(dmsSrc.includes("buildReadableDocumentText"));
+  assert.ok(dmsSrc.includes("triggerTextDownload"));
+  assert.ok(dmsSrc.includes('searchParams.get("docId")'));
+
+  const tenantDocSrc = readFileSync(
+    path.join(rootDir, "src", "components", "tenant", "TenantDocumentsSupportSettings.tsx"),
+    "utf8"
+  );
+  assert.ok(tenantDocSrc.includes("buildReadableDocumentText"));
+  assert.ok(tenantDocSrc.includes("getDocumentPreviewKind"));
+  assert.ok(tenantDocSrc.includes("triggerTextDownload"));
+
+  const routesSrc = readFileSync(path.join(rootDir, "src", "app", "routes.tsx"), "utf8");
+  assert.ok(routesSrc.includes("Document Vault Restricted Segment"));
 });

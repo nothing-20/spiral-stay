@@ -5,9 +5,12 @@ import {
   Bell,
   CheckCheck,
   Download,
+  ExternalLink,
+  Eye,
   FileText,
   HelpCircle,
   KeyRound,
+  Loader2,
   LogOut,
   Megaphone,
   Paperclip,
@@ -16,6 +19,7 @@ import {
   ShieldCheck,
   Star,
   Upload,
+  X,
 } from "lucide-react";
 import { sendPasswordResetEmail } from "firebase/auth";
 import { auth } from "../../firebase/config";
@@ -33,6 +37,11 @@ import { storageService } from "../../services/storageService";
 import { studentService } from "../../services/studentService";
 import { tenantRequestService } from "../../services/tenantRequestService";
 import { tenantSupportService } from "../../services/tenantSupportService";
+import {
+  buildReadableDocumentText,
+  getDocumentPreviewKind,
+  triggerTextDownload,
+} from "../../utils/documentPreview";
 import { TenantNavId } from "./TenantHomeOverview";
 
 /* -------------------- 1. DOCUMENTS & AGREEMENTS SECTION -------------------- */
@@ -55,6 +64,10 @@ export const TenantDocumentsSection: React.FC<{
   const [corrDetails, setCorrDetails] = useState("");
   const [corrBusy, setCorrBusy] = useState(false);
 
+  const [previewDoc, setPreviewDoc] = useState<HostelDocument | null>(null);
+  const [resolvedPreviewUrl, setResolvedPreviewUrl] = useState<string | null>(null);
+  const [previewLoading, setPreviewLoading] = useState(false);
+
   const docRequests = requests.filter((r) => r.type === "agreement_update" || r.type === "profile_correction");
 
   const handleUpload = async (e: React.FormEvent) => {
@@ -64,9 +77,11 @@ export const TenantDocumentsSection: React.FC<{
       return;
     }
     const allowedMime =
-      file.type === "application/pdf" || file.type.startsWith("image/");
+      file.type === "application/pdf" ||
+      /^image\/(jpeg|jpg|png|webp|gif|heic|heif)$/i.test(file.type) ||
+      (/\.(pdf|jpe?g|png|webp|gif|heic|heif)$/i.test(file.name) && !file.type);
     if (!allowedMime) {
-      onToast("error", "Only JPEG, PNG, WebP, HEIC images or PDF documents are permitted.");
+      onToast("error", "Only JPEG, PNG, WebP, GIF, HEIC images or PDF documents are permitted.");
       return;
     }
     setUploading(true);
@@ -100,14 +115,44 @@ export const TenantDocumentsSection: React.FC<{
     }
   };
 
+  const handlePreview = (doc: HostelDocument) => {
+    setPreviewDoc(doc);
+    setResolvedPreviewUrl(doc.downloadURL || null);
+    if (doc.storagePath || doc.downloadURL) {
+      setPreviewLoading(true);
+      void storageService
+        .resolveAuthorizedDownloadUrl(doc.storagePath, doc.downloadURL)
+        .then((url) => {
+          setPreviewDoc((curr) => {
+            if (!curr || curr.id !== doc.id) return curr;
+            setResolvedPreviewUrl(url);
+            return curr;
+          });
+        })
+        .catch(() => {
+          onToast("error", "Unable to load authorized document preview.");
+        })
+        .finally(() => {
+          setPreviewLoading(false);
+        });
+    } else {
+      setPreviewLoading(false);
+    }
+  };
+
   const handleDownload = async (doc: HostelDocument) => {
     try {
       const url = await storageService.resolveAuthorizedDownloadUrl(doc.storagePath, doc.downloadURL);
-      if (!url) {
-        onToast("error", "File download link is unavailable.");
+      if (url) {
+        window.open(url, "_blank", "noopener,noreferrer");
         return;
       }
-      window.open(url, "_blank", "noopener,noreferrer");
+      const readableText = buildReadableDocumentText(doc);
+      if (readableText) {
+        triggerTextDownload(doc.fileName, readableText);
+        return;
+      }
+      onToast("error", "File download link is unavailable.");
     } catch (err) {
       onToast("error", (err as Error).message || "Unable to authorize document download.");
     }
@@ -280,18 +325,123 @@ export const TenantDocumentsSection: React.FC<{
                     <div className="text-rose-600 mt-0.5">Rejection note: {doc.rejectionReason}</div>
                   )}
                 </div>
-                <button
-                  type="button"
-                  onClick={() => void handleDownload(doc)}
-                  className="px-3 py-1.5 rounded-lg border border-border hover:bg-muted font-semibold inline-flex items-center gap-1 self-start sm:self-auto cursor-pointer"
-                >
-                  <Download className="h-3.5 w-3.5" /> View / Download
-                </button>
+                <div className="flex items-center gap-2 self-start sm:self-auto">
+                  <button
+                    type="button"
+                    onClick={() => handlePreview(doc)}
+                    className="px-3 py-1.5 rounded-lg border border-primary/40 bg-primary/10 text-primary hover:bg-primary/20 font-semibold inline-flex items-center gap-1 cursor-pointer"
+                  >
+                    <Eye className="h-3.5 w-3.5" /> View
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void handleDownload(doc)}
+                    className="px-3 py-1.5 rounded-lg border border-border hover:bg-muted font-semibold inline-flex items-center gap-1 cursor-pointer"
+                  >
+                    <Download className="h-3.5 w-3.5" /> Download
+                  </button>
+                </div>
               </div>
             ))}
           </div>
         )}
       </div>
+
+      {previewDoc && (() => {
+        const effectiveUrl = resolvedPreviewUrl || previewDoc.downloadURL || null;
+        const readableText = buildReadableDocumentText(previewDoc);
+        const kind = getDocumentPreviewKind(
+          previewDoc.fileName,
+          previewDoc.mimeType,
+          effectiveUrl || undefined,
+          readableText || undefined
+        );
+
+        return (
+          <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/70 backdrop-blur-sm">
+            <div className="w-full max-w-2xl rounded-2xl border border-border bg-card text-foreground shadow-2xl overflow-hidden">
+              <div className="flex items-start justify-between gap-3 p-4 border-b border-border">
+                <div className="min-w-0">
+                  <h4 className="font-bold text-sm truncate">{previewDoc.name}</h4>
+                  <p className="text-[11px] text-muted-foreground">
+                    {previewDoc.type} · {previewDoc.fileName} ({previewDoc.fileSize}) · {previewDoc.verificationStatus}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  aria-label="Close document preview"
+                  onClick={() => setPreviewDoc(null)}
+                  className="p-1.5 rounded-lg hover:bg-muted text-muted-foreground hover:text-foreground cursor-pointer"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+              <div className="p-4 space-y-3 max-h-[70vh] overflow-y-auto">
+                {previewLoading ? (
+                  <div className="py-10 flex flex-col items-center gap-2 text-xs text-muted-foreground">
+                    <Loader2 className="h-6 w-6 animate-spin text-primary" />
+                    <span>Loading secure document preview...</span>
+                  </div>
+                ) : kind === "image" && effectiveUrl ? (
+                  <img
+                    src={effectiveUrl}
+                    alt={previewDoc.name}
+                    className="max-h-96 mx-auto rounded-xl border border-border object-contain bg-background"
+                  />
+                ) : kind === "pdf" && effectiveUrl ? (
+                  <iframe
+                    src={effectiveUrl}
+                    title={previewDoc.name}
+                    className="w-full h-96 rounded-xl border border-border bg-white"
+                  />
+                ) : kind === "text" && readableText ? (
+                  <pre className="whitespace-pre-wrap font-mono text-xs leading-relaxed p-3 rounded-xl border border-border bg-muted/30 text-foreground">
+                    {readableText}
+                  </pre>
+                ) : (
+                  <p className="text-xs text-muted-foreground py-6 text-center">
+                    Inline preview is unavailable for this file format. Use Download below to open it.
+                  </p>
+                )}
+
+                {previewDoc.notes && (
+                  <div className="p-3 rounded-xl border border-border bg-muted/20 text-xs">
+                    <div className="text-[10px] font-bold uppercase text-muted-foreground">Notes</div>
+                    <p className="mt-1">{previewDoc.notes}</p>
+                  </div>
+                )}
+              </div>
+              <div className="flex justify-end gap-2 p-4 border-t border-border bg-muted/10">
+                {effectiveUrl ? (
+                  <a
+                    href={effectiveUrl}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="px-3 py-1.5 rounded-lg bg-primary text-primary-foreground text-xs font-semibold inline-flex items-center gap-1"
+                  >
+                    <ExternalLink className="h-3.5 w-3.5" /> Open Original
+                  </a>
+                ) : readableText ? (
+                  <button
+                    type="button"
+                    onClick={() => triggerTextDownload(previewDoc.fileName, readableText)}
+                    className="px-3 py-1.5 rounded-lg bg-primary text-primary-foreground text-xs font-semibold inline-flex items-center gap-1 cursor-pointer"
+                  >
+                    <Download className="h-3.5 w-3.5" /> Download (.txt)
+                  </button>
+                ) : null}
+                <button
+                  type="button"
+                  onClick={() => setPreviewDoc(null)}
+                  className="px-3 py-1.5 rounded-lg border border-border text-xs font-semibold hover:bg-muted cursor-pointer"
+                >
+                  Close
+                </button>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
     </div>
   );
 };

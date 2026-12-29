@@ -3,6 +3,7 @@ import { eventBus } from "./eventBus";
 import { cloudSyncService } from "./cloudSyncService";
 import { storageService } from "./storageService";
 import { auditService } from "./auditService";
+import { auth } from "../firebase/config";
 import { normalizeCanonicalRole, UserRole } from "../types/user";
 import { studentService } from "./studentService";
 
@@ -145,8 +146,10 @@ export const documentService = {
 
   addDocument: async (doc: Omit<HostelDocument, "id" | "uploadedAt" | "verificationStatus" | "archived" | "versions">): Promise<HostelDocument> => {
     const docs = documentService.getDocuments();
+    const resolvedUploaderUid = doc.uploadedByUid ?? auth?.currentUser?.uid ?? undefined;
     const newDoc: HostelDocument = {
       ...doc,
+      uploadedByUid: resolvedUploaderUid,
       id: `DOC-${Math.floor(Math.random() * 900) + 100}`,
       uploadedAt: new Date().toISOString(),
       verificationStatus: "Pending",
@@ -161,6 +164,7 @@ export const documentService = {
           downloadURL: doc.downloadURL,
           storagePath: doc.storagePath,
           mimeType: doc.mimeType,
+          textContent: doc.textContent,
         }
       ]
     };
@@ -203,7 +207,7 @@ export const documentService = {
     fileName: string,
     fileSize: string,
     user: string,
-    fileMeta?: { downloadURL?: string; storagePath?: string; mimeType?: string }
+    fileMeta?: { downloadURL?: string; storagePath?: string; mimeType?: string; textContent?: string }
   ): void => {
     const docs = documentService.getDocuments();
     const idx = docs.findIndex(d => d.id === docId);
@@ -220,6 +224,7 @@ export const documentService = {
       downloadURL: fileMeta?.downloadURL,
       storagePath: fileMeta?.storagePath,
       mimeType: fileMeta?.mimeType,
+      textContent: fileMeta?.textContent,
     };
 
     docs[idx] = {
@@ -229,6 +234,7 @@ export const documentService = {
       downloadURL: fileMeta?.downloadURL ?? doc.downloadURL,
       storagePath: fileMeta?.storagePath ?? doc.storagePath,
       mimeType: fileMeta?.mimeType ?? doc.mimeType,
+      textContent: fileMeta?.textContent ?? doc.textContent,
       uploadedAt: new Date().toISOString(),
       uploadedBy: user,
       verificationStatus: "Pending", // reset verification on replace!

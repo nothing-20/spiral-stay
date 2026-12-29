@@ -33,6 +33,14 @@ service firebase.storage {
         ];
     }
 
+    function isDocsAuthorized(hostelId) {
+      return isActiveMember(hostelId)
+        && userDoc().role in [
+          'owner', 'org_owner', 'org_admin', 'property_manager',
+          'accountant', 'receptionist', 'operations', 'super_admin'
+        ];
+    }
+
     function isOwner(hostelId) {
       return isActiveMember(hostelId)
         && (userDoc().role in ['owner', 'org_owner', 'org_admin', 'super_admin']);
@@ -47,9 +55,10 @@ service firebase.storage {
     }
 
     // DPDP privacy-isolated resident KYC/documents:
-    // Staff/managers can read and update resident KYC files; tenants can ONLY read and create new uploads in their own folder (cannot overwrite verified KYC).
+    // Authorized document operators (owners, managers, receptionists, accountants) can read/update resident KYC files;
+    // general kitchen/waiter/maintenance staff are blocked; tenants can ONLY read and create new uploads in their own folder.
     match /hostels/{hostelId}/documents/Student/{studentId}/{fileName} {
-      allow read: if isStaffOrManager(hostelId)
+      allow read: if isDocsAuthorized(hostelId)
         || (
           isActiveMember(hostelId)
           && userDoc().role in ['tenant', 'customer']
@@ -57,7 +66,7 @@ service firebase.storage {
           && userDoc().linkedStudentId == studentId
         );
       allow create: if (
-        (isStaffOrManager(hostelId) && resource == null)
+        (isDocsAuthorized(hostelId) && resource == null)
         || (
           resource == null
           && isActiveMember(hostelId)
@@ -66,22 +75,27 @@ service firebase.storage {
           && userDoc().linkedStudentId == studentId
         )
       ) && isAllowedFile();
-      allow update: if isStaffOrManager(hostelId) && isAllowedFile();
+      allow update: if isDocsAuthorized(hostelId) && isAllowedFile();
       allow delete: if isOwner(hostelId);
     }
 
-    // Resident avatar photos, complaint evidence, and tenant support attachments scoped strictly to linkedStudentId
-    match /hostels/{hostelId}/{folder}/{studentId}/{fileName} {
+    // Other hostel Document Vault files (agreements, receipts, building licenses) restricted to Document-authorized operators
+    match /hostels/{hostelId}/documents/{allPaths=**} {
+      allow read: if isDocsAuthorized(hostelId);
+      allow create, update: if isDocsAuthorized(hostelId) && isAllowedFile();
+      allow delete: if isOwner(hostelId);
+    }
+
+    // Resident avatar photos scoped strictly to linkedStudentId
+    match /hostels/{hostelId}/residents/{studentId}/{fileName} {
       allow read: if isStaffOrManager(hostelId)
         || (
-          folder in ['residents']
-          && isActiveMember(hostelId)
+          isActiveMember(hostelId)
           && userDoc().role in ['tenant', 'customer']
           && 'linkedStudentId' in userDoc()
           && userDoc().linkedStudentId == studentId
         );
       allow create: if resource == null
-        && folder in ['residents']
         && isActiveMember(hostelId)
         && userDoc().role in ['tenant', 'customer']
         && 'linkedStudentId' in userDoc()
@@ -90,14 +104,17 @@ service firebase.storage {
       allow delete: if isOwner(hostelId);
     }
 
+    // Complaint evidence and tenant support attachments scoped strictly to maintenance/support paths
     match /hostels/{hostelId}/{module}/Student/{studentId}/{fileName} {
-      allow read: if isStaffOrManager(hostelId)
-        || (
-          module in ['maintenance', 'support']
-          && isActiveMember(hostelId)
-          && userDoc().role in ['tenant', 'customer']
-          && 'linkedStudentId' in userDoc()
-          && userDoc().linkedStudentId == studentId
+      allow read: if module in ['maintenance', 'support']
+        && (
+          isStaffOrManager(hostelId)
+          || (
+            isActiveMember(hostelId)
+            && userDoc().role in ['tenant', 'customer']
+            && 'linkedStudentId' in userDoc()
+            && userDoc().linkedStudentId == studentId
+          )
         );
       allow create: if resource == null
         && module in ['maintenance', 'support']
@@ -106,14 +123,15 @@ service firebase.storage {
         && 'linkedStudentId' in userDoc()
         && userDoc().linkedStudentId == studentId
         && isAllowedFile();
-      allow delete: if isOwner(hostelId);
+      allow delete: if module in ['maintenance', 'support'] && isOwner(hostelId);
     }
 
-    // Remaining hostel assets (expense bills, maintenance photos, staff documents) strictly for staff/managers
-    match /hostels/{hostelId}/{allPaths=**} {
-      allow read: if isStaffOrManager(hostelId);
-      allow create, update: if isStaffOrManager(hostelId) && isAllowedFile();
-      allow delete: if isOwner(hostelId);
+    // Remaining hostel assets (expense bills, maintenance photos, staff documents) strictly for staff/managers, excluding /documents/**
+    match /hostels/{hostelId}/{topFolder}/{allPaths=**} {
+      allow read: if topFolder != 'documents' && isStaffOrManager(hostelId);
+      allow create: if topFolder != 'documents' && isStaffOrManager(hostelId) && isAllowedFile();
+      allow update: if isStaffOrManager(hostelId) && topFolder != 'documents' && isAllowedFile();
+      allow delete: if topFolder != 'documents' && isOwner(hostelId);
     }
 
     match /{allOtherPaths=**} {

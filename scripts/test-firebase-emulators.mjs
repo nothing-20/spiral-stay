@@ -2550,6 +2550,72 @@ async function run() {
     await deleteDoc(doc(ownerA.db, "hostels", hostelA, "students", "STU-UX4-1"));
     const deletedStuSnap = await getDoc(doc(ownerA.db, "hostels", hostelA, "students", "STU-UX4-1"));
     assert.equal(deletedStuSnap.exists(), false);
+
+    // Document Vault authorization & uploader isolation across Firestore + Storage
+    const vaultFileRef = ref(ownerA.storage, `hostels/${hostelA}/documents/Student/STU-TENANT-A/aadhaar_vault.pdf`);
+    await uploadBytes(vaultFileRef, new Uint8Array([37, 80, 68, 70]), { contentType: "application/pdf" });
+    await setDoc(doc(ownerA.db, "hostels", hostelA, "documents", "DOC-VAULT-PERM-1"), {
+      id: "DOC-VAULT-PERM-1",
+      name: "Tenant A Aadhaar",
+      entityType: "Student",
+      entityId: "STU-TENANT-A",
+      entityName: "Tenant A",
+      type: "Identity Proof",
+      fileName: "aadhaar_vault.pdf",
+      storagePath: `hostels/${hostelA}/documents/Student/STU-TENANT-A/aadhaar_vault.pdf`,
+      verificationStatus: "Pending",
+      archived: false,
+    });
+    // General kitchen/waiter/maintenance staff CANNOT read resident KYC in Storage or Firestore
+    await expectDenied(
+      "general staffA cannot read resident KYC document in Firestore",
+      getDoc(doc(staffA.db, "hostels", hostelA, "documents", "DOC-VAULT-PERM-1"))
+    );
+    await expectDenied(
+      "general staffA cannot download resident KYC file in Storage",
+      getBytes(ref(staffA.storage, `hostels/${hostelA}/documents/Student/STU-TENANT-A/aadhaar_vault.pdf`))
+    );
+    // Authorized property manager CAN read in Firestore and download from Storage
+    const mgrVaultDoc = await getDoc(doc(mgrA.db, "hostels", hostelA, "documents", "DOC-VAULT-PERM-1"));
+    assert.equal(mgrVaultDoc.exists(), true);
+    const mgrVaultBytes = await getBytes(
+      ref(mgrA.storage, `hostels/${hostelA}/documents/Student/STU-TENANT-A/aadhaar_vault.pdf`)
+    );
+    assert.equal(mgrVaultBytes.byteLength, 4);
+    // Particular resident CAN read & download own doc and upload new doc with own uploadedByUid, NEVER spoof another UID
+    const tenVaultDoc = await getDoc(doc(tenantA.db, "hostels", hostelA, "documents", "DOC-VAULT-PERM-1"));
+    assert.equal(tenVaultDoc.exists(), true);
+    const tenVaultBytes = await getBytes(
+      ref(tenantA.storage, `hostels/${hostelA}/documents/Student/STU-TENANT-A/aadhaar_vault.pdf`)
+    );
+    assert.equal(tenVaultBytes.byteLength, 4);
+    await setDoc(doc(tenantA.db, "hostels", hostelA, "documents", "DOC-VAULT-SELF-1"), {
+      id: "DOC-VAULT-SELF-1",
+      name: "Tenant A Uploaded College ID",
+      entityType: "Student",
+      entityId: "STU-TENANT-A",
+      entityName: "Tenant A",
+      type: "Certificate",
+      fileName: "college_id.pdf",
+      uploadedByUid: tenantA.auth.currentUser.uid,
+      verificationStatus: "Pending",
+      archived: false,
+    });
+    await expectDenied(
+      "tenantA cannot spoof another uploadedByUid on upload",
+      setDoc(doc(tenantA.db, "hostels", hostelA, "documents", "DOC-VAULT-SPOOF"), {
+        id: "DOC-VAULT-SPOOF",
+        name: "Spoofed Doc",
+        entityType: "Student",
+        entityId: "STU-TENANT-A",
+        entityName: "Tenant A",
+        type: "Certificate",
+        fileName: "spoof.pdf",
+        uploadedByUid: "other-uid-999",
+        verificationStatus: "Pending",
+        archived: false,
+      })
+    );
     console.log("✔ UX-4 Quick Check-In, Document KYC privacy, Owner-only verification & permanent delete verified");
 
     // ── Phase 7 PR Review Hardening: inAppNotifications Tamper & Link Validation ─

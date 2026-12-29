@@ -623,6 +623,27 @@ export const AdmissionWizard: React.FC = () => {
               tags: ["Agreement", "Admission"],
             });
           } else {
+            const agreementText = [
+              "SPIRAL STAY — DIGITAL RESIDENCY ADMISSION AGREEMENT",
+              "====================================================",
+              `Resident ID: ${createdStudent.id}`,
+              `Resident Name: ${createdStudent.name}`,
+              `Phone: ${createdStudent.phone}`,
+              createdStudent.email ? `Email: ${createdStudent.email}` : null,
+              `Property ID: ${createdStudent.propertyId || "Primary"}`,
+              `Room / Bed ID: ${createdStudent.roomId || "-"} / ${createdStudent.bedId || "-"}`,
+              `Security Deposit Paid: INR ${Number(createdStudent.depositPaid || 0)}`,
+              "",
+              "Terms & Declaration:",
+              "I confirm that the personal details provided during admission are accurate and agree to abide by the hostel residency, rent payment schedule, safety, and check-out rules.",
+              "",
+              `Digitally Signed By: ${typedSignature.trim()}`,
+              `Signed Timestamp: ${new Date().toISOString()}`,
+              `Recorded By: ${actorName}`,
+            ]
+              .filter((line): line is string => line !== null)
+              .join("\n");
+
             await documentService.addDocument({
               name: `${createdStudent.name} - Digital Admission Agreement`,
               entityType: "Student",
@@ -630,7 +651,9 @@ export const AdmissionWizard: React.FC = () => {
               entityName: createdStudent.name,
               type: "Agreement",
               fileName: `digital_agreement_${createdStudent.id}.txt`,
-              fileSize: "4 KB",
+              fileSize: `${Math.max(1, Math.ceil(agreementText.length / 1024))} KB`,
+              mimeType: "text/plain",
+              textContent: agreementText,
               notes: `Digitally signed by '${typedSignature.trim()}' during admission.`,
               uploadedBy: actorName,
               tags: ["Digital-Signed", "Agreement"],

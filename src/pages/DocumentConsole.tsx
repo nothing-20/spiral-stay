@@ -6,6 +6,12 @@ import { propertyService } from "../services/propertyService";
 import { storageService } from "../services/storageService";
 import { captureDocumentFile, isNativeCameraAvailable } from "../services/nativeMediaService";
 import { normalizeCanonicalRole } from "../types/user";
+import { isInPropertyScope, resolveUserPropertyScope } from "../utils/propertyScope";
+import {
+  buildReadableDocumentText,
+  getDocumentPreviewKind,
+  triggerTextDownload,
+} from "../utils/documentPreview";
 import { useToast } from "../hooks/useToast";
 import { useDialog } from "../hooks/useDialog";
 import { useAuth } from "../hooks/useAuth";
@@ -34,7 +40,10 @@ import {
   Upload,
   ShieldCheck,
   Settings,
-  Camera
+  Camera,
+  Download,
+  ExternalLink,
+  Loader2
 } from "lucide-react";
 import { HostelDocument, DocEntityType } from "../types/document";
 
@@ -44,9 +53,11 @@ export const DocumentConsole: React.FC = () => {
   const { user: currentUser } = useAuth();
   const [searchParams, setSearchParams] = useSearchParams();
   const initialStudentFilter = searchParams.get("studentId") || "";
+  const requestedDocId = searchParams.get("docId") || "";
   const canVerifyOrDeleteDocs = ["org_owner", "org_admin", "super_admin"].includes(
     normalizeCanonicalRole(currentUser?.role)
   );
+  const propertyScope = useMemo(() => resolveUserPropertyScope(currentUser), [currentUser]);
 
   const [documents, setDocuments] = useState<HostelDocument[]>(() => documentService.getDocuments());
   const [docTypes, setDocTypes] = useState<string[]>(() => documentService.getCustomDocTypes());
@@ -79,8 +90,14 @@ export const DocumentConsole: React.FC = () => {
   const [uploadNotes, setUploadNotes] = useState("");
 
   // Preview Dialog State
-  const [isPreviewOpen, setIsPreviewOpen] = useState(false);
-  const [previewDoc, setPreviewDoc] = useState<HostelDocument | null>(null);
+  const [selectedPreviewDoc, setSelectedPreviewDoc] = useState<HostelDocument | null>(null);
+  const [dismissedDocParamId, setDismissedDocParamId] = useState<string>("");
+  const [loadedPreview, setLoadedPreview] = useState<{
+    docId: string;
+    url: string | null;
+    error: string | null;
+  } | null>(null);
+  const [nowMs] = useState(() => Date.now());
   
   // Verification Notes Form
   const [isVerifyOpen, setIsVerifyOpen] = useState(false);
@@ -106,11 +123,46 @@ export const DocumentConsole: React.FC = () => {
     };
   }, []);
 
+  const scopedStudents = useMemo(() => {
+    const allStudents = studentService.getStudents();
+    return allStudents.filter((s) => isInPropertyScope(s.propertyId, propertyScope));
+  }, [propertyScope]);
+
+  const scopedDocuments = useMemo(() => {
+    const allStudents = studentService.getStudents();
+    const buildings = propertyService.getBuildings();
+    const rooms = propertyService.getRooms();
+    const floors = propertyService.getFloors();
+    return documents.filter((d) => {
+      if (d.entityType === "Student") {
+        const stu = allStudents.find((s) => s.id === d.entityId);
+        return stu ? isInPropertyScope(stu.propertyId, propertyScope) : true;
+      }
+      if (d.entityType === "Building") {
+        const bld = buildings.find((b) => b.id === d.entityId);
+        return bld ? isInPropertyScope(bld.hostelId, propertyScope) : true;
+      }
+      if (d.entityType === "Room") {
+        const rm = rooms.find((r) => r.id === d.entityId);
+        const fl = rm ? floors.find((f) => f.id === rm.floorId) : undefined;
+        const bld = fl ? buildings.find((b) => b.id === fl.buildingId) : undefined;
+        return bld ? isInPropertyScope(bld.hostelId, propertyScope) : true;
+      }
+      return true;
+    });
+  }, [documents, propertyScope]);
+
   // Compute stats
   const stats = useMemo(() => {
-    const totalCount = documents.length;
-    const pendingVerification = documents.filter(d => d.verificationStatus === "Pending").length;
-    const nearExpiry = documentService.getExpiryAlerts().length;
+    const activeDocs = scopedDocuments.filter((d) => !d.archived);
+    const totalCount = activeDocs.length;
+    const pendingVerification = activeDocs.filter(d => d.verificationStatus === "Pending").length;
+    const thirtyDaysOut = nowMs + 30 * 24 * 60 * 60 * 1000;
+    const nearExpiry = activeDocs.filter((d) => {
+      if (!d.expiryDate) return false;
+      const t = new Date(d.expiryDate).getTime();
+      return t >= nowMs && t <= thirtyDaysOut;
+    }).length;
     const typesCount = docTypes.length;
 
     return {
@@ -119,24 +171,26 @@ export const DocumentConsole: React.FC = () => {
       nearExpiry,
       typesCount
     };
-  }, [documents, docTypes]);
+  }, [scopedDocuments, docTypes, nowMs]);
 
   // Compute folders grouping
   const folders = useMemo(() => {
     const map: Partial<Record<DocEntityType, number>> = {};
-    documents.forEach(d => {
-      map[d.entityType] = (map[d.entityType] || 0) + 1;
-    });
+    scopedDocuments
+      .filter((d) => !d.archived)
+      .forEach((d) => {
+        map[d.entityType] = (map[d.entityType] || 0) + 1;
+      });
 
     return Object.entries(map).map(([entityType, count]) => ({
       entityType: entityType as DocEntityType,
       count
     }));
-  }, [documents]);
+  }, [scopedDocuments]);
 
   // Filtered documents
   const filteredDocs = useMemo(() => {
-    return documents.filter(d => {
+    return scopedDocuments.filter(d => {
       if (selectedFolderType && d.entityType !== selectedFolderType) return false;
       if (studentIdFilter && !(d.entityType === "Student" && d.entityId === studentIdFilter)) return false;
       
@@ -153,7 +207,7 @@ export const DocumentConsole: React.FC = () => {
 
       return matchesSearch && matchesType && matchesStatus && !d.archived;
     });
-  }, [documents, selectedFolderType, studentIdFilter, searchText, filterType, filterStatus]);
+  }, [scopedDocuments, selectedFolderType, studentIdFilter, searchText, filterType, filterStatus]);
 
   // Upload Document Handle
   const handleUploadSubmit = async () => {
@@ -262,7 +316,7 @@ export const DocumentConsole: React.FC = () => {
         fileMeta
       );
       toast.success("Document version replaced successfully. Status reset to Pending.");
-      setIsPreviewOpen(false);
+      closePreview();
       loadData();
     } catch (err: unknown) {
       toast.error(err instanceof Error ? err.message : "Replace version failed.");
@@ -273,7 +327,7 @@ export const DocumentConsole: React.FC = () => {
   const handleArchiveDoc = (docId: string) => {
     documentService.archiveDocument(docId, currentUser?.displayName || currentUser?.email || "Operator");
     toast.success("Document moved to archive logs.");
-    setIsPreviewOpen(false);
+    closePreview();
     loadData();
   };
 
@@ -295,7 +349,7 @@ export const DocumentConsole: React.FC = () => {
     if (confirmed) {
       documentService.deleteDocument(docId, currentUser?.displayName || currentUser?.email || "Owner");
       toast.success("Document deleted permanently.");
-      setIsPreviewOpen(false);
+      closePreview();
       loadData();
     }
   };
@@ -321,7 +375,7 @@ export const DocumentConsole: React.FC = () => {
       toast.success(`Document marked as ${verifyStatus} successfully.`);
       setIsVerifyOpen(false);
       setVerifyNotes("");
-      setIsPreviewOpen(false);
+      closePreview();
       loadData();
     } catch (err: unknown) {
       toast.error(err instanceof Error ? err.message : "Verification posting failed.");
@@ -343,9 +397,82 @@ export const DocumentConsole: React.FC = () => {
     loadData();
   };
 
+  const previewDoc = useMemo(() => {
+    if (selectedPreviewDoc) return selectedPreviewDoc;
+    if (requestedDocId && dismissedDocParamId !== requestedDocId) {
+      return scopedDocuments.find((d) => d.id === requestedDocId) || null;
+    }
+    return null;
+  }, [selectedPreviewDoc, requestedDocId, dismissedDocParamId, scopedDocuments]);
+
+  const isPreviewOpen = Boolean(previewDoc);
+  const needsAsyncPreviewUrl = Boolean(previewDoc && (previewDoc.storagePath || previewDoc.downloadURL));
+  const previewLoading = needsAsyncPreviewUrl && loadedPreview?.docId !== previewDoc?.id;
+  const resolvedPreviewUrl =
+    loadedPreview && loadedPreview.docId === previewDoc?.id
+      ? loadedPreview.url
+      : previewDoc?.downloadURL || null;
+  const previewUrlError =
+    loadedPreview && loadedPreview.docId === previewDoc?.id ? loadedPreview.error : null;
+
   const openPreview = (doc: HostelDocument) => {
-    setPreviewDoc(doc);
-    setIsPreviewOpen(true);
+    setSelectedPreviewDoc(doc);
+    setDismissedDocParamId("");
+  };
+
+  const closePreview = () => {
+    setSelectedPreviewDoc(null);
+    if (requestedDocId) {
+      setDismissedDocParamId(requestedDocId);
+    }
+  };
+
+  useEffect(() => {
+    if (!previewDoc) return;
+    if (!previewDoc.storagePath && !previewDoc.downloadURL) return;
+    let cancelled = false;
+    const docId = previewDoc.id;
+    void storageService
+      .resolveAuthorizedDownloadUrl(previewDoc.storagePath, previewDoc.downloadURL)
+      .then((url) => {
+        if (!cancelled) {
+          setLoadedPreview({ docId, url, error: null });
+        }
+      })
+      .catch((err: unknown) => {
+        if (!cancelled) {
+          setLoadedPreview({
+            docId,
+            url: null,
+            error: err instanceof Error ? err.message : "Unable to load authorized document attachment.",
+          });
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [previewDoc]);
+
+  const handleOpenAttachmentUrl = async (
+    storagePath?: string,
+    fallbackUrl?: string,
+    textContent?: string,
+    fileName = "document.txt"
+  ) => {
+    try {
+      const url = await storageService.resolveAuthorizedDownloadUrl(storagePath, fallbackUrl);
+      if (url) {
+        window.open(url, "_blank", "noopener,noreferrer");
+        return;
+      }
+      if (textContent) {
+        triggerTextDownload(fileName, textContent);
+        return;
+      }
+      toast.warning("No uploaded file attachment is linked to this version.");
+    } catch (err: unknown) {
+      toast.error(err instanceof Error ? err.message : "Unable to open attachment.");
+    }
   };
 
   const openVerifyDialog = (docId: string, status: "Verified" | "Rejected") => {
@@ -416,20 +543,20 @@ export const DocumentConsole: React.FC = () => {
           </div>
 
           {/* DMS tabs */}
-          <div className="flex border rounded-lg overflow-hidden border-border/80 text-[10px] font-bold">
-            <button onClick={() => { setActiveTab("folders"); setSelectedFolderType(null); }} className={`px-3 py-1.5 transition-colors ${activeTab === "folders" ? "bg-neutral-100 text-neutral-900" : "text-muted-foreground"}`}>
+          <div className="flex flex-wrap border rounded-lg overflow-hidden border-border/80 text-[10px] font-bold">
+            <button onClick={() => { setActiveTab("folders"); setSelectedFolderType(null); }} className={`px-3 py-1.5 transition-colors cursor-pointer ${activeTab === "folders" ? "bg-secondary text-foreground" : "text-muted-foreground hover:text-foreground"}`}>
               Folders Explorer
             </button>
-            <button onClick={() => setActiveTab("all")} className={`px-3 py-1.5 transition-colors ${activeTab === "all" ? "bg-neutral-100 text-neutral-900" : "text-muted-foreground"}`}>
+            <button onClick={() => setActiveTab("all")} className={`px-3 py-1.5 transition-colors cursor-pointer ${activeTab === "all" ? "bg-secondary text-foreground" : "text-muted-foreground hover:text-foreground"}`}>
               Vault List Directory
             </button>
-            <button onClick={() => setActiveTab("verification")} className={`px-3 py-1.5 transition-colors ${activeTab === "verification" ? "bg-neutral-100 text-neutral-900" : "text-muted-foreground"}`}>
+            <button onClick={() => setActiveTab("verification")} className={`px-3 py-1.5 transition-colors cursor-pointer ${activeTab === "verification" ? "bg-secondary text-foreground" : "text-muted-foreground hover:text-foreground"}`}>
               Verification Center ({stats.pendingVerification})
             </button>
-            <button onClick={() => setActiveTab("expiry")} className={`px-3 py-1.5 transition-colors ${activeTab === "expiry" ? "bg-neutral-100 text-neutral-900" : "text-muted-foreground"}`}>
+            <button onClick={() => setActiveTab("expiry")} className={`px-3 py-1.5 transition-colors cursor-pointer ${activeTab === "expiry" ? "bg-secondary text-foreground" : "text-muted-foreground hover:text-foreground"}`}>
               Expiry Alarms
             </button>
-            <button onClick={() => setActiveTab("types")} className={`px-3 py-1.5 transition-colors ${activeTab === "types" ? "bg-neutral-100 text-neutral-900" : "text-muted-foreground"}`}>
+            <button onClick={() => setActiveTab("types")} className={`px-3 py-1.5 transition-colors cursor-pointer ${activeTab === "types" ? "bg-secondary text-foreground" : "text-muted-foreground hover:text-foreground"}`}>
               Manage Doc Types
             </button>
           </div>
@@ -445,11 +572,11 @@ export const DocumentConsole: React.FC = () => {
                   <div 
                     key={f.entityType} 
                     onClick={() => { setSelectedFolderType(f.entityType); setActiveTab("all"); }}
-                    className="border border-border/60 hover:border-neutral-300 dark:hover:border-neutral-700 rounded-xl p-4 space-y-2 bg-neutral-50/10 hover:shadow-sm cursor-pointer transition-all flex flex-col justify-between"
+                    className="border border-border/60 hover:border-primary/40 rounded-xl p-4 space-y-2 bg-muted/20 hover:bg-muted/35 hover:shadow-sm cursor-pointer transition-all flex flex-col justify-between"
                   >
                     <Folder className="h-8 w-8 text-amber-500 fill-current" />
                     <div>
-                      <span className="font-semibold block text-neutral-800">{f.entityType} Folders</span>
+                      <span className="font-semibold block text-foreground">{f.entityType} Folders</span>
                       <span className="text-[10px] text-muted-foreground font-mono font-normal">{f.count} Document(s)</span>
                     </div>
                   </div>
@@ -499,21 +626,23 @@ export const DocumentConsole: React.FC = () => {
                 ) : (
                   <div className="grid gap-4 grid-cols-1 sm:grid-cols-3 p-4">
                     {filteredDocs.map((doc) => (
-                      <div key={doc.id} className="border border-border/60 hover:border-neutral-300 dark:hover:border-neutral-700 rounded-xl p-4 bg-neutral-50/10 flex flex-col justify-between" onClick={() => openPreview(doc)}>
+                      <div key={doc.id} className="border border-border/60 hover:border-primary/40 rounded-xl p-4 bg-muted/20 hover:bg-muted/35 flex flex-col justify-between cursor-pointer transition-colors" onClick={() => openPreview(doc)}>
                         <div className="flex items-center space-x-3">
-                          <FileText className="h-8 w-8 text-neutral-400 shrink-0" />
+                          <FileText className="h-8 w-8 text-muted-foreground shrink-0" />
                           <div className="overflow-hidden">
-                            <span className="font-semibold block text-neutral-800 truncate">{doc.name}</span>
+                            <span className="font-semibold block text-foreground truncate">{doc.name}</span>
                             <span className="text-[10px] text-muted-foreground font-mono font-normal block truncate">Entity: {doc.entityType} ({doc.entityName})</span>
                           </div>
                         </div>
                         
-                        <div className="flex justify-between items-center mt-3 pt-2 border-t border-dashed">
+                        <div className="flex justify-between items-center mt-3 pt-2 border-t border-dashed border-border">
                           <span className={`px-2 py-0.5 rounded text-[9px] font-bold border font-mono ${
-                            doc.verificationStatus === "Verified" ? "bg-emerald-50 text-emerald-700 border-emerald-500/10" :
-                            doc.verificationStatus === "Rejected" ? "bg-rose-50 text-rose-700 border-rose-500/10" : "bg-amber-50 text-amber-700 border-amber-500/10"
+                            doc.verificationStatus === "Verified" ? "bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 border-emerald-500/20" :
+                            doc.verificationStatus === "Rejected" ? "bg-rose-500/10 text-rose-700 dark:text-rose-300 border-rose-500/20" : "bg-amber-500/10 text-amber-700 dark:text-amber-300 border-amber-500/20"
                           }`}>{doc.verificationStatus}</span>
-                          <span className="text-[10px] text-muted-foreground font-mono">{doc.fileSize}</span>
+                          <span className="text-[10px] text-primary font-semibold flex items-center gap-1">
+                            <Eye className="h-3 w-3" /> Open · <span className="font-mono text-muted-foreground">{doc.fileSize}</span>
+                          </span>
                         </div>
                       </div>
                     ))}
@@ -601,12 +730,12 @@ export const DocumentConsole: React.FC = () => {
 
           {/* TAB 3: VERIFICATION CENTER */}
           {activeTab === "verification" && (
-            documents.filter(d => d.verificationStatus === "Pending").length === 0 ? (
+            scopedDocuments.filter(d => !d.archived && d.verificationStatus === "Pending").length === 0 ? (
               <div className="p-8 text-center text-xs text-muted-foreground">No documents currently pending verification audit checks.</div>
             ) : (
               <>
                 <div className="md:hidden p-3 space-y-2.5">
-                  {documents.filter(d => d.verificationStatus === "Pending").map((doc) => (
+                  {scopedDocuments.filter(d => !d.archived && d.verificationStatus === "Pending").map((doc) => (
                     <div key={doc.id} className="p-3 rounded-xl border border-border/70 bg-card space-y-2">
                       <div className="flex items-start justify-between gap-2">
                         <div className="min-w-0">
@@ -647,16 +776,19 @@ export const DocumentConsole: React.FC = () => {
                   </TableRow>
                 </TableHeader>
                 <TableBody>
-                  {documents.filter(d => d.verificationStatus === "Pending").map((doc) => (
-                    <TableRow key={doc.id} className="hover:bg-neutral-50/50">
+                  {scopedDocuments.filter(d => !d.archived && d.verificationStatus === "Pending").map((doc) => (
+                    <TableRow key={doc.id} className="hover:bg-muted/30 cursor-pointer" onClick={() => openPreview(doc)}>
                       <TableCell className="font-semibold">{doc.name}</TableCell>
                       <TableCell className="font-mono text-muted-foreground">{doc.entityType} ({doc.entityName})</TableCell>
                       <TableCell>
-                        <span className="px-2 py-0.5 rounded text-[10px] font-bold border bg-neutral-50/50 font-mono">{doc.type}</span>
+                        <span className="px-2 py-0.5 rounded text-[10px] font-bold border bg-muted/40 font-mono">{doc.type}</span>
                       </TableCell>
                       <TableCell>{doc.uploadedBy}</TableCell>
                       <TableCell className="font-mono">{doc.fileSize}</TableCell>
-                      <TableCell className="text-right space-x-1.5">
+                      <TableCell className="text-right space-x-1.5" onClick={(e) => e.stopPropagation()}>
+                        <Button size="sm" variant="outline" className="h-7" onClick={() => openPreview(doc)}>
+                          <Eye className="h-3.5 w-3.5 mr-1" /> View
+                        </Button>
                         {canVerifyOrDeleteDocs ? (
                           <>
                             <Button size="sm" className="h-7 bg-emerald-600 hover:bg-emerald-700 text-white border-0" onClick={() => openVerifyDialog(doc.id, "Verified")}>
@@ -801,8 +933,26 @@ export const DocumentConsole: React.FC = () => {
             </div>
 
             <div className="space-y-1.5">
-              <Label htmlFor="upl-ent-i">Target Entity ID</Label>
-              <Input id="upl-ent-i" placeholder="e.g. TEN-101 or BLD-101" value={uploadEntityId} onChange={(e) => setUploadEntityId(e.target.value)} />
+              <Label htmlFor="upl-ent-i">
+                {uploadEntityType === "Student" ? "Select Resident *" : "Target Entity ID"}
+              </Label>
+              {uploadEntityType === "Student" && scopedStudents.length > 0 ? (
+                <select
+                  id="upl-ent-i"
+                  value={uploadEntityId}
+                  onChange={(e) => setUploadEntityId(e.target.value)}
+                  className="flex h-9 w-full rounded-md border border-input bg-background text-foreground px-3 py-1 text-xs focus-visible:outline-none"
+                >
+                  <option value="">-- Choose Resident --</option>
+                  {scopedStudents.map((stu) => (
+                    <option key={stu.id} value={stu.id}>
+                      {stu.name} ({stu.id})
+                    </option>
+                  ))}
+                </select>
+              ) : (
+                <Input id="upl-ent-i" placeholder="e.g. STU-101 or BLD-101" value={uploadEntityId} onChange={(e) => setUploadEntityId(e.target.value)} />
+              )}
             </div>
           </div>
 
@@ -884,8 +1034,18 @@ export const DocumentConsole: React.FC = () => {
       </Dialog>
 
       {/* DIALOG: Preview & Version controls Drawer */}
-      <Dialog isOpen={isPreviewOpen} onClose={() => setIsPreviewOpen(false)}>
-        {previewDoc && (
+      <Dialog isOpen={isPreviewOpen} onClose={closePreview}>
+        {previewDoc && (() => {
+          const effectiveUrl = resolvedPreviewUrl || previewDoc.downloadURL || null;
+          const readableText = buildReadableDocumentText(previewDoc);
+          const previewKind = getDocumentPreviewKind(
+            previewDoc.fileName,
+            previewDoc.mimeType,
+            effectiveUrl || undefined,
+            readableText || undefined
+          );
+
+          return (
           <>
             <DialogHeader>
               <DialogTitle>{previewDoc.name}</DialogTitle>
@@ -893,44 +1053,95 @@ export const DocumentConsole: React.FC = () => {
             </DialogHeader>
             <div className="space-y-4 pt-2 text-xs font-semibold">
               
-              <div className="border rounded-xl p-4 bg-neutral-100 flex flex-col justify-center items-center text-center min-h-[10rem] gap-2">
-                {previewDoc.downloadURL && previewDoc.mimeType?.startsWith("image/") ? (
+              <div className="border border-border rounded-xl p-4 bg-muted/30 flex flex-col justify-center items-center text-center min-h-[10rem] gap-2.5">
+                {previewLoading ? (
+                  <div className="py-6 flex flex-col items-center gap-2 text-muted-foreground">
+                    <Loader2 className="h-6 w-6 animate-spin text-primary" />
+                    <span className="text-[11px] font-medium">Loading secure attachment...</span>
+                  </div>
+                ) : previewKind === "image" && effectiveUrl ? (
                   <img
-                    src={previewDoc.downloadURL}
+                    src={effectiveUrl}
                     alt={previewDoc.name}
-                    className="max-h-36 rounded-lg object-contain border border-border/40"
+                    className="max-h-64 w-auto rounded-lg object-contain border border-border bg-background/50"
                   />
+                ) : previewKind === "pdf" && effectiveUrl ? (
+                  <iframe
+                    src={effectiveUrl}
+                    title={previewDoc.name}
+                    className="w-full h-64 rounded-lg border border-border bg-white"
+                  />
+                ) : previewKind === "text" && readableText ? (
+                  <pre className="w-full max-h-56 overflow-y-auto text-left whitespace-pre-wrap font-mono text-[11px] leading-relaxed p-3 rounded-lg border border-border bg-background/70 text-foreground font-normal">
+                    {readableText}
+                  </pre>
                 ) : (
-                  <FileText className="h-10 w-10 text-neutral-400" />
+                  <FileText className="h-10 w-10 text-muted-foreground" />
                 )}
-                <span className="font-semibold text-neutral-800 text-[11px] block">{previewDoc.fileName}</span>
-                <span className="text-[10px] text-muted-foreground font-mono font-normal">Vault Size: {previewDoc.fileSize} • Uploaded: {new Date(previewDoc.uploadedAt).toLocaleDateString()}</span>
-                {previewDoc.downloadURL && (
-                  <a
-                    href={previewDoc.downloadURL}
-                    target="_blank"
-                    rel="noreferrer"
-                    download={previewDoc.fileName}
-                    className="text-[11px] font-bold text-primary hover:underline"
-                  >
-                    Open / Download Attachment
-                  </a>
+
+                <span className="font-semibold text-foreground text-[11px] block">{previewDoc.fileName}</span>
+                <span className="text-[10px] text-muted-foreground font-mono font-normal">
+                  Vault Size: {previewDoc.fileSize} • Uploaded: {new Date(previewDoc.uploadedAt).toLocaleDateString()}
+                </span>
+
+                {previewUrlError && (
+                  <span className="text-[11px] text-rose-500 font-medium">{previewUrlError}</span>
                 )}
+
+                <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
+                  {effectiveUrl && (
+                    <>
+                      <a
+                        href={effectiveUrl}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-primary text-primary-foreground text-[11px] font-bold hover:opacity-90"
+                      >
+                        <ExternalLink className="h-3.5 w-3.5" /> Open Attachment
+                      </a>
+                      <a
+                        href={effectiveUrl}
+                        target="_blank"
+                        rel="noreferrer"
+                        download={previewDoc.fileName}
+                        className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg border border-border bg-background text-foreground text-[11px] font-semibold hover:bg-muted"
+                      >
+                        <Download className="h-3.5 w-3.5" /> Download
+                      </a>
+                    </>
+                  )}
+                  {!effectiveUrl && readableText && (
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      className="h-8 text-[11px]"
+                      onClick={() => triggerTextDownload(previewDoc.fileName, readableText)}
+                    >
+                      <Download className="h-3.5 w-3.5 mr-1" /> Download Agreement (.txt)
+                    </Button>
+                  )}
+                  {!previewLoading && !effectiveUrl && !readableText && (
+                    <span className="text-[11px] text-amber-500 font-medium">
+                      Metadata-only record. Use &quot;Upload New Version&quot; below to attach a scan or PDF.
+                    </span>
+                  )}
+                </div>
               </div>
 
               {previewDoc.rejectionReason && (
                 <div className="p-3 bg-rose-500/10 border rounded-xl border-rose-500/30">
-                  <span className="text-[10px] text-rose-600 block font-bold uppercase">Rejection Reason</span>
-                  <p className="font-semibold mt-1 text-rose-800 dark:text-rose-300">{previewDoc.rejectionReason}</p>
+                  <span className="text-[10px] text-rose-500 block font-bold uppercase">Rejection Reason</span>
+                  <p className="font-semibold mt-1 text-rose-600 dark:text-rose-300">{previewDoc.rejectionReason}</p>
                 </div>
               )}
 
               {previewDoc.notes && (
-                <div className="p-3 bg-neutral-50/20 border rounded-xl border-border/80">
+                <div className="p-3 bg-muted/30 border rounded-xl border-border">
                   <span className="text-[10px] text-muted-foreground block font-bold">
                     AUDITOR NOTES {previewDoc.verifiedBy ? `(${previewDoc.verifiedBy})` : ""}
                   </span>
-                  <p className="font-normal mt-1 leading-normal text-neutral-800">{previewDoc.notes}</p>
+                  <p className="font-normal mt-1 leading-normal text-foreground">{previewDoc.notes}</p>
                 </div>
               )}
 
@@ -959,14 +1170,32 @@ export const DocumentConsole: React.FC = () => {
                 <span className="text-[10px] text-muted-foreground block font-bold uppercase tracking-wider flex items-center space-x-1">
                   <History className="h-4 w-4" /> <span>Vault Version History Logs</span>
                 </span>
-                <div className="divide-y border rounded-xl overflow-hidden bg-neutral-50/15">
+                <div className="divide-y divide-border border border-border rounded-xl overflow-hidden bg-muted/20">
                   {previewDoc.versions.map((ver) => (
-                    <div key={ver.version} className="p-2.5 flex justify-between items-center text-[10px] font-medium leading-none">
-                      <div>
-                        <span className="font-semibold block text-neutral-800">Version {ver.version}: {ver.fileName}</span>
+                    <div key={ver.version} className="p-2.5 flex justify-between items-center gap-2 text-[10px] font-medium leading-none">
+                      <div className="min-w-0">
+                        <span className="font-semibold block text-foreground truncate">Version {ver.version}: {ver.fileName}</span>
                         <span className="text-muted-foreground text-[9px] font-mono mt-1 block">Uploaded by: {ver.uploadedBy}</span>
                       </div>
-                      <span className="text-muted-foreground font-mono">{ver.uploadedAt.split("T")[0]}</span>
+                      <div className="flex items-center gap-2 shrink-0">
+                        {(ver.storagePath || ver.downloadURL || ver.textContent) && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              void handleOpenAttachmentUrl(
+                                ver.storagePath,
+                                ver.downloadURL,
+                                ver.textContent,
+                                ver.fileName
+                              )
+                            }
+                            className="text-primary font-bold hover:underline cursor-pointer"
+                          >
+                            Open
+                          </button>
+                        )}
+                        <span className="text-muted-foreground font-mono">{ver.uploadedAt.split("T")[0]}</span>
+                      </div>
                     </div>
                   ))}
                 </div>
@@ -975,7 +1204,7 @@ export const DocumentConsole: React.FC = () => {
             </div>
             <DialogFooter className="flex justify-between items-center">
               <div className="flex items-center gap-1.5 flex-wrap">
-                <label className="inline-flex items-center h-8 px-3 rounded-md border border-border/80 text-neutral-800 font-bold text-xs cursor-pointer hover:bg-neutral-50">
+                <label className="inline-flex items-center h-8 px-3 rounded-md border border-border text-foreground bg-secondary/40 font-bold text-xs cursor-pointer hover:bg-secondary">
                   Upload New Version
                   <input
                     type="file"
@@ -989,22 +1218,23 @@ export const DocumentConsole: React.FC = () => {
                     }}
                   />
                 </label>
-                <Button size="sm" variant="outline" className="h-8 border-border/80 text-neutral-800 font-bold" onClick={() => void handleReplaceVersion(previewDoc)}>
+                <Button size="sm" variant="outline" className="h-8 border-border text-foreground font-bold" onClick={() => void handleReplaceVersion(previewDoc)}>
                   Quick Replace
                 </Button>
-                <Button size="sm" variant="outline" className="h-8 text-neutral-600 hover:text-neutral-700 border-border/80 font-bold" onClick={() => handleArchiveDoc(previewDoc.id)}>
+                <Button size="sm" variant="outline" className="h-8 text-muted-foreground hover:text-foreground border-border font-bold" onClick={() => handleArchiveDoc(previewDoc.id)}>
                   <Archive className="h-3.5 w-3.5 mr-1" /> Archive
                 </Button>
               </div>
               <div className="space-x-1">
-                <Button size="sm" variant="ghost" className="h-8 text-rose-600 hover:text-rose-700" onClick={() => handleDeleteDoc(previewDoc.id, previewDoc.name)}>
+                <Button size="sm" variant="ghost" className="h-8 text-rose-500 hover:text-rose-600" onClick={() => handleDeleteDoc(previewDoc.id, previewDoc.name)}>
                   <Trash2 className="h-3.5 w-3.5" />
                 </Button>
-                <Button size="sm" onClick={() => setIsPreviewOpen(false)}>Close Vault</Button>
+                <Button size="sm" onClick={closePreview}>Close Vault</Button>
               </div>
             </DialogFooter>
           </>
-        )}
+          );
+        })()}
       </Dialog>
 
       {/* DIALOG: Verification Post form */}
