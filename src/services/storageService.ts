@@ -73,7 +73,8 @@ export const storageService = {
 
   async uploadMaintenanceAttachment(
     complaintId: string,
-    file: File
+    file: File,
+    studentId?: string
   ): Promise<UploadedFileMetadata> {
     if (file.size > MAX_UPLOAD_BYTES) {
       throw new Error("File size exceeds 10 MB maximum limit.");
@@ -84,7 +85,9 @@ export const storageService = {
 
     if (isFirebaseConfigured && storage && hostelId) {
       const safeName = sanitizeFileName(file.name);
-      const storagePath = `hostels/${hostelId}/maintenance/${sanitizeFileName(complaintId)}/${Date.now()}_${safeName}`;
+      const storagePath = studentId
+        ? `hostels/${hostelId}/maintenance/Student/${sanitizeFileName(studentId)}/${sanitizeFileName(complaintId)}_${Date.now()}_${safeName}`
+        : `hostels/${hostelId}/maintenance/${sanitizeFileName(complaintId)}/${Date.now()}_${safeName}`;
       const fileRef = ref(storage, storagePath);
       await uploadBytes(fileRef, file, { contentType: mimeType });
       const downloadURL = await getDownloadURL(fileRef);
@@ -207,7 +210,8 @@ export const storageService = {
   async uploadSupportAttachment(
     hostelId: string,
     ticketId: string,
-    file: File
+    file: File,
+    studentId?: string
   ): Promise<UploadedFileMetadata> {
     if (file.size > MAX_UPLOAD_BYTES) {
       throw new Error("Attachment exceeds 10 MB maximum limit.");
@@ -216,13 +220,57 @@ export const storageService = {
     const fileSize = formatBytes(file.size);
     if (isFirebaseConfigured && storage && hostelId) {
       const safeName = sanitizeFileName(file.name);
-      const storagePath = `hostels/${hostelId}/support/${sanitizeFileName(ticketId)}/${Date.now()}_${safeName}`;
+      const storagePath = studentId
+        ? `hostels/${hostelId}/support/Student/${sanitizeFileName(studentId)}/${sanitizeFileName(ticketId)}_${Date.now()}_${safeName}`
+        : `hostels/${hostelId}/support/${sanitizeFileName(ticketId)}/${Date.now()}_${safeName}`;
       const fileRef = ref(storage, storagePath);
       await uploadBytes(fileRef, file, { contentType: mimeType });
       const downloadURL = await getDownloadURL(fileRef);
       return { fileName: file.name, fileSize, mimeType, downloadURL, storagePath };
     }
-    return { fileName: file.name, fileSize, mimeType };
+    let downloadURL: string | undefined;
+    if (typeof FileReader !== "undefined" && file.size <= 2 * 1024 * 1024) {
+      downloadURL = await new Promise<string | undefined>((resolve) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(typeof reader.result === "string" ? reader.result : undefined);
+        reader.onerror = () => resolve(undefined);
+        reader.readAsDataURL(file);
+      });
+    }
+    return { fileName: file.name, fileSize, mimeType, downloadURL };
+  },
+
+  async uploadResidentAvatarFile(studentId: string, file: File): Promise<string> {
+    if (file.size > MAX_UPLOAD_BYTES) {
+      throw new Error("Profile photo exceeds 10 MB maximum limit.");
+    }
+    if (!file.type.startsWith("image/")) {
+      throw new Error("Please select an image file (JPG, PNG, or WebP).");
+    }
+    const hostelId = cloudSyncService.getActiveHostelId();
+    if (isFirebaseConfigured && storage && hostelId) {
+      const safeName = sanitizeFileName(file.name);
+      const storagePath = `hostels/${hostelId}/residents/${sanitizeFileName(studentId)}/avatar_${Date.now()}_${safeName}`;
+      const photoRef = ref(storage, storagePath);
+      await uploadBytes(photoRef, file, { contentType: file.type });
+      return getDownloadURL(photoRef);
+    }
+    return new Promise<string>((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () =>
+        typeof reader.result === "string"
+          ? resolve(reader.result)
+          : reject(new Error("Could not read image."));
+      reader.onerror = () => reject(new Error("Could not read image."));
+      reader.readAsDataURL(file);
+    });
+  },
+
+  async resolveAuthorizedDownloadUrl(storagePath?: string, fallbackUrl?: string): Promise<string | null> {
+    if (storagePath && isFirebaseConfigured && storage) {
+      return getDownloadURL(ref(storage, storagePath));
+    }
+    return fallbackUrl || null;
   },
 
   async uploadResidentPhoto(studentId: string, dataUrl: string): Promise<string> {

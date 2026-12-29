@@ -700,7 +700,16 @@ service cloud.firestore {
       match /documents/{docId} {
         allow read: if isOpsOrOwner(hostelId)
           || (resource.data.entityType == 'Student' && isTenantSelf(hostelId, resource.data.entityId));
-        allow create: if isOpsOrOwner(hostelId);
+        allow create: if isOpsOrOwner(hostelId)
+          || (
+            isTenantSelf(hostelId, request.resource.data.entityId)
+            && request.resource.data.id == docId
+            && request.resource.data.entityType == 'Student'
+            && request.resource.data.verificationStatus == 'Pending'
+            && (!('archived' in request.resource.data) || request.resource.data.archived == false)
+            && request.resource.data.fileName is string
+            && request.resource.data.fileName.size() > 0
+          );
         allow update: if isOwner(hostelId)
           || (
             isOpsOrOwner(hostelId)
@@ -723,9 +732,20 @@ service cloud.firestore {
             && request.resource.data.name == resource.data.name
             && request.resource.data.get('roomId', null) == resource.data.get('roomId', null)
             && request.resource.data.get('bedId', null) == resource.data.get('bedId', null)
+            && request.resource.data.get('buildingId', null) == resource.data.get('buildingId', null)
+            && request.resource.data.get('propertyId', null) == resource.data.get('propertyId', null)
             && request.resource.data.get('rentPlanId', null) == resource.data.get('rentPlanId', null)
             && request.resource.data.get('depositPaid', 0) == resource.data.get('depositPaid', 0)
             && request.resource.data.get('outstandingBalance', 0) == resource.data.get('outstandingBalance', 0)
+            && request.resource.data.get('email', null) == resource.data.get('email', null)
+            && request.resource.data.get('dob', null) == resource.data.get('dob', null)
+            && request.resource.data.get('parentName', null) == resource.data.get('parentName', null)
+            && request.resource.data.get('aadhaarNumber', null) == resource.data.get('aadhaarNumber', null)
+            && request.resource.data.get('aadhaarUploaded', false) == resource.data.get('aadhaarUploaded', false)
+            && request.resource.data.get('collegeIdUploaded', false) == resource.data.get('collegeIdUploaded', false)
+            && request.resource.data.get('agreementUploaded', false) == resource.data.get('agreementUploaded', false)
+            && request.resource.data.get('joinedAt', null) == resource.data.get('joinedAt', null)
+            && request.resource.data.get('expectedCheckoutDate', null) == resource.data.get('expectedCheckoutDate', null)
             && request.resource.data.status == resource.data.status
             && request.resource.data.stage == resource.data.stage
           );
@@ -867,23 +887,45 @@ service cloud.firestore {
         allow create: if (
           isStaffMember(hostelId)
           || (
-            isActiveMember(hostelId)
-            && currentUser().role in ['tenant', 'customer']
-            && request.resource.data.studentId == currentUser().linkedStudentId
-            && request.resource.data.status == 'Open'
+            isTenantSelf(hostelId, request.resource.data.studentId)
+            && request.resource.data.status in ['Open', 'Submitted']
           )
         )
           && request.resource.data.id is string
           && request.resource.data.id == complaintId
           && request.resource.data.title is string
           && request.resource.data.title.size() > 0
-          && request.resource.data.status in ['Open', 'In Progress', 'Resolved', 'Closed']
+          && request.resource.data.status in [
+            'Open', 'Submitted', 'Acknowledged', 'Assigned', 'In Progress',
+            'Resolved', 'Closed', 'Rejected', 'Cancelled'
+          ]
           && request.resource.data.priority in ['Low', 'Medium', 'High', 'Urgent']
           && (!('hostelId' in request.resource.data) || request.resource.data.hostelId == hostelId);
-        allow update: if isStaffMember(hostelId)
+        allow update: if (
+          isStaffMember(hostelId)
           && request.resource.data.id == resource.data.id
-          && request.resource.data.status in ['Open', 'In Progress', 'Resolved', 'Closed']
-          && request.resource.data.priority in ['Low', 'Medium', 'High', 'Urgent'];
+          && request.resource.data.status in [
+            'Open', 'Submitted', 'Acknowledged', 'Assigned', 'In Progress',
+            'Resolved', 'Closed', 'Rejected', 'Cancelled'
+          ]
+          && request.resource.data.priority in ['Low', 'Medium', 'High', 'Urgent']
+        ) || (
+          isTenantSelf(hostelId, resource.data.studentId)
+          && request.resource.data.id == resource.data.id
+          && request.resource.data.studentId == resource.data.studentId
+          && request.resource.data.priority == resource.data.priority
+          && request.resource.data.get('assignedStaffUid', null) == resource.data.get('assignedStaffUid', null)
+          && (
+            request.resource.data.status == resource.data.status
+            || (resource.data.status in ['Open', 'Submitted'] && request.resource.data.status == 'Cancelled')
+            || (resource.data.status == 'Resolved' && request.resource.data.status == 'Closed')
+            || (
+              resource.data.status == 'Resolved'
+              && request.resource.data.status in ['Open', 'Submitted']
+              && (!('reopenedCount' in resource.data) || resource.data.reopenedCount < 2)
+            )
+          )
+        );
         allow delete: if isOwner(hostelId);
       }
 
@@ -1098,11 +1140,29 @@ service cloud.firestore {
             && currentUser().role in ['tenant', 'customer']
             && resource.data.studentId == currentUser().linkedStudentId
           );
-        allow create, update: if isStaffMember(hostelId)
+        allow create: if (
+          (
+            isStaffMember(hostelId)
+            && request.resource.data.status in ['PendingApproval', 'CheckedIn', 'CheckedOut', 'Rejected', 'Cancelled']
+          ) || (
+            isTenantSelf(hostelId, request.resource.data.studentId)
+            && request.resource.data.status == 'PendingApproval'
+          )
+        )
           && request.resource.data.id == visitorId
           && request.resource.data.visitorName is string
-          && request.resource.data.visitorName.size() > 0
-          && request.resource.data.status in ['PendingApproval', 'CheckedIn', 'CheckedOut', 'Rejected'];
+          && request.resource.data.visitorName.size() > 0;
+        allow update: if (
+          isStaffMember(hostelId)
+          && request.resource.data.id == resource.data.id
+          && request.resource.data.status in ['PendingApproval', 'CheckedIn', 'CheckedOut', 'Rejected', 'Cancelled']
+        ) || (
+          isTenantSelf(hostelId, resource.data.studentId)
+          && request.resource.data.id == resource.data.id
+          && request.resource.data.studentId == resource.data.studentId
+          && resource.data.status == 'PendingApproval'
+          && request.resource.data.status == 'Cancelled'
+        );
         allow delete: if isOwner(hostelId);
       }
 
@@ -1119,7 +1179,24 @@ service cloud.firestore {
             && currentUser().role in ['tenant', 'customer']
             && resource.data.studentId == currentUser().linkedStudentId
           );
-        allow create, update: if isStaffMember(hostelId) && request.resource.data.id == subId;
+        allow create: if (
+          isStaffMember(hostelId)
+          || (
+            isTenantSelf(hostelId, request.resource.data.studentId)
+            && subId == ('MSUB-' + currentUser().linkedStudentId)
+            && request.resource.data.get('monthlyFee', 0) == 0
+          )
+        ) && request.resource.data.id == subId;
+        allow update: if (
+          isStaffMember(hostelId)
+          || (
+            isTenantSelf(hostelId, resource.data.studentId)
+            && request.resource.data.studentId == resource.data.studentId
+            && request.resource.data.get('monthlyFee', 0) == resource.data.get('monthlyFee', 0)
+            && request.resource.data.get('planName', '') == resource.data.get('planName', '')
+            && request.resource.data.get('active', true) == resource.data.get('active', true)
+          )
+        ) && request.resource.data.id == resource.data.id;
         allow delete: if isOwner(hostelId);
       }
 
@@ -1213,7 +1290,7 @@ service cloud.firestore {
           ) || (
             isActiveMember(hostelId)
             && request.resource.data.id == resource.data.id
-            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['readByUids'])
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['readByUids', 'cloudUpdatedAt', 'updatedByUid'])
             && request.resource.data.readByUids is list
           );
         allow delete: if isOwner(hostelId);
@@ -1293,6 +1370,71 @@ service cloud.firestore {
         allow update: if isFinanceRole(hostelId)
           && request.resource.data.id == resource.data.id
           && request.resource.data.status in ['Pending', 'Approved', 'Rejected', 'Paid'];
+        allow delete: if isOwner(hostelId);
+      }
+
+      // -------------------------------------------------------
+      // TENANT SELF-SERVICE APPROVAL REQUESTS & SUPPORT DESK
+      // -------------------------------------------------------
+      match /tenantRequests/{reqId} {
+        allow read: if isOpsOrOwner(hostelId)
+          || isTenantSelf(hostelId, resource.data.studentId);
+        allow create: if isTenantSelf(hostelId, request.resource.data.studentId)
+          && request.resource.data.id == reqId
+          && request.resource.data.hostelId == hostelId
+          && request.resource.data.requestedByUid == request.auth.uid
+          && request.resource.data.status == 'Submitted'
+          && request.resource.data.title is string
+          && request.resource.data.title.size() > 0
+          && request.resource.data.type in [
+            'profile_correction', 'room_change', 'bed_transfer', 'stay_extension',
+            'checkout', 'agreement_update', 'property_service', 'food_feedback', 'account_deactivation'
+          ];
+        allow update: if (
+          isOpsOrOwner(hostelId)
+          && request.resource.data.id == resource.data.id
+          && request.resource.data.studentId == resource.data.studentId
+          && request.resource.data.status in [
+            'Submitted', 'UnderReview', 'Approved', 'Rejected', 'Completed', 'Cancelled'
+          ]
+        ) || (
+          isTenantSelf(hostelId, resource.data.studentId)
+          && request.resource.data.id == resource.data.id
+          && request.resource.data.studentId == resource.data.studentId
+          && resource.data.status == 'Submitted'
+          && request.resource.data.status == 'Cancelled'
+        );
+        allow delete: if isOwner(hostelId);
+      }
+
+      match /tenantSupportTickets/{ticketId} {
+        allow read: if isStaffMember(hostelId)
+          || isTenantSelf(hostelId, resource.data.studentId);
+        allow create: if isTenantSelf(hostelId, request.resource.data.studentId)
+          && request.resource.data.id == ticketId
+          && request.resource.data.hostelId == hostelId
+          && request.resource.data.createdByUid == request.auth.uid
+          && request.resource.data.status == 'Open'
+          && request.resource.data.subject is string
+          && request.resource.data.subject.size() > 0;
+        allow update: if (
+          isStaffMember(hostelId)
+          && request.resource.data.id == resource.data.id
+          && request.resource.data.studentId == resource.data.studentId
+          && request.resource.data.status in [
+            'Open', 'In Progress', 'Awaiting Resident', 'Resolved', 'Closed', 'Escalated'
+          ]
+        ) || (
+          isTenantSelf(hostelId, resource.data.studentId)
+          && request.resource.data.id == resource.data.id
+          && request.resource.data.studentId == resource.data.studentId
+          && request.resource.data.priority == resource.data.priority
+          && (
+            request.resource.data.status == resource.data.status
+            || (resource.data.status == 'Resolved' && request.resource.data.status == 'Open')
+            || request.resource.data.status in ['Closed', 'Escalated']
+          )
+        );
         allow delete: if isOwner(hostelId);
       }
     }

@@ -70,6 +70,45 @@ service firebase.storage {
       allow delete: if isOwner(hostelId);
     }
 
+    // Resident avatar photos, complaint evidence, and tenant support attachments scoped strictly to linkedStudentId
+    match /hostels/{hostelId}/{folder}/{studentId}/{fileName} {
+      allow read: if isStaffOrManager(hostelId)
+        || (
+          folder in ['residents']
+          && isActiveMember(hostelId)
+          && userDoc().role in ['tenant', 'customer']
+          && 'linkedStudentId' in userDoc()
+          && userDoc().linkedStudentId == studentId
+        );
+      allow create: if resource == null
+        && folder in ['residents']
+        && isActiveMember(hostelId)
+        && userDoc().role in ['tenant', 'customer']
+        && 'linkedStudentId' in userDoc()
+        && userDoc().linkedStudentId == studentId
+        && isAllowedFile();
+      allow delete: if isOwner(hostelId);
+    }
+
+    match /hostels/{hostelId}/{module}/Student/{studentId}/{fileName} {
+      allow read: if isStaffOrManager(hostelId)
+        || (
+          module in ['maintenance', 'support']
+          && isActiveMember(hostelId)
+          && userDoc().role in ['tenant', 'customer']
+          && 'linkedStudentId' in userDoc()
+          && userDoc().linkedStudentId == studentId
+        );
+      allow create: if resource == null
+        && module in ['maintenance', 'support']
+        && isActiveMember(hostelId)
+        && userDoc().role in ['tenant', 'customer']
+        && 'linkedStudentId' in userDoc()
+        && userDoc().linkedStudentId == studentId
+        && isAllowedFile();
+      allow delete: if isOwner(hostelId);
+    }
+
     // Remaining hostel assets (expense bills, maintenance photos, staff documents) strictly for staff/managers
     match /hostels/{hostelId}/{allPaths=**} {
       allow read: if isStaffOrManager(hostelId);

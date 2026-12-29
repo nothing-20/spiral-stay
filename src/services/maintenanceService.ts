@@ -1,10 +1,11 @@
 import {
+  ComplaintAttachment,
   ComplaintCategory,
   ComplaintHistoryEntry,
   ComplaintPriority,
   ComplaintStatus,
+  ComplaintThreadMessage,
   MaintenanceComplaint,
-  ComplaintAttachment,
 } from "../types/maintenance";
 import { cloudSyncService, COLLECTION_CACHE_MAP } from "./cloudSyncService";
 import { auditService } from "./auditService";
@@ -83,7 +84,14 @@ const initComplaints = () => {
 initComplaints();
 
 export function isComplaintOverdue(complaint: MaintenanceComplaint, now = new Date()): boolean {
-  if (complaint.status === "Resolved" || complaint.status === "Closed") return false;
+  if (
+    complaint.status === "Resolved" ||
+    complaint.status === "Closed" ||
+    complaint.status === "Rejected" ||
+    complaint.status === "Cancelled"
+  ) {
+    return false;
+  }
   if (complaint.dueDate) {
     const todayStr = now.toISOString().split("T")[0];
     if (complaint.dueDate < todayStr) return true;
@@ -150,11 +158,12 @@ export const maintenanceService = {
 
     const record: MaintenanceComplaint = {
       id,
+      hostelId: cloudSyncService.getActiveHostelId() || "H-101",
       title: cleanTitle,
       description: input.description.trim() || cleanTitle,
       category: input.category,
       priority: input.priority,
-      status: input.assignedStaffName ? "In Progress" : "Open",
+      status: input.assignedStaffName ? "Assigned" : "Open",
       studentId: input.studentId || undefined,
       studentName: input.studentName || undefined,
       roomId: input.roomId || undefined,
@@ -163,6 +172,17 @@ export const maintenanceService = {
       assignedStaffUid: input.assignedStaffUid || undefined,
       assignedStaffName: input.assignedStaffName || undefined,
       attachments: input.attachments || [],
+      messages: [
+        {
+          id: `CM-${Date.now()}`,
+          senderUid: cloudSyncService.getActorUid() || undefined,
+          senderName: input.createdBy,
+          senderRole: input.studentId ? "tenant" : "staff",
+          message: input.description.trim() || cleanTitle,
+          attachments: input.attachments || [],
+          createdAt: now,
+        },
+      ],
       dueDate:
         input.dueDate || new Date(Date.now() + 2 * 24 * 60 * 60 * 1000).toISOString().split("T")[0],
       createdAt: now,
@@ -288,5 +308,169 @@ export const maintenanceService = {
       summary: `Deleted complaint record (${target?.title || complaintId}).`,
       actorName,
     });
+  },
+
+  async addComplaintMessage(input: {
+    complaintId: string;
+    message: string;
+    senderName: string;
+    senderRole: "tenant" | "staff" | "owner";
+    attachments?: ComplaintAttachment[];
+  }): Promise<MaintenanceComplaint> {
+    const clean = input.message.trim();
+    if (!clean && (!input.attachments || input.attachments.length === 0)) {
+      throw new Error("Enter a follow-up note or attach evidence.");
+    }
+    const list = maintenanceService.getComplaints();
+    const target = list.find((c) => c.id === input.complaintId);
+    if (!target) throw new Error("Complaint record not found.");
+
+    const now = new Date().toISOString();
+    const entry: ComplaintThreadMessage = {
+      id: `CM-${Date.now()}-${Math.floor(Math.random() * 999)}`,
+      senderUid: cloudSyncService.getActorUid() || undefined,
+      senderName: input.senderName,
+      senderRole: input.senderRole,
+      message: clean || "Attached additional evidence",
+      attachments: input.attachments,
+      createdAt: now,
+    };
+
+    const nextAttachments = input.attachments?.length
+      ? [...(target.attachments || []), ...input.attachments]
+      : target.attachments;
+
+    const updated: MaintenanceComplaint = {
+      ...target,
+      attachments: nextAttachments,
+      messages: [...(target.messages || []), entry],
+      updatedAt: now,
+      history: [
+        ...target.history,
+        {
+          id: `CH-${Date.now()}`,
+          timestamp: now,
+          action: input.senderRole === "tenant" ? "Resident Follow-Up" : "Management Reply",
+          actor: input.senderName,
+          notes: clean || undefined,
+        },
+      ],
+    };
+
+    maintenanceService.saveComplaints(list.map((c) => (c.id === input.complaintId ? updated : c)));
+    await cloudSyncService.persistDoc("complaints", updated.id, { ...updated });
+    return updated;
+  },
+
+  async confirmComplaintResolution(input: {
+    complaintId: string;
+    studentId: string;
+    rating?: number;
+    feedback?: string;
+    actorName: string;
+  }): Promise<MaintenanceComplaint> {
+    const list = maintenanceService.getComplaints();
+    const target = list.find((c) => c.id === input.complaintId && c.studentId === input.studentId);
+    if (!target) throw new Error("Complaint not found.");
+    if (target.status !== "Resolved") {
+      throw new Error("Only resolved complaints can be confirmed and closed.");
+    }
+    const now = new Date().toISOString();
+    const safeRating =
+      typeof input.rating === "number" ? Math.min(5, Math.max(1, Math.round(input.rating))) : undefined;
+    const updated: MaintenanceComplaint = {
+      ...target,
+      status: "Closed",
+      resolutionRating: safeRating,
+      resolutionFeedback: input.feedback?.trim() || undefined,
+      closedAt: now,
+      updatedAt: now,
+      history: [
+        ...target.history,
+        {
+          id: `CH-${Date.now()}`,
+          timestamp: now,
+          action: "Resolution Confirmed by Resident",
+          actor: input.actorName,
+          notes: safeRating ? `Rated ${safeRating}/5${input.feedback ? `: ${input.feedback.trim()}` : ""}` : input.feedback?.trim(),
+        },
+      ],
+    };
+    maintenanceService.saveComplaints(list.map((c) => (c.id === input.complaintId ? updated : c)));
+    await cloudSyncService.persistDoc("complaints", updated.id, { ...updated });
+    return updated;
+  },
+
+  async reopenComplaint(input: {
+    complaintId: string;
+    studentId: string;
+    reason: string;
+    actorName: string;
+  }): Promise<MaintenanceComplaint> {
+    const list = maintenanceService.getComplaints();
+    const target = list.find((c) => c.id === input.complaintId && c.studentId === input.studentId);
+    if (!target) throw new Error("Complaint not found.");
+    if (target.status !== "Resolved") {
+      throw new Error("Only resolved complaints can be reopened.");
+    }
+    const currentReopens = Number(target.reopenedCount || 0);
+    if (currentReopens >= 2) {
+      throw new Error("Maximum reopen limit reached. Create a support escalation instead.");
+    }
+    const cleanReason = input.reason.trim();
+    if (cleanReason.length < 4) {
+      throw new Error("Please explain why the issue needs reopening.");
+    }
+    const now = new Date().toISOString();
+    const updated: MaintenanceComplaint = {
+      ...target,
+      status: "Open",
+      reopenedCount: currentReopens + 1,
+      updatedAt: now,
+      history: [
+        ...target.history,
+        {
+          id: `CH-${Date.now()}`,
+          timestamp: now,
+          action: "Reopened by Resident",
+          actor: input.actorName,
+          notes: cleanReason,
+        },
+      ],
+    };
+    maintenanceService.saveComplaints(list.map((c) => (c.id === input.complaintId ? updated : c)));
+    await cloudSyncService.persistDoc("complaints", updated.id, { ...updated });
+    return updated;
+  },
+
+  async cancelComplaint(input: {
+    complaintId: string;
+    studentId: string;
+    actorName: string;
+  }): Promise<MaintenanceComplaint> {
+    const list = maintenanceService.getComplaints();
+    const target = list.find((c) => c.id === input.complaintId && c.studentId === input.studentId);
+    if (!target) throw new Error("Complaint not found.");
+    if (target.status !== "Open" && target.status !== "Submitted") {
+      throw new Error("Only unacknowledged complaints can be cancelled.");
+    }
+    const now = new Date().toISOString();
+    const updated: MaintenanceComplaint = {
+      ...target,
+      status: "Cancelled",
+      updatedAt: now,
+      history: [
+        ...target.history,
+        {
+          id: `CH-${Date.now()}`,
+          timestamp: now,
+          action: "Cancelled by Resident",
+          actor: input.actorName,
+        },
+      ],
+    };
+    maintenanceService.saveComplaints(list.map((c) => (c.id === input.complaintId ? updated : c)));
+    await cloudSyncService.persistDoc("complaints", updated.id, { ...updated });
+    return updated;
   },
 };

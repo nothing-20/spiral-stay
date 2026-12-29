@@ -1,16 +1,32 @@
 export type ComplaintCategory =
-  | "Plumbing"
   | "Electrical"
+  | "Plumbing"
+  | "Housekeeping"
+  | "Cleaning / Housekeeping"
   | "Wi-Fi / Internet"
   | "Furniture"
-  | "Cleaning / Housekeeping"
-  | "Security / Lock"
+  | "Furniture & Appliances"
   | "Appliance"
+  | "Bathroom"
+  | "Security"
+  | "Security / Lock"
+  | "Food & Meals"
+  | "Water Supply"
+  | "General Maintenance"
   | "Other";
 
 export type ComplaintPriority = "Low" | "Medium" | "High" | "Urgent";
 
-export type ComplaintStatus = "Open" | "In Progress" | "Resolved" | "Closed";
+export type ComplaintStatus =
+  | "Open"
+  | "Submitted"
+  | "Acknowledged"
+  | "Assigned"
+  | "In Progress"
+  | "Resolved"
+  | "Closed"
+  | "Rejected"
+  | "Cancelled";
 
 export interface ComplaintAttachment {
   fileName: string;
@@ -28,8 +44,19 @@ export interface ComplaintHistoryEntry {
   notes?: string;
 }
 
+export interface ComplaintThreadMessage {
+  id: string;
+  senderUid?: string;
+  senderName: string;
+  senderRole: "tenant" | "staff" | "owner";
+  message: string;
+  attachments?: ComplaintAttachment[];
+  createdAt: string;
+}
+
 export interface MaintenanceComplaint {
   id: string;
+  hostelId?: string;
   title: string;
   description: string;
   category: ComplaintCategory;
@@ -43,7 +70,11 @@ export interface MaintenanceComplaint {
   assignedStaffUid?: string;
   assignedStaffName?: string;
   attachments?: ComplaintAttachment[];
+  messages?: ComplaintThreadMessage[];
   resolutionNotes?: string;
+  resolutionRating?: number;
+  resolutionFeedback?: string;
+  reopenedCount?: number;
   dueDate?: string;
   createdAt: string;
   updatedAt: string;

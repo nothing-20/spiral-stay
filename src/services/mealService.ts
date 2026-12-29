@@ -195,6 +195,121 @@ export const mealService = {
     return sub;
   },
 
+  async updateTenantMealPreferences(input: {
+    studentId: string;
+    dietaryPreference: DietaryPreference;
+    breakfastEnabled: boolean;
+    lunchEnabled: boolean;
+    dinnerEnabled: boolean;
+    allergiesOrNotes?: string;
+  }): Promise<MealSubscription> {
+    const student = studentService.getStudent(input.studentId);
+    if (!student) throw new Error("Resident profile not found.");
+    const existingList = readArr<MealSubscription>(SUBS_KEY, SEED_SUBSCRIPTIONS);
+    const id = `MSUB-${student.id}`;
+    const existingSub = existingList.find((s) => s.studentId === student.id || s.id === id);
+    const hostelId = cloudSyncService.getActiveHostelId() || "H-101";
+
+    // Preserve property-configured plan & fee; tenants cannot alter billing amounts
+    const sub: MealSubscription = {
+      id,
+      hostelId,
+      studentId: student.id,
+      studentName: student.name,
+      planName: existingSub?.planName || `${input.dietaryPreference} Standard`,
+      dietaryPreference: input.dietaryPreference,
+      monthlyFee: existingSub?.monthlyFee ?? 0,
+      breakfastEnabled: input.breakfastEnabled,
+      lunchEnabled: input.lunchEnabled,
+      dinnerEnabled: input.dinnerEnabled,
+      active: existingSub?.active ?? true,
+      allergiesOrNotes: input.allergiesOrNotes?.trim() || undefined,
+      optOutEntries: existingSub?.optOutEntries || [],
+      updatedAt: new Date().toISOString(),
+    };
+
+    const next = existingSub
+      ? existingList.map((s) => (s.id === sub.id ? sub : s))
+      : [sub, ...existingList];
+    writeArr(SUBS_KEY, next);
+    await cloudSyncService.persistDoc("mealSubscriptions", sub.id, { ...sub });
+    return sub;
+  },
+
+  async submitMealOptOut(input: {
+    studentId: string;
+    dateStr: string;
+    mealType: "Breakfast" | "Lunch" | "Dinner";
+    reason?: string;
+    now?: Date;
+  }): Promise<MealSubscription> {
+    const student = studentService.getStudent(input.studentId);
+    if (!student) throw new Error("Resident profile not found.");
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(input.dateStr)) {
+      throw new Error("Choose a valid YYYY-MM-DD date for meal opt-out.");
+    }
+    const now = input.now || new Date();
+    const todayStr = now.toISOString().slice(0, 10);
+    if (input.dateStr < todayStr) {
+      throw new Error("Cannot opt out for past dates.");
+    }
+    // Enforce same-day cut-off: Breakfast before 06:30, Lunch before 10:30, Dinner before 17:30
+    if (input.dateStr === todayStr) {
+      const hourDecimal = now.getHours() + now.getMinutes() / 60;
+      const cutoff =
+        input.mealType === "Breakfast" ? 6.5 : input.mealType === "Lunch" ? 10.5 : 17.5;
+      if (hourDecimal >= cutoff) {
+        throw new Error(
+          `Same-day ${input.mealType} opt-out cut-off has passed. Please select tomorrow or a future date.`
+        );
+      }
+    }
+
+    const existingList = readArr<MealSubscription>(SUBS_KEY, SEED_SUBSCRIPTIONS);
+    const id = `MSUB-${student.id}`;
+    const existingSub = existingList.find((s) => s.studentId === student.id || s.id === id);
+    const hostelId = cloudSyncService.getActiveHostelId() || "H-101";
+    const priorOptOuts = existingSub?.optOutEntries || [];
+    const duplicate = priorOptOuts.find(
+      (o) => o.dateStr === input.dateStr && o.mealType === input.mealType
+    );
+    if (duplicate && existingSub) {
+      return existingSub;
+    }
+
+    const newOptOut = {
+      id: `OPTOUT-${input.dateStr}-${input.mealType.slice(0, 3).toUpperCase()}`,
+      dateStr: input.dateStr,
+      mealType: input.mealType,
+      reason: input.reason?.trim() || undefined,
+      submittedAt: now.toISOString(),
+    };
+
+    const sub: MealSubscription = {
+      id,
+      hostelId,
+      studentId: student.id,
+      studentName: student.name,
+      planName: existingSub?.planName || "Veg Standard",
+      dietaryPreference: existingSub?.dietaryPreference || "Veg",
+      monthlyFee: existingSub?.monthlyFee ?? 0,
+      breakfastEnabled: existingSub?.breakfastEnabled ?? true,
+      lunchEnabled: existingSub?.lunchEnabled ?? true,
+      dinnerEnabled: existingSub?.dinnerEnabled ?? true,
+      active: existingSub?.active ?? true,
+      allergiesOrNotes: existingSub?.allergiesOrNotes,
+      optOutEntries: [newOptOut, ...priorOptOuts].slice(0, 30),
+      updatedAt: now.toISOString(),
+    };
+
+    const next = existingSub
+      ? existingList.map((s) => (s.id === sub.id ? sub : s))
+      : [sub, ...existingList];
+    writeArr(SUBS_KEY, next);
+    await cloudSyncService.persistDoc("mealSubscriptions", sub.id, { ...sub });
+    return sub;
+  },
+
   getParticipation(dateStr?: string): MealParticipationRecord[] {
     const list = readArr<MealParticipationRecord>(PART_KEY, []);
     return dateStr ? list.filter((p) => p.dateStr === dateStr) : list;

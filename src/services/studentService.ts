@@ -339,6 +339,71 @@ export const studentService = {
     }
   },
 
+  updateTenantSelfProfile: async (
+    studentId: string,
+    updates: {
+      phone?: string;
+      emergencyContactName?: string;
+      emergencyContactPhone?: string;
+      currentAddress?: string;
+      permanentAddress?: string;
+      collegeOrEmployer?: string;
+      photo?: string;
+      preferredLanguage?: "en" | "hi" | "te";
+      notificationPreferences?: Student["notificationPreferences"];
+      communicationPreferences?: Student["communicationPreferences"];
+    }
+  ): Promise<Student> => {
+    const list = studentService.getStudents();
+    const existing = list.find((s) => s.id === studentId);
+    if (!existing) {
+      throw new Error("Resident profile not found.");
+    }
+    const cleanPhone = updates.phone !== undefined ? updates.phone.trim() : existing.phone;
+    if (updates.phone !== undefined && cleanPhone.replace(/\D/g, "").length < 7) {
+      throw new Error("Enter a valid contact phone number (at least 7 digits).");
+    }
+
+    const updated: Student = {
+      ...existing,
+      phone: cleanPhone || existing.phone,
+      emergencyContactName:
+        updates.emergencyContactName !== undefined
+          ? updates.emergencyContactName.trim()
+          : existing.emergencyContactName,
+      emergencyContactPhone:
+        updates.emergencyContactPhone !== undefined
+          ? updates.emergencyContactPhone.trim()
+          : existing.emergencyContactPhone,
+      currentAddress:
+        updates.currentAddress !== undefined ? updates.currentAddress.trim() : existing.currentAddress,
+      permanentAddress:
+        updates.permanentAddress !== undefined
+          ? updates.permanentAddress.trim()
+          : existing.permanentAddress,
+      collegeOrEmployer:
+        updates.collegeOrEmployer !== undefined
+          ? updates.collegeOrEmployer.trim()
+          : existing.collegeOrEmployer,
+      photo: updates.photo !== undefined ? updates.photo : existing.photo,
+      preferredLanguage: updates.preferredLanguage ?? existing.preferredLanguage,
+      notificationPreferences: updates.notificationPreferences
+        ? { ...existing.notificationPreferences, ...updates.notificationPreferences }
+        : existing.notificationPreferences,
+      communicationPreferences: updates.communicationPreferences
+        ? { ...existing.communicationPreferences, ...updates.communicationPreferences }
+        : existing.communicationPreferences,
+    };
+
+    studentService.saveStudents(list.map((s) => (s.id === studentId ? updated : s)));
+    await cloudSyncService.persistDoc(
+      "students",
+      updated.id,
+      updated as unknown as Record<string, unknown>
+    );
+    return updated;
+  },
+
   deleteStudent: (id: string): void => {
     const list = studentService.getStudents();
     const target = list.find((s) => s.id === id);

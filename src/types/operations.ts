@@ -6,7 +6,12 @@ export type VisitorPurpose =
   | "Inspection"
   | "Other";
 
-export type VisitorStatus = "PendingApproval" | "CheckedIn" | "CheckedOut" | "Rejected";
+export type VisitorStatus =
+  | "PendingApproval"
+  | "CheckedIn"
+  | "CheckedOut"
+  | "Rejected"
+  | "Cancelled";
 
 export interface VisitorRecord {
   id: string;
@@ -14,6 +19,11 @@ export interface VisitorRecord {
   visitorName: string;
   visitorPhone: string;
   purpose: VisitorPurpose;
+  relationship?: string;
+  expectedVisitDate?: string;
+  expectedVisitTime?: string;
+  expectedDurationHours?: number;
+  requestedByRole?: "staff" | "tenant";
   studentId?: string;
   studentName?: string;
   roomNumber?: string;
@@ -53,8 +63,17 @@ export interface WeeklyMenuEntry {
   updatedBy: string;
 }
 
+export interface MealOptOutEntry {
+  id: string;
+  dateStr: string;
+  mealType: "Breakfast" | "Lunch" | "Dinner";
+  reason?: string;
+  submittedAt: string;
+}
+
 export interface MealSubscription {
   id: string;
+  hostelId?: string;
   studentId: string;
   studentName: string;
   planName: string;
@@ -64,6 +83,8 @@ export interface MealSubscription {
   lunchEnabled: boolean;
   dinnerEnabled: boolean;
   active: boolean;
+  allergiesOrNotes?: string;
+  optOutEntries?: MealOptOutEntry[];
   updatedAt: string;
 }
 
