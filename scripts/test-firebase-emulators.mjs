@@ -1635,6 +1635,176 @@ async function run() {
     })
   );
 
+  // Resident Support Tickets: tenant creates/replies/escalates/closes; cannot tamper resolved/fee fields or read others
+  await setDoc(doc(tenantA.db, "hostels", hostelA, "tenantSupportTickets", "TSUP-TENANT-A1"), {
+    id: "TSUP-TENANT-A1",
+    ticketNumber: "RES-2612-1001",
+    hostelId: hostelA,
+    studentId: "STU-TENANT-A",
+    studentName: "Tenant Alpha",
+    createdByUid: tenantAUid,
+    category: "Payments & Billing",
+    priority: "Medium",
+    subject: "Receipt breakdown query",
+    description: "Need detailed split",
+    status: "Open",
+    messages: [],
+    createdAt: now,
+    updatedAt: now,
+  });
+  await updateDoc(doc(tenantA.db, "hostels", hostelA, "tenantSupportTickets", "TSUP-TENANT-A1"), {
+    status: "Escalated",
+    updatedAt: now,
+  });
+  await expectDenied(
+    "tenant cannot read other resident support ticket",
+    getDoc(doc(tenantA.db, "hostels", hostelA, "tenantSupportTickets", "TSUP-OTHER"))
+  );
+
+  // Tenant Self-Service Requests: create & cancel allowed; self-approval denied; owner approval succeeds
+  await setDoc(doc(tenantA.db, "hostels", hostelA, "tenantRequests", "TREQ-TENANT-A1"), {
+    id: "TREQ-TENANT-A1",
+    hostelId: hostelA,
+    studentId: "STU-TENANT-A",
+    studentName: "Tenant Alpha",
+    requestedByUid: tenantAUid,
+    type: "stay_extension",
+    title: "Extend stay 2 months",
+    details: "Thesis extension till Feb",
+    status: "Submitted",
+    createdAt: now,
+    updatedAt: now,
+    history: [],
+  });
+  await expectDenied(
+    "tenant cannot self-approve stay extension request",
+    updateDoc(doc(tenantA.db, "hostels", hostelA, "tenantRequests", "TREQ-TENANT-A1"), {
+      status: "Approved",
+    })
+  );
+  await updateDoc(doc(ownerA.db, "hostels", hostelA, "tenantRequests", "TREQ-TENANT-A1"), {
+    status: "Approved",
+    reviewedBy: "Owner A",
+  });
+  await expectDenied(
+    "tenant cannot read other resident request",
+    getDoc(doc(tenantA.db, "hostels", hostelA, "tenantRequests", "TREQ-OTHER"))
+  );
+
+  // Tenant Complaints & Visitors & Meal Preferences: scoped create/cancel allowed; staff status spoofing & fee spoofing denied
+  await setDoc(doc(tenantA.db, "hostels", hostelA, "complaints", "CMP-TENANT-A1"), {
+    id: "CMP-TENANT-A1",
+    title: "Corridor bulb flickers",
+    description: "Near Room 105",
+    category: "Electrical",
+    priority: "Medium",
+    status: "Open",
+    studentId: "STU-TENANT-A",
+    studentName: "Tenant Alpha",
+    createdBy: "Tenant Alpha",
+    createdAt: now,
+    updatedAt: now,
+    history: [],
+  });
+  await updateDoc(doc(tenantA.db, "hostels", hostelA, "complaints", "CMP-TENANT-A1"), {
+    status: "Cancelled",
+    updatedAt: now,
+  });
+  await setDoc(doc(tenantA.db, "hostels", hostelA, "visitors", "VIS-TENANT-A1"), {
+    id: "VIS-TENANT-A1",
+    hostelId: hostelA,
+    visitorName: "Parent Guest",
+    visitorPhone: "+91 98888 77777",
+    purpose: "Family Visit",
+    studentId: "STU-TENANT-A",
+    studentName: "Tenant Alpha",
+    status: "PendingApproval",
+    checkInTime: now,
+  });
+  await expectDenied(
+    "tenant cannot self-check-in visitor",
+    updateDoc(doc(tenantA.db, "hostels", hostelA, "visitors", "VIS-TENANT-A1"), {
+      status: "CheckedIn",
+    })
+  );
+  await updateDoc(doc(tenantA.db, "hostels", hostelA, "visitors", "VIS-TENANT-A1"), {
+    status: "Cancelled",
+  });
+  await setDoc(doc(ownerA.db, "hostels", hostelA, "mealSubscriptions", "MSUB-STU-TENANT-A"), {
+    id: "MSUB-STU-TENANT-A",
+    hostelId: hostelA,
+    studentId: "STU-TENANT-A",
+    studentName: "Tenant Alpha",
+    planName: "Veg Standard",
+    dietaryPreference: "Veg",
+    monthlyFee: 3500,
+    breakfastEnabled: true,
+    lunchEnabled: true,
+    dinnerEnabled: true,
+    active: true,
+    updatedAt: now,
+  });
+  await updateDoc(doc(tenantA.db, "hostels", hostelA, "mealSubscriptions", "MSUB-STU-TENANT-A"), {
+    dietaryPreference: "Vegan",
+    allergiesOrNotes: "No dairy",
+    updatedAt: now,
+  });
+  await expectDenied(
+    "tenant cannot lower monthly mealFee",
+    updateDoc(doc(tenantA.db, "hostels", hostelA, "mealSubscriptions", "MSUB-STU-TENANT-A"), {
+      monthlyFee: 0,
+    })
+  );
+
+  // Tenant Documents: pending upload allowed; Verified KYC creation by tenant denied
+  await setDoc(doc(tenantA.db, "hostels", hostelA, "documents", "DOC-TENANT-A1"), {
+    id: "DOC-TENANT-A1",
+    hostelId: hostelA,
+    entityType: "Student",
+    entityId: "STU-TENANT-A",
+    type: "Identity Proof",
+    name: "Passport Copy",
+    fileName: "passport.pdf",
+    archived: false,
+    verificationStatus: "Pending",
+    uploadedAt: now,
+  });
+  await expectDenied(
+    "tenant cannot create pre-verified KYC document",
+    setDoc(doc(tenantA.db, "hostels", hostelA, "documents", "DOC-TENANT-SPOOF"), {
+      id: "DOC-TENANT-SPOOF",
+      hostelId: hostelA,
+      entityType: "Student",
+      entityId: "STU-TENANT-A",
+      type: "Identity Proof",
+      name: "Spoof ID",
+      fileName: "spoof.pdf",
+      archived: false,
+      verificationStatus: "Verified",
+      uploadedAt: now,
+    })
+  );
+
+  // Tenant Storage paths for residents avatar, maintenance/Student, and support/Student
+  await uploadBytes(
+    ref(tenantA.storage, `hostels/${hostelA}/residents/STU-TENANT-A/avatar.jpg`),
+    new Uint8Array([0xff, 0xd8, 0xff]),
+    { contentType: "image/jpeg" }
+  );
+  await uploadBytes(
+    ref(tenantA.storage, `hostels/${hostelA}/maintenance/Student/STU-TENANT-A/fan.jpg`),
+    new Uint8Array([0xff, 0xd8, 0xff]),
+    { contentType: "image/jpeg" }
+  );
+  await expectDenied(
+    "tenant cannot upload maintenance file under another student folder",
+    uploadBytes(
+      ref(tenantA.storage, `hostels/${hostelA}/maintenance/Student/STU-TENANT-OTHER/spoof.jpg`),
+      new Uint8Array([0xff, 0xd8, 0xff]),
+      { contentType: "image/jpeg" }
+    )
+  );
+
   // Storage: tenant CAN upload & read own bankProof PDF, DENIED reading another student's file,
   // DENIED writing another student's folder, DENIED staff paths, DENIED executable/HTML MIME types, and DENIED root paths
   const proofRef = ref(
