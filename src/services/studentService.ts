@@ -427,10 +427,71 @@ export const studentService = {
     if (target) {
       const beds = propertyService.getBeds();
       const bed = beds.find((b) => b.id === target.bedId);
-      if (bed) {
+      if (bed && (!bed.occupiedByStudentId || bed.occupiedByStudentId === id)) {
         propertyService.updateBed({ ...bed, status: "Available", occupiedByStudentId: null });
       }
     }
+  },
+
+  deleteStudentAtomic: async (
+    studentId: string,
+    operator = "Owner",
+    options?: { actorRole?: UserRole | string }
+  ): Promise<void> => {
+    if (options?.actorRole) {
+      const perms = getPermissionsForRole(options.actorRole);
+      if (!perms.includes("manage:system")) {
+        throw new Error("Only hostel Owner / Org Admin can permanently delete a resident record.");
+      }
+    }
+    const hostelId = cloudSyncService.getActiveHostelId();
+    const firestore = db;
+    if (!cloudSyncService.isCloudEnabled() || !firestore || !hostelId) {
+      studentService.deleteStudent(studentId);
+      return;
+    }
+
+    const existing = studentService.getStudent(studentId);
+    const studentRef = doc(firestore, "hostels", hostelId, "students", studentId);
+
+    const releasedBed = await runTransaction(firestore, async (transaction) => {
+      const stuSnap = await transaction.get(studentRef);
+      const stuData = stuSnap.exists() ? (stuSnap.data() as Student) : existing;
+      const bedId = stuData?.bedId;
+      const bedRef = bedId ? doc(firestore, "hostels", hostelId, "beds", bedId) : null;
+      const bedSnap = bedRef ? await transaction.get(bedRef) : null;
+
+      let nextBed: Bed | null = null;
+      if (bedRef && bedSnap && bedSnap.exists()) {
+        const bedData = bedSnap.data() as Bed;
+        if (!bedData.occupiedByStudentId || bedData.occupiedByStudentId === studentId) {
+          transaction.update(bedRef, {
+            status: "Available",
+            occupiedByStudentId: null,
+            reservedById: null,
+            cloudUpdatedAt: serverTimestamp(),
+          });
+          nextBed = { ...bedData, status: "Available", occupiedByStudentId: null };
+        }
+      }
+      if (stuSnap.exists()) {
+        transaction.delete(studentRef);
+      }
+      return nextBed;
+    });
+
+    const filtered = studentService.getStudents().filter((s) => s.id !== studentId);
+    studentService.saveStudents(filtered);
+    if (releasedBed) {
+      propertyService.syncBedLocal(releasedBed);
+    }
+    auditService.recordAudit({
+      action: "StudentDeleted",
+      module: "student",
+      entityId: studentId,
+      summary: `Permanently removed resident record (${existing?.name || studentId}).`,
+      actorName: operator,
+    });
   },
 
   addStudentActivity: (studentId: string, action: string, notes?: string, operator = "Warden Operator"): void => {

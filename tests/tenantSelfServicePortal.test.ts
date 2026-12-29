@@ -456,3 +456,41 @@ test("Tenant cloud sync & KYC upload boundaries prevent disallowed writes and st
   const payGwSrc = readFileSync(path.join(rootDir, "src", "services", "paymentGatewayService.ts"), "utf8");
   assert.ok(payGwSrc.includes('isJson && (resp.status === 404 || resp.status === 400)'));
 });
+
+test("Admission recovery, Owner permanent delete RBAC, and Portal Invite/Register clarity", async () => {
+  seedResidentFixture();
+  const stuBefore = studentService.getStudent("STU-T1");
+  assert.ok(stuBefore, "Fixture resident STU-T1 must exist");
+  const bedId = stuBefore!.bedId!;
+  const bedSeed = propertyService.getBeds().find((b) => b.id === bedId)!;
+  propertyService.syncBedLocal({ ...bedSeed, status: "Occupied", occupiedByStudentId: "STU-T1" });
+  const bedBefore = propertyService.getBeds().find((b) => b.id === bedId);
+  assert.equal(bedBefore?.status, "Occupied");
+  assert.equal(bedBefore?.occupiedByStudentId, "STU-T1");
+
+  // Non-owner cannot permanently delete a resident record
+  await assert.rejects(
+    () => studentService.deleteStudentAtomic("STU-T1", "Receptionist", { actorRole: "receptionist" }),
+    /permission|owner/i
+  );
+  assert.ok(studentService.getStudent("STU-T1"), "Resident must remain when receptionist delete is rejected");
+
+  // Owner can permanently delete a resident record and atomically release the bed
+  await studentService.deleteStudentAtomic("STU-T1", "Owner", { actorRole: "org_owner" });
+  assert.equal(studentService.getStudent("STU-T1"), undefined, "Deleted resident must be removed from cache");
+  const bedAfter = propertyService.getBeds().find((b) => b.id === bedId);
+  assert.equal(bedAfter?.status, "Available");
+  assert.ok(!bedAfter?.occupiedByStudentId);
+
+  const wizardSrc = readFileSync(path.join(rootDir, "src", "pages", "AdmissionWizard.tsx"), "utf8");
+  assert.ok(wizardSrc.includes("id: createdStudent.id") && wizardSrc.includes("setAdmittedStudent("), "AdmissionWizard must record admittedStudent immediately");
+  assert.ok(wizardSrc.includes("warnings.push"), "AdmissionWizard must treat post-admission upload/invoice failures as non-fatal warnings");
+
+  const dirSrc = readFileSync(path.join(rootDir, "src", "pages", "StudentDirectory.tsx"), "utf8");
+  assert.ok(dirSrc.includes("canDeleteResident"));
+  assert.ok(dirSrc.includes("handlePermanentDeleteResident"));
+  assert.ok(dirSrc.includes("Hostel ID"));
+
+  const regSrc = readFileSync(path.join(rootDir, "src", "pages", "Register.tsx"), "utf8");
+  assert.ok(regSrc.includes("permission-denied") || regSrc.includes("Missing or insufficient permissions"));
+});

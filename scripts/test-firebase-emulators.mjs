@@ -2543,7 +2543,14 @@ async function run() {
     });
     const verifiedDocSnap = await getDoc(doc(ownerA.db, "hostels", hostelA, "documents", "DOC-UX4-1"));
     assert.equal(verifiedDocSnap.data().verificationStatus, "Verified");
-    console.log("✔ UX-4 Quick Check-In, Document KYC privacy & Owner-only verification verified");
+    await expectDenied(
+      "UX-4 non-owner manager cannot permanently delete a resident document",
+      deleteDoc(doc(mgrA.db, "hostels", hostelA, "students", "STU-UX4-1"))
+    );
+    await deleteDoc(doc(ownerA.db, "hostels", hostelA, "students", "STU-UX4-1"));
+    const deletedStuSnap = await getDoc(doc(ownerA.db, "hostels", hostelA, "students", "STU-UX4-1"));
+    assert.equal(deletedStuSnap.exists(), false);
+    console.log("✔ UX-4 Quick Check-In, Document KYC privacy, Owner-only verification & permanent delete verified");
 
     // ── Phase 7 PR Review Hardening: inAppNotifications Tamper & Link Validation ─
     await setDoc(doc(mgrA.db, "hostels", hostelA, "inAppNotifications", "NTF-SEC-1"), {

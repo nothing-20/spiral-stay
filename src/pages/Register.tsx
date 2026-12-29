@@ -407,7 +407,18 @@ export const Register: React.FC = () => {
     } catch (err: unknown) {
       localStorage.removeItem(REGISTRATION_LOCK_KEY);
       console.error(err);
-      setErrorMsg(err instanceof Error ? err.message : "Failed to register property operator. Please check inputs.");
+      const code = (err as { code?: string })?.code || "";
+      const rawMsg = err instanceof Error ? err.message : "";
+      if (
+        data.role !== "owner" &&
+        (code === "permission-denied" || /missing or insufficient permissions/i.test(rawMsg))
+      ) {
+        setErrorMsg(
+          "Invite verification failed. Check that: (1) Hostel ID characters match exactly (0 vs O, 1 vs I), (2) the invite code is still active and unused, and (3) Work Email matches the email saved on the resident/staff invite."
+        );
+      } else {
+        setErrorMsg(rawMsg || "Failed to register property operator. Please check inputs.");
+      }
     } finally {
       setLoading(false);
     }
