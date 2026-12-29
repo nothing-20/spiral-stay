@@ -21,6 +21,7 @@ import {
 import { useAuth } from "../hooks/useAuth";
 import { useToast } from "../hooks/useToast";
 import { getPublicAppOrigin } from "../utils/appUrl";
+import { buildDigitalAgreementPdfFile } from "../utils/documentPreview";
 import { Card, CardContent } from "../components/ui/Card";
 import { Button } from "../components/ui/Button";
 import { Input } from "../components/ui/Input";
@@ -644,15 +645,37 @@ export const AdmissionWizard: React.FC = () => {
               .filter((line): line is string => line !== null)
               .join("\n");
 
+            const docTitle = `${createdStudent.name} - Digital Admission Agreement`;
+            let uploadedPdf: {
+              fileName: string;
+              fileSize: string;
+              downloadURL?: string;
+              storagePath?: string;
+              mimeType?: string;
+            } | null = null;
+            try {
+              const pdfFile = buildDigitalAgreementPdfFile(createdStudent.id, agreementText, docTitle);
+              uploadedPdf = await storageService.uploadDocumentFile(
+                "Student",
+                createdStudent.id,
+                `DOC-${Date.now()}-DAGR`,
+                pdfFile
+              );
+            } catch {
+              uploadedPdf = null;
+            }
+
             await documentService.addDocument({
-              name: `${createdStudent.name} - Digital Admission Agreement`,
+              name: docTitle,
               entityType: "Student",
               entityId: createdStudent.id,
               entityName: createdStudent.name,
               type: "Agreement",
-              fileName: `digital_agreement_${createdStudent.id}.txt`,
-              fileSize: `${Math.max(1, Math.ceil(agreementText.length / 1024))} KB`,
-              mimeType: "text/plain",
+              fileName: uploadedPdf?.fileName || `digital_agreement_${createdStudent.id}.pdf`,
+              fileSize: uploadedPdf?.fileSize || `${Math.max(1, Math.ceil(agreementText.length / 1024))} KB`,
+              downloadURL: uploadedPdf?.downloadURL,
+              storagePath: uploadedPdf?.storagePath,
+              mimeType: uploadedPdf?.mimeType || "application/pdf",
               textContent: agreementText,
               notes: `Digitally signed by '${typedSignature.trim()}' during admission.`,
               uploadedBy: actorName,

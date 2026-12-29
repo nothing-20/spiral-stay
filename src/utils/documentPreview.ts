@@ -1,4 +1,5 @@
 import { HostelDocument } from "../types/document";
+import { buildSinglePagePdfBytes } from "./receiptPdfGenerator";
 
 export type DocumentPreviewKind = "image" | "pdf" | "text" | "other";
 
@@ -76,16 +77,92 @@ export function buildReadableDocumentText(doc: HostelDocument): string | null {
     .join("\n");
 }
 
+function wrapPdfLine(line: string, maxChars = 84): string[] {
+  const trimmed = line.replace(/\r/g, "");
+  if (trimmed.length <= maxChars) return [trimmed];
+  const words = trimmed.split(/\s+/);
+  const wrapped: string[] = [];
+  let current = "";
+  for (const word of words) {
+    if (!current) {
+      current = word;
+    } else if (current.length + 1 + word.length <= maxChars) {
+      current += ` ${word}`;
+    } else {
+      wrapped.push(current);
+      current = word;
+    }
+  }
+  if (current) wrapped.push(current);
+  return wrapped;
+}
+
 /**
- * Triggers a clean browser download for plain-text / digital agreement content.
+ * Normalizes a document filename so generated downloads always use the `.pdf` extension.
  */
-export function triggerTextDownload(fileName: string, content: string): void {
-  const safeName = fileName.toLowerCase().endsWith(".txt") ? fileName : `${fileName}.txt`;
-  const blob = new Blob([content], { type: "text/plain;charset=utf-8" });
+export function toPdfFileName(fileName: string): string {
+  const cleaned = fileName.trim() || "spiral-stay-document";
+  const withoutTextExt = cleaned.replace(/\.(txt|text)$/i, "");
+  return withoutTextExt.toLowerCase().endsWith(".pdf")
+    ? withoutTextExt
+    : `${withoutTextExt}.pdf`;
+}
+
+/**
+ * Encodes plain-text / digital agreement content into a valid single-page PDF (`Uint8Array`).
+ */
+export function buildTextDocumentPdfBytes(title: string, content: string): Uint8Array {
+  const lines: Array<{ text: string; size?: number; bold?: boolean }> = [
+    { text: title || "SPIRAL STAY — OFFICIAL DOCUMENT", size: 13, bold: true },
+    { text: "--------------------------------------------------------------------------------", size: 9 },
+  ];
+
+  for (const rawLine of content.split("\n")) {
+    const wrapped = wrapPdfLine(rawLine);
+    for (const part of wrapped) {
+      const isHeading = /^(SPIRAL STAY|Terms & Declaration|Details \/ Signature Audit)/i.test(part);
+      lines.push({
+        text: part,
+        size: isHeading ? 10 : 9,
+        bold: isHeading,
+      });
+    }
+  }
+
+  lines.push({ text: "--------------------------------------------------------------------------------", size: 9 });
+  lines.push({ text: "Generated electronically by Spiral Stay OS.", size: 8 });
+  return buildSinglePagePdfBytes(lines);
+}
+
+/**
+ * Creates a PDF `File` instance for uploading digitally signed admission agreements to Firebase Storage.
+ */
+export function buildDigitalAgreementPdfFile(
+  studentId: string,
+  agreementText: string,
+  docTitle?: string
+): File {
+  const bytes = buildTextDocumentPdfBytes(
+    docTitle || "SPIRAL STAY — DIGITAL RESIDENCY ADMISSION AGREEMENT",
+    agreementText
+  );
+  return new File(
+    [bytes.buffer as ArrayBuffer],
+    `digital_agreement_${studentId}.pdf`,
+    { type: "application/pdf" }
+  );
+}
+
+/**
+ * Triggers a clean browser download of a formatted PDF document (`application/pdf`).
+ */
+export function triggerPdfDownload(fileName: string, content: string, title?: string): void {
+  const bytes = buildTextDocumentPdfBytes(title || fileName, content);
+  const blob = new Blob([bytes.buffer as ArrayBuffer], { type: "application/pdf" });
   const url = URL.createObjectURL(blob);
   const anchor = document.createElement("a");
   anchor.href = url;
-  anchor.download = safeName;
+  anchor.download = toPdfFileName(fileName);
   document.body.appendChild(anchor);
   anchor.click();
   document.body.removeChild(anchor);

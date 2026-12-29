@@ -13,7 +13,13 @@ import { propertyService } from "../src/services/propertyService";
 import { cloudSyncService } from "../src/services/cloudSyncService";
 import { documentService } from "../src/services/documentService";
 import { computeProfileCompletion } from "../src/components/tenant/TenantHomeOverview";
-import { buildReadableDocumentText, getDocumentPreviewKind } from "../src/utils/documentPreview";
+import {
+  buildDigitalAgreementPdfFile,
+  buildReadableDocumentText,
+  buildTextDocumentPdfBytes,
+  getDocumentPreviewKind,
+  toPdfFileName,
+} from "../src/utils/documentPreview";
 
 const rootDir = process.cwd();
 
@@ -527,7 +533,7 @@ test("Document Vault & Tenant Portal inline preview, readable digital agreements
   const dmsSrc = readFileSync(path.join(rootDir, "src", "pages", "DocumentConsole.tsx"), "utf8");
   assert.ok(dmsSrc.includes("resolveAuthorizedDownloadUrl"));
   assert.ok(dmsSrc.includes("buildReadableDocumentText"));
-  assert.ok(dmsSrc.includes("triggerTextDownload"));
+  assert.ok(dmsSrc.includes("triggerPdfDownload"));
   assert.ok(dmsSrc.includes('searchParams.get("docId")'));
 
   const tenantDocSrc = readFileSync(
@@ -536,7 +542,16 @@ test("Document Vault & Tenant Portal inline preview, readable digital agreements
   );
   assert.ok(tenantDocSrc.includes("buildReadableDocumentText"));
   assert.ok(tenantDocSrc.includes("getDocumentPreviewKind"));
-  assert.ok(tenantDocSrc.includes("triggerTextDownload"));
+  assert.ok(tenantDocSrc.includes("triggerPdfDownload"));
+
+  // Verify generated agreement/document download output is a valid PDF (%PDF-1.4)
+  assert.equal(toPdfFileName("digital_agreement_STU-164.txt"), "digital_agreement_STU-164.pdf");
+  const pdfBytes = buildTextDocumentPdfBytes("Digital Agreement", fallbackText!);
+  const pdfHeader = new TextDecoder().decode(pdfBytes.slice(0, 8));
+  assert.ok(pdfHeader.startsWith("%PDF-1.4"), "Generated document download must produce valid PDF bytes");
+  const agreementFile = buildDigitalAgreementPdfFile("STU-164", fallbackText!);
+  assert.equal(agreementFile.type, "application/pdf");
+  assert.equal(agreementFile.name, "digital_agreement_STU-164.pdf");
 
   const routesSrc = readFileSync(path.join(rootDir, "src", "app", "routes.tsx"), "utf8");
   assert.ok(routesSrc.includes("Document Vault Restricted Segment"));
