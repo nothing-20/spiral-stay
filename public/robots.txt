@@ -1,0 +1,12 @@
+User-agent: *
+Allow: /
+Disallow: /dashboard
+Disallow: /dashboard/
+Disallow: /tenant
+Disallow: /super-admin
+Disallow: /login
+Disallow: /register
+Disallow: /pay/
+Disallow: /unauthorized
+
+Sitemap: https://stay.spiralworld.in/sitemap.xml

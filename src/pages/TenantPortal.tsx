@@ -40,6 +40,7 @@ import { storageService } from "../services/storageService";
 import { documentService } from "../services/documentService";
 import { downloadPaymentReceiptPdf } from "../utils/receiptPdfGenerator";
 import { ComplaintCategory, ComplaintPriority } from "../types/maintenance";
+import { usePageSeo } from "../utils/seo";
 
 type TenantTab = "overview" | "payments" | "living" | "profile";
 
@@ -47,6 +48,11 @@ const CURRENCY_FMT = (value: number) =>
   `INR ${Math.round(value).toLocaleString("en-IN")}`;
 
 export const TenantPortal: React.FC = () => {
+  usePageSeo({
+    title: "Resident Portal — Spiral Stay",
+    description: "Private resident portal for rent payments, receipts, notices, and complaints.",
+    robots: "noindex, nofollow",
+  });
   const { user, logout } = useAuth();
   const navigate = useNavigate();
   const { isOnline } = useNetworkStatus();

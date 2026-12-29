@@ -15,7 +15,7 @@ export default defineConfig({
         cleanupOutdatedCaches: true,
         skipWaiting: true,
         clientsClaim: true,
-        navigateFallbackDenylist: [/^\/__/, /^\/api/],
+        navigateFallbackDenylist: [/^\/__/, /^\/api/, /^\/sitemap\.xml$/i, /^\/robots\.txt$/i],
         runtimeCaching: [
           {
             urlPattern: /^https:\/\/fonts\.googleapis\.com\/.*/i,

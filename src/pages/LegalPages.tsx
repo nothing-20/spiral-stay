@@ -1,9 +1,18 @@
 import React from "react";
 import { Link } from "react-router-dom";
 import { AlertTriangle, ArrowLeft } from "lucide-react";
+import { usePageSeo } from "../utils/seo";
 
 export const LegalPage: React.FC<{ docType: "privacy" | "terms" }> = ({ docType }) => {
   const isPrivacy = docType === "privacy";
+  usePageSeo({
+    title: isPrivacy ? "Privacy Policy — Spiral Stay" : "Terms of Service — Spiral Stay",
+    description: isPrivacy
+      ? "Spiral Stay privacy policy covering multi-tenant hostel data isolation, resident KYC storage boundaries, and retention governance."
+      : "Spiral Stay commercial SaaS terms of service covering hostel subscriptions, trials, property limits, and payment verification.",
+    canonicalPath: isPrivacy ? "/legal/privacy" : "/legal/terms",
+    robots: "index, follow",
+  });
 
   return (
     <div className="min-h-screen bg-background text-foreground px-4 py-8 sm:py-12">

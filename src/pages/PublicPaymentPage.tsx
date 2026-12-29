@@ -23,8 +23,14 @@ import type {
   PaymentOrder,
   PublicPaymentLinkView,
 } from "../types/payment";
+import { usePageSeo } from "../utils/seo";
 
 export const PublicPaymentPage: React.FC = () => {
+  usePageSeo({
+    title: "Rent Payment — Spiral Stay",
+    description: "Secure resident rent payment checkout for Spiral Stay properties.",
+    robots: "noindex, nofollow",
+  });
   const { token = "" } = useParams<{ token: string }>();
   const [loading, setLoading] = useState(true);
   const [linkView, setLinkView] = useState<PublicPaymentLinkView | null>(null);

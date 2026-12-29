@@ -15,6 +15,7 @@ import { KeyRound, Mail, AlertTriangle } from "lucide-react";
 import { useAuth } from "../hooks/useAuth";
 import { getMockAccounts } from "../app/AuthProvider";
 import { getDashboardRoute } from "../utils/navigation";
+import { usePageSeo } from "../utils/seo";
 
 const loginSchema = zod.object({
   email: zod.string().min(1, "Email is required").email("Please enter a valid email address"),
@@ -24,6 +25,11 @@ const loginSchema = zod.object({
 type LoginFormValues = zod.infer<typeof loginSchema>;
 
 export const Login: React.FC = () => {
+  usePageSeo({
+    title: "Operator Login — Spiral Stay",
+    description: "Sign in to your Spiral Stay hostel or PG management workspace.",
+    robots: "noindex, nofollow",
+  });
   const navigate = useNavigate();
   const { isMockMode, setSessionUser } = useAuth();
   const [errorMsg, setErrorMsg] = useState<string | null>(null);

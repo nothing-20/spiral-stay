@@ -21,6 +21,7 @@ import { supportService } from "../services/supportService";
 import { cloudSyncService } from "../services/cloudSyncService";
 import { isNativePlatform } from "../services/nativeMobileService";
 import { SaasBillingInterval } from "../types/saas";
+import { usePageSeo } from "../utils/seo";
 
 const FAQS = [
   {
@@ -42,6 +43,13 @@ const FAQS = [
 ];
 
 export const LandingPage: React.FC = () => {
+  usePageSeo({
+    title: "Spiral Stay — Hostel & PG Operating System",
+    description:
+      "Multi-property hostel & PG operating system with real-time bed inventory, automated rent collection, KYC verification, staff operations, and a resident self-service portal.",
+    canonicalPath: "/",
+    robots: "index, follow",
+  });
   const [interval, setInterval] = useState<SaasBillingInterval>("monthly");
   const [openFaq, setOpenFaq] = useState<number | null>(0);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
