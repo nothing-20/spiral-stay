@@ -287,34 +287,25 @@ export const DocumentConsole: React.FC = () => {
   };
 
   // Replace document version
-  const handleReplaceVersion = async (doc: HostelDocument, file?: File) => {
+  const handleReplaceVersion = async (doc: HostelDocument, file: File) => {
     try {
-      let fileName = `replaced_${doc.fileName}`;
-      let fileSize = "2.5 MB";
-      let fileMeta: { downloadURL?: string; storagePath?: string; mimeType?: string } | undefined;
-
-      if (file) {
-        const uploaded = await storageService.uploadDocumentFile(
-          doc.entityType,
-          doc.entityId,
-          doc.id,
-          file
-        );
-        fileName = uploaded.fileName;
-        fileSize = uploaded.fileSize;
-        fileMeta = {
-          downloadURL: uploaded.downloadURL,
-          storagePath: uploaded.storagePath,
-          mimeType: uploaded.mimeType,
-        };
-      }
+      const uploaded = await storageService.uploadDocumentFile(
+        doc.entityType,
+        doc.entityId,
+        doc.id,
+        file
+      );
 
       documentService.replaceDocumentVersion(
         doc.id,
-        fileName,
-        fileSize,
+        uploaded.fileName,
+        uploaded.fileSize,
         currentUser?.displayName || "Operations Staff",
-        fileMeta
+        {
+          downloadURL: uploaded.downloadURL,
+          storagePath: uploaded.storagePath,
+          mimeType: uploaded.mimeType,
+        }
       );
       toast.success("Document version replaced successfully. Status reset to Pending.");
       closePreview();
@@ -1219,9 +1210,6 @@ export const DocumentConsole: React.FC = () => {
                     }}
                   />
                 </label>
-                <Button size="sm" variant="outline" className="h-8 border-border text-foreground font-bold" onClick={() => void handleReplaceVersion(previewDoc)}>
-                  Quick Replace
-                </Button>
                 <Button size="sm" variant="outline" className="h-8 text-muted-foreground hover:text-foreground border-border font-bold" onClick={() => handleArchiveDoc(previewDoc.id)}>
                   <Archive className="h-3.5 w-3.5 mr-1" /> Archive
                 </Button>
