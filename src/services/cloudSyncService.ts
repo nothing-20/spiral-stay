@@ -172,6 +172,8 @@ const NOTIFY_MAP: Partial<Record<SyncedCollectionName | SingletonName, string[]>
   lateFeeCharges: ["hostelos_payments_updated", "hostelos_event_published"],
   walletTransactions: ["hostelos_payments_updated", "hostelos_event_published"],
   walletRefundRequests: ["hostelos_payments_updated"],
+  tenantRequests: ["hostelos_tenant_requests_updated"],
+  tenantSupportTickets: ["hostelos_tenant_support_updated"],
   lateFeePolicy: ["hostelos_payments_updated", "hostelos_settings_updated"],
   roleMatrix: ["hostelos_settings_updated"],
 };
@@ -250,6 +252,10 @@ export const cloudSyncService = {
 
   getActorUid(): string | null {
     return activeActorUid || auth?.currentUser?.uid || null;
+  },
+
+  getActorRole(): string | null {
+    return activeActorRole;
   },
 
   getStatus(): CloudSyncStatus {
@@ -829,7 +835,7 @@ export const cloudSyncService = {
       }
     }
 
-    // 3. Singleton documents
+    // 3. Singleton documents (residents only sync active-member singletons permitted by firestore.rules)
     const singletonPaths: Array<{ name: SingletonName; segments: [string, string] }> = [
       { name: "settings", segments: ["settings", "main"] },
       { name: "customizations", segments: ["customizations", "main"] },
@@ -838,8 +844,11 @@ export const cloudSyncService = {
       { name: "lateFeePolicy", segments: ["settings", "lateFeePolicy"] },
       { name: "roleMatrix", segments: ["settings", "roleMatrix"] },
     ];
+    const allowedSingletons = isTenantUser
+      ? singletonPaths.filter((s) => s.name === "lateFeePolicy" || s.name === "roleMatrix")
+      : singletonPaths;
 
-    for (const s of singletonPaths) {
+    for (const s of allowedSingletons) {
       const ref = doc(firestore, "hostels", hostelId, s.segments[0], s.segments[1]);
       newUnsubs.push(
         onSnapshot(
@@ -861,6 +870,9 @@ export const cloudSyncService = {
             });
           },
           (err) => {
+            if (err.code === "permission-denied" && isTenantUser) {
+              return;
+            }
             console.error(`[CLOUD SYNC] Singleton listener error for ${s.name}:`, err);
             updateStatus({ syncState: "error", lastError: `${s.name}: ${err.message}` });
           }
@@ -883,6 +895,7 @@ export const cloudSyncService = {
     unsubscribers = [];
     activeHostelId = null;
     activeActorUid = null;
+    activeActorRole = null;
     updateStatus({
       hostelId: null,
       activeListeners: 0,
@@ -912,7 +925,8 @@ export const cloudSyncService = {
   async persistDoc(
     collectionName: SyncedCollectionName,
     id: string,
-    data: Record<string, unknown>
+    data: Record<string, unknown>,
+    options?: { throwOnError?: boolean }
   ): Promise<void> {
     if (!cloudSyncService.isCloudEnabled() || !db || !activeHostelId) return;
 
@@ -959,6 +973,9 @@ export const cloudSyncService = {
         syncState: "error",
         lastError: msg,
       });
+      if (options?.throwOnError) {
+        throw err instanceof Error ? err : new Error(msg);
+      }
     }
   },
 

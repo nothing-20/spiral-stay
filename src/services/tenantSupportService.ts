@@ -76,8 +76,14 @@ export const tenantSupportService = {
       updatedAt: now,
     };
 
-    writeTickets([ticket, ...readTickets()]);
-    await cloudSyncService.persistDoc("tenantSupportTickets", ticket.id, { ...ticket });
+    const prev = readTickets();
+    writeTickets([ticket, ...prev]);
+    try {
+      await cloudSyncService.persistDoc("tenantSupportTickets", ticket.id, { ...ticket }, { throwOnError: true });
+    } catch (err) {
+      writeTickets(prev);
+      throw err;
+    }
     return ticket;
   },
 
@@ -127,7 +133,12 @@ export const tenantSupportService = {
     };
 
     writeTickets(all.map((t) => (t.id === input.ticketId ? updated : t)));
-    await cloudSyncService.persistDoc("tenantSupportTickets", updated.id, { ...updated });
+    try {
+      await cloudSyncService.persistDoc("tenantSupportTickets", updated.id, { ...updated }, { throwOnError: true });
+    } catch (err) {
+      writeTickets(all);
+      throw err;
+    }
 
     if (input.senderRole !== "tenant") {
       auditService.recordAudit({
@@ -166,7 +177,12 @@ export const tenantSupportService = {
       ],
     };
     writeTickets(all.map((t) => (t.id === ticketId ? updated : t)));
-    await cloudSyncService.persistDoc("tenantSupportTickets", updated.id, { ...updated });
+    try {
+      await cloudSyncService.persistDoc("tenantSupportTickets", updated.id, { ...updated }, { throwOnError: true });
+    } catch (err) {
+      writeTickets(all);
+      throw err;
+    }
     return updated;
   },
 
@@ -191,7 +207,12 @@ export const tenantSupportService = {
       updatedAt: now,
     };
     writeTickets(all.map((t) => (t.id === input.ticketId ? updated : t)));
-    await cloudSyncService.persistDoc("tenantSupportTickets", updated.id, { ...updated });
+    try {
+      await cloudSyncService.persistDoc("tenantSupportTickets", updated.id, { ...updated }, { throwOnError: true });
+    } catch (err) {
+      writeTickets(all);
+      throw err;
+    }
     return updated;
   },
 };

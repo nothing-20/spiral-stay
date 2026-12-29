@@ -363,7 +363,12 @@ export const walletService = {
 
     const existing = walletService.getRefundRequests();
     writeList(WALLET_REFUNDS_KEY, [req, ...existing]);
-    await cloudSyncService.persistDoc("walletRefundRequests", req.id, { ...req });
+    try {
+      await cloudSyncService.persistDoc("walletRefundRequests", req.id, { ...req }, { throwOnError: true });
+    } catch (err) {
+      writeList(WALLET_REFUNDS_KEY, existing);
+      throw err;
+    }
     return req;
   },
 

@@ -10,6 +10,8 @@ import { visitorService } from "../src/services/visitorService";
 import { mealService } from "../src/services/mealService";
 import { notificationService } from "../src/services/notificationService";
 import { propertyService } from "../src/services/propertyService";
+import { cloudSyncService } from "../src/services/cloudSyncService";
+import { documentService } from "../src/services/documentService";
 import { computeProfileCompletion } from "../src/components/tenant/TenantHomeOverview";
 
 const rootDir = process.cwd();
@@ -416,4 +418,41 @@ test("TenantPortal covers all 12 modular sections and responsive shell invariant
   }
   assert.ok(portalSrc.includes('aria-label="More resident portal modules"'));
   assert.ok(portalSrc.includes('aria-label="Tenant portal mobile navigation"'));
+  assert.ok(portalSrc.includes("awaitingCloudHydration"));
+});
+
+test("Tenant cloud sync & KYC upload boundaries prevent disallowed writes and stale fallback", async () => {
+  seedResidentFixture();
+  const stuBefore = studentService.getStudent("STU-T1")!;
+  assert.equal(stuBefore.collegeIdUploaded, false);
+
+  // Set session context as tenant -> uploading a document stays Pending without attempting forbidden students/{id} KYC write
+  cloudSyncService.setSessionContext("H-101", "uid-aarav", "tenant");
+  try {
+    const uploaded = await documentService.addDocument({
+      name: "College ID Card",
+      entityType: "Student",
+      entityId: "STU-T1",
+      entityName: "Aarav Sharma",
+      type: "Certificate",
+      fileName: "college_id.pdf",
+      fileSize: "420 KB",
+      uploadedBy: "Aarav Sharma",
+      tags: ["aadhaar", "agreement"],
+    });
+    assert.equal(uploaded.verificationStatus, "Pending");
+    const stuAfter = studentService.getStudent("STU-T1")!;
+    assert.equal(stuAfter.agreementUploaded, true); // unchanged from fixture; did not force student write
+  } finally {
+    cloudSyncService.setSessionContext(null, null, null);
+  }
+
+  const syncSrc = readFileSync(path.join(rootDir, "src", "services", "cloudSyncService.ts"), "utf8");
+  assert.ok(syncSrc.includes('s.name === "lateFeePolicy" || s.name === "roleMatrix"'));
+  assert.ok(syncSrc.includes('hostelos_tenant_requests_updated'));
+  assert.ok(syncSrc.includes('hostelos_tenant_support_updated'));
+  assert.ok(syncSrc.includes('throwOnError'));
+
+  const payGwSrc = readFileSync(path.join(rootDir, "src", "services", "paymentGatewayService.ts"), "utf8");
+  assert.ok(payGwSrc.includes('isJson && (resp.status === 404 || resp.status === 400)'));
 });

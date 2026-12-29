@@ -111,7 +111,11 @@ export const notificationService = {
     });
     writeArr(NOTIF_KEY, updated);
     if (changed) {
-      void cloudSyncService.persistDoc("inAppNotifications", changed.id, { ...changed });
+      void cloudSyncService
+        .persistDoc("inAppNotifications", changed.id, { ...changed }, { throwOnError: true })
+        .catch(() => {
+          writeArr(NOTIF_KEY, list);
+        });
     }
   },
 
@@ -120,7 +124,11 @@ export const notificationService = {
     const updated = list.map((n) => {
       if (!n.readByUids.includes(uid)) {
         const next = { ...n, readByUids: [...n.readByUids, uid] };
-        void cloudSyncService.persistDoc("inAppNotifications", next.id, { ...next });
+        void cloudSyncService
+          .persistDoc("inAppNotifications", next.id, { ...next }, { throwOnError: true })
+          .catch(() => {
+            writeArr(NOTIF_KEY, list);
+          });
         return next;
       }
       return n;
