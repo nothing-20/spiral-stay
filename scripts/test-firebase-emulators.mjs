@@ -1564,9 +1564,11 @@ async function run() {
     getDoc(doc(tenantA.db, "hostels", hostelA, "paymentLinks", "PL-TEN-OTHER"))
   );
 
-  // Tenant can update ONLY non-financial contact info on own profile; financial/bed spoofing is denied
+  // Tenant can update ONLY non-financial contact info on own profile; financial/bed/parentPhone spoofing is denied
   await updateDoc(doc(tenantA.db, "hostels", hostelA, "students", "STU-TENANT-A"), {
     phone: "+91 92222 33333",
+    currentAddress: "Hostel Wing A",
+    preferredLanguage: "hi",
   });
   await expectDenied(
     "tenant spoof outstandingBalance denied",
@@ -1574,6 +1576,22 @@ async function run() {
       outstandingBalance: 0,
     })
   );
+  await expectDenied(
+    "tenant direct modification of parentPhone denied",
+    updateDoc(doc(tenantA.db, "hostels", hostelA, "students", "STU-TENANT-A"), {
+      parentPhone: "+91 90000 00000",
+    })
+  );
+  await expectDenied(
+    "tenant arbitrary admin field modification on student profile denied",
+    updateDoc(doc(tenantA.db, "hostels", hostelA, "students", "STU-TENANT-A"), {
+      activities: [{ id: "ACT-SPOOF", action: "Tamper" }],
+    })
+  );
+  // Owner can legitimately update parentPhone (e.g. after approving profile_correction)
+  await updateDoc(doc(ownerA.db, "hostels", hostelA, "students", "STU-TENANT-A"), {
+    parentPhone: "+91 97777 66666",
+  });
 
   // Tenant CANNOT read another resident's profile, invoice, or cross-tenant hostel
   await expectDenied(
@@ -1691,9 +1709,10 @@ async function run() {
     getDoc(doc(tenantA.db, "hostels", hostelA, "tenantRequests", "TREQ-OTHER"))
   );
 
-  // Tenant Complaints & Visitors & Meal Preferences: scoped create/cancel allowed; staff status spoofing & fee spoofing denied
+  // Tenant Complaints & Visitors & Meal Preferences: scoped follow-up/reopen/confirm/cancel allowed; tampering & spoofing denied
   await setDoc(doc(tenantA.db, "hostels", hostelA, "complaints", "CMP-TENANT-A1"), {
     id: "CMP-TENANT-A1",
+    hostelId: hostelA,
     title: "Corridor bulb flickers",
     description: "Near Room 105",
     category: "Electrical",
@@ -1707,6 +1726,91 @@ async function run() {
     history: [],
   });
   await updateDoc(doc(tenantA.db, "hostels", hostelA, "complaints", "CMP-TENANT-A1"), {
+    messages: [{ id: "CM-1", senderName: "Tenant Alpha", senderRole: "tenant", message: "Still flickering", createdAt: now }],
+    history: [{ id: "CH-1", action: "Resident Follow-Up", actor: "Tenant Alpha", timestamp: now }],
+    updatedAt: now,
+  });
+  await expectDenied(
+    "tenant same-status complaint update cannot spoof reopenedCount",
+    updateDoc(doc(tenantA.db, "hostels", hostelA, "complaints", "CMP-TENANT-A1"), {
+      reopenedCount: 0,
+      updatedAt: now,
+    })
+  );
+  await expectDenied(
+    "tenant same-status complaint update cannot spoof resolutionRating or assignedStaffName",
+    updateDoc(doc(tenantA.db, "hostels", hostelA, "complaints", "CMP-TENANT-A1"), {
+      resolutionRating: 5,
+      assignedStaffName: "Spoof Staff",
+      updatedAt: now,
+    })
+  );
+  await expectDenied(
+    "tenant cannot escalate complaint priority or rewrite resolutionNotes",
+    updateDoc(doc(tenantA.db, "hostels", hostelA, "complaints", "CMP-TENANT-A1"), {
+      priority: "Urgent",
+      resolutionNotes: "Self-notes",
+      updatedAt: now,
+    })
+  );
+  // Staff marks Resolved -> tenant reopens -> staff re-resolves -> tenant confirms with valid rating
+  await updateDoc(doc(ownerA.db, "hostels", hostelA, "complaints", "CMP-TENANT-A1"), {
+    status: "Resolved",
+    resolvedAt: now,
+    resolutionNotes: "Replaced starter",
+    updatedAt: now,
+  });
+  await updateDoc(doc(tenantA.db, "hostels", hostelA, "complaints", "CMP-TENANT-A1"), {
+    status: "Open",
+    reopenedCount: 1,
+    updatedAt: now,
+    history: [{ id: "CH-2", action: "Reopened by Resident", actor: "Tenant Alpha", timestamp: now }],
+  });
+  await expectDenied(
+    "tenant cannot skip reopenedCount increment on reopen",
+    updateDoc(doc(ownerA.db, "hostels", hostelA, "complaints", "CMP-TENANT-A1"), {
+      status: "Resolved",
+      updatedAt: now,
+    }).then(() =>
+      updateDoc(doc(tenantA.db, "hostels", hostelA, "complaints", "CMP-TENANT-A1"), {
+        status: "Open",
+        reopenedCount: 0,
+        updatedAt: now,
+      })
+    )
+  );
+  await expectDenied(
+    "tenant cannot confirm resolution with out-of-range rating 6",
+    updateDoc(doc(tenantA.db, "hostels", hostelA, "complaints", "CMP-TENANT-A1"), {
+      status: "Closed",
+      resolutionRating: 6,
+      closedAt: now,
+      updatedAt: now,
+    })
+  );
+  await updateDoc(doc(tenantA.db, "hostels", hostelA, "complaints", "CMP-TENANT-A1"), {
+    status: "Closed",
+    resolutionRating: 5,
+    resolutionFeedback: "Sorted now",
+    closedAt: now,
+    updatedAt: now,
+  });
+  await setDoc(doc(tenantA.db, "hostels", hostelA, "complaints", "CMP-TENANT-CANCEL"), {
+    id: "CMP-TENANT-CANCEL",
+    hostelId: hostelA,
+    title: "Accidental ticket",
+    description: "Ignore",
+    category: "Other",
+    priority: "Low",
+    status: "Open",
+    studentId: "STU-TENANT-A",
+    studentName: "Tenant Alpha",
+    createdBy: "Tenant Alpha",
+    createdAt: now,
+    updatedAt: now,
+    history: [],
+  });
+  await updateDoc(doc(tenantA.db, "hostels", hostelA, "complaints", "CMP-TENANT-CANCEL"), {
     status: "Cancelled",
     updatedAt: now,
   });
@@ -2493,9 +2597,34 @@ async function run() {
         createdAt: now,
       })
     );
-    await updateDoc(doc(tenantA.db, "hostels", hostelA, "inAppNotifications", "NTF-SEC-1"), {
-      readByUids: [tenantAUid],
+    await updateDoc(doc(mgrA.db, "hostels", hostelA, "inAppNotifications", "NTF-SEC-1"), {
+      readByUids: [mgrCred.user.uid],
     });
+    await updateDoc(doc(tenantA.db, "hostels", hostelA, "inAppNotifications", "NTF-SEC-1"), {
+      readByUids: [mgrCred.user.uid, tenantAUid],
+    });
+    await expectDenied(
+      "Tenant cannot remove another member UID from inAppNotifications readByUids",
+      updateDoc(doc(tenantA.db, "hostels", hostelA, "inAppNotifications", "NTF-SEC-1"), {
+        readByUids: [tenantAUid],
+      })
+    );
+    await expectDenied(
+      "Tenant cannot add another synthetic UID into inAppNotifications readByUids",
+      updateDoc(doc(tenantA.db, "hostels", hostelA, "inAppNotifications", "NTF-SEC-1"), {
+        readByUids: [mgrCred.user.uid, tenantAUid, "injected-other-uid"],
+      })
+    );
+    // Tenant can legitimately mark only their own notification unread without affecting mgrCred's UID
+    await updateDoc(doc(tenantA.db, "hostels", hostelA, "inAppNotifications", "NTF-SEC-1"), {
+      readByUids: [mgrCred.user.uid],
+    });
+    await expectDenied(
+      "Cross-tenant user cannot modify hostelA notification readByUids",
+      updateDoc(doc(ownerB.db, "hostels", hostelA, "inAppNotifications", "NTF-SEC-1"), {
+        readByUids: [mgrCred.user.uid, ownerBUid],
+      })
+    );
     await expectDenied(
       "Tenant cannot tamper title or linkPath on inAppNotifications update",
       updateDoc(doc(tenantA.db, "hostels", hostelA, "inAppNotifications", "NTF-SEC-1"), {

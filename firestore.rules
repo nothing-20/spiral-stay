@@ -740,6 +740,7 @@ service cloud.firestore {
             && request.resource.data.get('email', null) == resource.data.get('email', null)
             && request.resource.data.get('dob', null) == resource.data.get('dob', null)
             && request.resource.data.get('parentName', null) == resource.data.get('parentName', null)
+            && request.resource.data.get('parentPhone', null) == resource.data.get('parentPhone', null)
             && request.resource.data.get('aadhaarNumber', null) == resource.data.get('aadhaarNumber', null)
             && request.resource.data.get('aadhaarUploaded', false) == resource.data.get('aadhaarUploaded', false)
             && request.resource.data.get('collegeIdUploaded', false) == resource.data.get('collegeIdUploaded', false)
@@ -748,6 +749,20 @@ service cloud.firestore {
             && request.resource.data.get('expectedCheckoutDate', null) == resource.data.get('expectedCheckoutDate', null)
             && request.resource.data.status == resource.data.status
             && request.resource.data.stage == resource.data.stage
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+              'phone',
+              'emergencyContactName',
+              'emergencyContactPhone',
+              'currentAddress',
+              'permanentAddress',
+              'collegeOrEmployer',
+              'photo',
+              'preferredLanguage',
+              'notificationPreferences',
+              'communicationPreferences',
+              'cloudUpdatedAt',
+              'updatedByUid'
+            ])
           );
         allow delete: if isOwner(hostelId);
       }
@@ -915,14 +930,47 @@ service cloud.firestore {
           && request.resource.data.studentId == resource.data.studentId
           && request.resource.data.priority == resource.data.priority
           && request.resource.data.get('assignedStaffUid', null) == resource.data.get('assignedStaffUid', null)
+          && request.resource.data.get('assignedStaffName', null) == resource.data.get('assignedStaffName', null)
+          && request.resource.data.get('hostelId', null) == resource.data.get('hostelId', null)
           && (
-            request.resource.data.status == resource.data.status
-            || (resource.data.status in ['Open', 'Submitted'] && request.resource.data.status == 'Cancelled')
-            || (resource.data.status == 'Resolved' && request.resource.data.status == 'Closed')
+            (
+              request.resource.data.status == resource.data.status
+              && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+                'messages', 'attachments', 'history', 'updatedAt', 'cloudUpdatedAt', 'updatedByUid'
+              ])
+            )
+            || (
+              resource.data.status in ['Open', 'Submitted']
+              && request.resource.data.status == 'Cancelled'
+              && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+                'status', 'history', 'updatedAt', 'cloudUpdatedAt', 'updatedByUid'
+              ])
+            )
+            || (
+              resource.data.status == 'Resolved'
+              && request.resource.data.status == 'Closed'
+              && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+                'status', 'resolutionRating', 'resolutionFeedback', 'closedAt',
+                'history', 'updatedAt', 'cloudUpdatedAt', 'updatedByUid'
+              ])
+              && (
+                !('resolutionRating' in request.resource.data)
+                || request.resource.data.resolutionRating == null
+                || (
+                  request.resource.data.resolutionRating is int
+                  && request.resource.data.resolutionRating >= 1
+                  && request.resource.data.resolutionRating <= 5
+                )
+              )
+            )
             || (
               resource.data.status == 'Resolved'
               && request.resource.data.status in ['Open', 'Submitted']
-              && (!('reopenedCount' in resource.data) || resource.data.reopenedCount < 2)
+              && resource.data.get('reopenedCount', 0) < 2
+              && request.resource.data.reopenedCount == resource.data.get('reopenedCount', 0) + 1
+              && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+                'status', 'reopenedCount', 'history', 'updatedAt', 'cloudUpdatedAt', 'updatedByUid'
+              ])
             )
           )
         );
@@ -1292,6 +1340,16 @@ service cloud.firestore {
             && request.resource.data.id == resource.data.id
             && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['readByUids', 'cloudUpdatedAt', 'updatedByUid'])
             && request.resource.data.readByUids is list
+            && (
+              (
+                request.resource.data.readByUids.hasAll(resource.data.get('readByUids', []))
+                && request.resource.data.readByUids.removeAll(resource.data.get('readByUids', [])).removeAll([request.auth.uid]).size() == 0
+              )
+              || (
+                resource.data.get('readByUids', []).hasAll(request.resource.data.readByUids)
+                && resource.data.get('readByUids', []).removeAll(request.resource.data.readByUids).removeAll([request.auth.uid]).size() == 0
+              )
+            )
           );
         allow delete: if isOwner(hostelId);
       }
