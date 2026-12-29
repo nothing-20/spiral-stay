@@ -15,13 +15,13 @@
       ]
     },
     {
-      "source": "/(login|register|unauthorized)",
+      "source": "/(login|register|unauthorized|tenant|super-admin|dashboard)",
       "headers": [
         { "key": "X-Robots-Tag", "value": "noindex, nofollow" }
       ]
     },
     {
-      "source": "/(pay|dashboard|tenant|super-admin)/?(.*)",
+      "source": "/(pay|dashboard|tenant|super-admin)/(.*)",
       "headers": [
         { "key": "X-Robots-Tag", "value": "noindex, nofollow" }
       ]
