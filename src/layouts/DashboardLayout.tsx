@@ -24,6 +24,7 @@ import { Input } from "../components/ui/Input";
 import { Dropdown, DropdownTrigger, DropdownMenu, DropdownItem, DropdownSeparator } from "../components/ui/Dropdown";
 import { BottomSheet } from "../components/ui/BottomSheet";
 import { CommandPalette } from "../components/CommandPalette";
+import { usePageSeo } from "../utils/seo";
 import {
   Building2,
   Bell,
@@ -68,6 +69,11 @@ export const DashboardLayout: React.FC = () => {
   const { user, loading, profileLoading, isAuthenticated, updateUser, logout } = useAuth();
   const { theme, setTheme } = useTheme();
   const location = useLocation();
+  usePageSeo({
+    title: `${getScreenTitle(location.pathname)} — Spiral Stay`,
+    description: "Spiral Stay hostel and PG management console.",
+    robots: "noindex, nofollow",
+  });
   const navigate = useNavigate();
   const { isOnline, isSyncing, syncMode, syncState, pendingWrites, lastError } = useNetworkStatus();
   const [hasPendingMigrationReview, setHasPendingMigrationReview] = useState<boolean>(() =>

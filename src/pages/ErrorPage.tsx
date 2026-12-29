@@ -5,9 +5,15 @@ import { Button } from "../components/ui/Button";
 import { AlertCircle, Home, ShieldAlert, ArrowLeft } from "lucide-react";
 
 import { getDashboardRoute } from "../utils/navigation";
+import { usePageSeo } from "../utils/seo";
 
 // 404 Page Component
 export const NotFoundPage: React.FC = () => {
+  usePageSeo({
+    title: "404 Not Found — Spiral Stay",
+    description: "The requested Spiral Stay page could not be found.",
+    robots: "noindex, nofollow",
+  });
   const { user } = useAuth();
   const redirectPath = getDashboardRoute(user?.role);
 
@@ -34,6 +40,11 @@ export const NotFoundPage: React.FC = () => {
 
 // 403 Unauthorized Component
 export const UnauthorizedPage: React.FC = () => {
+  usePageSeo({
+    title: "Unauthorized Access — Spiral Stay",
+    description: "Access restricted for this Spiral Stay role.",
+    robots: "noindex, nofollow",
+  });
   const { user } = useAuth();
   const redirectPath = getDashboardRoute(user?.role);
 

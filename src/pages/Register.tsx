@@ -22,6 +22,7 @@ import { onboardingService } from "../services/onboardingService";
 import { organisationService } from "../services/organisationService";
 import { cloudSyncService } from "../services/cloudSyncService";
 import { staffService } from "../services/staffService";
+import { usePageSeo } from "../utils/seo";
 
 const registerSchema = zod.object({
   name: zod.string().min(2, "Full name must be at least 2 characters"),
@@ -39,6 +40,11 @@ const registerSchema = zod.object({
 type RegisterFormValues = zod.infer<typeof registerSchema>;
 
 export const Register: React.FC = () => {
+  usePageSeo({
+    title: "Create Workspace — Spiral Stay",
+    description: "Register a new Spiral Stay property workspace or join with an invitation code.",
+    robots: "noindex, nofollow",
+  });
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
   const { isMockMode, setSessionUser } = useAuth();

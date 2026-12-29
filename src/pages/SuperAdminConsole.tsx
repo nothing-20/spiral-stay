@@ -32,6 +32,7 @@ import {
   WifiOff,
   ArrowLeft,
 } from "lucide-react";
+import { usePageSeo } from "../utils/seo";
 
 type AdminTab = "overview" | "orgs" | "plans" | "support" | "governance";
 
@@ -48,6 +49,11 @@ const ALL_ENTITLEMENTS: EntitlementFeature[] = [
 ];
 
 export const SuperAdminConsole: React.FC = () => {
+  usePageSeo({
+    title: "Platform Governance — Spiral Stay",
+    description: "Private platform administration console for Spiral Stay.",
+    robots: "noindex, nofollow",
+  });
   const { user, logout } = useAuth();
   const navigate = useNavigate();
   const { isOnline } = useNetworkStatus();
