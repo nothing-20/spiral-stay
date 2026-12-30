@@ -356,8 +356,10 @@ export const cloudSyncService = {
     const isStillActiveSession = () => activeHostelId === hostelId && activeActorUid === uid;
     const canonicalRole = normalizeCanonicalRole(role);
     const isTenantUser = canonicalRole === "tenant";
-    const isSuperAdmin = canonicalRole === "super_admin";
+    const isFacilityStaff = canonicalRole === "staff";
+    const isOwnerOrAdmin = ["org_owner", "org_admin", "super_admin"].includes(canonicalRole);
 
+    const isSuperAdmin = canonicalRole === "super_admin";
     // Public/authenticated catalog: platform plans
     newUnsubs.push(
       onSnapshot(
@@ -784,9 +786,86 @@ export const cloudSyncService = {
           )
         );
       }
+    } else if (isFacilityStaff) {
+      // General staff, kitchen staff, and waiters subscribe ONLY to non-financial operational & kitchen collections
+      // permitted by firestore.rules, avoiding PII (students/documents), finance, and admin-only singletons.
+      const staffCols: SyncedCollectionName[] = [
+        "inventoryItems",
+        "suppliers",
+        "consumptionLogs",
+        "wasteLogs",
+        "opsTasks",
+        "complaints",
+        "visitors",
+        "mealMenus",
+        "mealSubscriptions",
+        "mealParticipation",
+        "facilityAssets",
+        "assetMovements",
+        "staffAttendance",
+        "staffLeaves",
+        "inAppNotifications",
+        "announcements",
+        "tenantSupportTickets",
+      ];
+      for (const colName of staffCols) {
+        const storageKey = COLLECTION_CACHE_MAP[colName];
+        newUnsubs.push(
+          onSnapshot(
+            collection(firestore, "hostels", hostelId, colName),
+            (snapshot) => {
+              if (!isStillActiveSession()) return;
+              const docs = snapshot.docs.map((d) =>
+                stripCloudMeta({ id: d.id, ...d.data() } as Record<string, unknown>)
+              );
+              localStorage.setItem(storageKey, JSON.stringify(docs));
+              dispatchDomainSignals(colName);
+              updateStatus({
+                syncState: typeof navigator !== "undefined" && !navigator.onLine ? "offline" : "synced",
+                lastSyncedAt: new Date().toISOString(),
+                lastError: null,
+              });
+            },
+            (err) => {
+              console.error(`[CLOUD SYNC] Staff listener error for ${colName}:`, err);
+              updateStatus({ syncState: "error", lastError: `${colName}: ${err.message}` });
+            }
+          )
+        );
+      }
+
+      // Self-scoped staff profile lookup (shift/leave matching) without exposing other team members
+      newUnsubs.push(
+        onSnapshot(
+          query(collection(firestore, "hostels", hostelId, "staffProfiles"), where("uid", "==", uid)),
+          (snapshot) => {
+            if (!isStillActiveSession()) return;
+            const docs = snapshot.docs.map((d) =>
+              stripCloudMeta({ id: d.id, ...d.data() } as Record<string, unknown>)
+            );
+            localStorage.setItem(COLLECTION_CACHE_MAP.staffProfiles, JSON.stringify(docs));
+            dispatchDomainSignals("staffProfiles");
+            updateStatus({
+              syncState: typeof navigator !== "undefined" && !navigator.onLine ? "offline" : "synced",
+              lastSyncedAt: new Date().toISOString(),
+              lastError: null,
+            });
+          },
+          (err) => {
+            if (err.code === "permission-denied") return;
+            console.error("[CLOUD SYNC] Staff self-profile listener error:", err);
+            updateStatus({ syncState: "error", lastError: `staffProfiles: ${err.message}` });
+          }
+        )
+      );
     } else {
+      const OWNER_ONLY_LOG_COLLECTIONS = new Set<SyncedCollectionName>([
+        "auditLogs",
+        "events",
+        "automationLogs",
+      ]);
       const subcollections = (Object.keys(COLLECTION_CACHE_MAP) as SyncedCollectionName[]).filter(
-        (k) => k !== "hostels"
+        (k) => k !== "hostels" && (isOwnerOrAdmin || !OWNER_ONLY_LOG_COLLECTIONS.has(k))
       );
 
       const BOUNDED_TIMESTAMP_LOGS = new Set<SyncedCollectionName>([
@@ -823,7 +902,7 @@ export const cloudSyncService = {
               // Operations/staff users do not read owner-only collections like auditLogs/events/automationLogs/payroll
               if (
                 err.code === "permission-denied" &&
-                !["org_owner", "org_admin", "super_admin"].includes(canonicalRole)
+                !isOwnerOrAdmin
               ) {
                 return;
               }
@@ -835,7 +914,7 @@ export const cloudSyncService = {
       }
     }
 
-    // 3. Singleton documents (residents only sync active-member singletons permitted by firestore.rules)
+    // 3. Singleton documents (residents and non-ops staff only sync singletons permitted by firestore.rules)
     const singletonPaths: Array<{ name: SingletonName; segments: [string, string] }> = [
       { name: "settings", segments: ["settings", "main"] },
       { name: "customizations", segments: ["customizations", "main"] },
@@ -846,7 +925,9 @@ export const cloudSyncService = {
     ];
     const allowedSingletons = isTenantUser
       ? singletonPaths.filter((s) => s.name === "lateFeePolicy" || s.name === "roleMatrix")
-      : singletonPaths;
+      : isFacilityStaff
+        ? singletonPaths.filter((s) => s.name === "roleMatrix")
+        : singletonPaths;
 
     for (const s of allowedSingletons) {
       const ref = doc(firestore, "hostels", hostelId, s.segments[0], s.segments[1]);
@@ -870,7 +951,7 @@ export const cloudSyncService = {
             });
           },
           (err) => {
-            if (err.code === "permission-denied" && isTenantUser) {
+            if (err.code === "permission-denied" && (isTenantUser || isFacilityStaff)) {
               return;
             }
             console.error(`[CLOUD SYNC] Singleton listener error for ${s.name}:`, err);
@@ -932,7 +1013,7 @@ export const cloudSyncService = {
 
     const actorCanon = normalizeCanonicalRole(activeActorRole);
     if (
-      actorCanon === "tenant" &&
+      (actorCanon === "tenant" || actorCanon === "staff") &&
       (collectionName === "auditLogs" ||
         collectionName === "events" ||
         collectionName === "automationLogs" ||

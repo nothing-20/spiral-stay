@@ -303,3 +303,25 @@ test("opsTaskService, staffService, AuthProvider multi-tab/IndexedDB purge, and 
   assert.equal(authSource.includes("purgeFirestorePersistenceAndReset"), true);
   assert.equal(authSource.includes("BroadcastChannel"), true);
 });
+
+test("cloudSyncService scopes facility staff and kitchen listeners to permitted non-financial collections", () => {
+  const cloudSyncSource = readFileSync(
+    join(process.cwd(), "src/services/cloudSyncService.ts"),
+    "utf8"
+  );
+  const rulesSource = readFileSync(join(process.cwd(), "firestore.rules"), "utf8");
+
+  assert.equal(cloudSyncSource.includes("const isFacilityStaff = canonicalRole === \"staff\";"), true);
+  assert.equal(cloudSyncSource.includes("const staffCols: SyncedCollectionName[]"), true);
+  assert.equal(
+    cloudSyncSource.includes("? singletonPaths.filter((s) => s.name === \"roleMatrix\")"),
+    true
+  );
+  assert.equal(
+    cloudSyncSource.includes('(actorCanon === "tenant" || actorCanon === "staff")'),
+    true
+  );
+  assert.equal(cloudSyncSource.includes("where(\"uid\", \"==\", uid)"), true);
+  assert.equal(rulesSource.includes("match /suppliers/{supplierId} {\n        allow read: if isStaffMember(hostelId);") || rulesSource.includes("match /suppliers/{supplierId} {\r\n        allow read: if isStaffMember(hostelId);"), true);
+  assert.equal(rulesSource.includes("match /opsTasks/{taskId} {\n        allow read: if isStaffMember(hostelId);") || rulesSource.includes("match /opsTasks/{taskId} {\r\n        allow read: if isStaffMember(hostelId);"), true);
+});

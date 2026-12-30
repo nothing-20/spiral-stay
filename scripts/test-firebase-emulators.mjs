@@ -2713,6 +2713,170 @@ async function run() {
     );
     await deleteDoc(doc(ownerA.db, "hostels", hostelA, "inAppNotifications", "NTF-SEC-1"));
     console.log("✔ Phase 7 inAppNotifications readByUids-only update & safe create rules verified");
+
+    // ── Staff & Kitchen Staff Sync Permissions, Scoped Reads & Isolation ─────
+    const kitInvite = "INV-KITCHEN-SYNC";
+    await setDoc(doc(ownerA.db, "hostels", hostelA, "invites", kitInvite), {
+      id: kitInvite,
+      hostelId: hostelA,
+      email: "kitchenstaff@example.com",
+      role: "kitchen",
+      status: "active",
+      createdByUid: ownerAUid,
+    });
+    const kitchenA = makeClient("kitchen-sync-client");
+    const kitCred = await createUserWithEmailAndPassword(kitchenA.auth, "kitchenstaff@example.com", "Secret123!");
+    const kitJoinBatch = writeBatch(kitchenA.db);
+    kitJoinBatch.update(doc(kitchenA.db, "hostels", hostelA, "invites", kitInvite), {
+      status: "redeemed",
+      redeemedByUid: kitCred.user.uid,
+    });
+    kitJoinBatch.set(doc(kitchenA.db, "users", kitCred.user.uid), {
+      uid: kitCred.user.uid,
+      email: "kitchenstaff@example.com",
+      role: "kitchen",
+      hostelId: hostelA,
+      inviteCode: kitInvite,
+      status: "active",
+    });
+    await kitJoinBatch.commit();
+
+    // Owner seeds a task, another staff profile, and own staff profile for staffA
+    await setDoc(doc(ownerA.db, "hostels", hostelA, "opsTasks", "TSK-STAFF-SYNC-1"), {
+      id: "TSK-STAFF-SYNC-1",
+      title: "Morning kitchen hygiene check",
+      dueDate: "2026-12-30",
+      priority: "High",
+      status: "Pending",
+      completed: false,
+      assignedToUid: stfCred.user.uid,
+    });
+    await setDoc(doc(ownerA.db, "hostels", hostelA, "staffProfiles", "STF-SELF-1"), {
+      id: "STF-SELF-1",
+      uid: stfCred.user.uid,
+      name: "Staff Member",
+      role: "staff",
+      status: "active",
+    });
+    await setDoc(doc(ownerA.db, "hostels", hostelA, "staffProfiles", "STF-OTHER-1"), {
+      id: "STF-OTHER-1",
+      uid: mgrCred.user.uid,
+      name: "Other Manager",
+      role: "property_manager",
+      status: "active",
+    });
+
+    const staffSyncCollections = [
+      "inventoryItems",
+      "suppliers",
+      "consumptionLogs",
+      "wasteLogs",
+      "opsTasks",
+      "complaints",
+      "visitors",
+      "mealMenus",
+      "mealSubscriptions",
+      "mealParticipation",
+      "facilityAssets",
+      "assetMovements",
+      "staffAttendance",
+      "staffLeaves",
+      "inAppNotifications",
+      "announcements",
+      "tenantSupportTickets",
+    ];
+    for (const staffClient of [
+      { label: "staffA", client: staffA, uid: stfCred.user.uid },
+      { label: "kitchenA", client: kitchenA, uid: kitCred.user.uid },
+    ]) {
+      const roleMatrixSnap = await getDoc(
+        doc(staffClient.client.db, "hostels", hostelA, "settings", "roleMatrix")
+      );
+      assert.ok(roleMatrixSnap !== undefined, `${staffClient.label} can read settings/roleMatrix`);
+      const hostelRootSnap = await getDoc(doc(staffClient.client.db, "hostels", hostelA));
+      assert.equal(hostelRootSnap.exists(), true, `${staffClient.label} can read hostel root`);
+      for (const colName of staffSyncCollections) {
+        const snap = await getDocsFromServer(
+          collection(staffClient.client.db, "hostels", hostelA, colName)
+        );
+        assert.ok(Array.isArray(snap.docs), `${staffClient.label} can list ${colName}`);
+      }
+      const selfProfileSnap = await getDocsFromServer(
+        query(
+          collection(staffClient.client.db, "hostels", hostelA, "staffProfiles"),
+          where("uid", "==", staffClient.uid)
+        )
+      );
+      assert.ok(Array.isArray(selfProfileSnap.docs), `${staffClient.label} can query own staffProfile`);
+
+      await expectDenied(
+        `${staffClient.label} cannot read settings/main`,
+        getDoc(doc(staffClient.client.db, "hostels", hostelA, "settings", "main"))
+      );
+      await expectDenied(
+        `${staffClient.label} cannot read paymentSettings/main`,
+        getDoc(doc(staffClient.client.db, "hostels", hostelA, "paymentSettings", "main"))
+      );
+      await expectDenied(
+        `${staffClient.label} cannot list students`,
+        getDocsFromServer(collection(staffClient.client.db, "hostels", hostelA, "students"))
+      );
+      await expectDenied(
+        `${staffClient.label} cannot list invoices`,
+        getDocsFromServer(collection(staffClient.client.db, "hostels", hostelA, "invoices"))
+      );
+      await expectDenied(
+        `${staffClient.label} cannot read another member staffProfile`,
+        getDoc(doc(staffClient.client.db, "hostels", hostelA, "staffProfiles", "STF-OTHER-1"))
+      );
+    }
+
+    // Staff can update permitted opsTask progress fields, never tamper title/priority/delete
+    await updateDoc(doc(staffA.db, "hostels", hostelA, "opsTasks", "TSK-STAFF-SYNC-1"), {
+      status: "Completed",
+      completed: true,
+      completionNotes: "Verified clean",
+    });
+    await expectDenied(
+      "staffA cannot tamper opsTask title",
+      updateDoc(doc(staffA.db, "hostels", hostelA, "opsTasks", "TSK-STAFF-SYNC-1"), {
+        title: "Tampered Task",
+      })
+    );
+    await expectDenied(
+      "staffA cannot create opsTasks",
+      setDoc(doc(staffA.db, "hostels", hostelA, "opsTasks", "TSK-STAFF-CREATE"), {
+        id: "TSK-STAFF-CREATE",
+        title: "Rogue task",
+        dueDate: "2026-12-30",
+        priority: "Low",
+        status: "Pending",
+        completed: false,
+      })
+    );
+    // Kitchen staff can create suppliers, consumptionLogs, and wasteLogs
+    await setDoc(doc(kitchenA.db, "hostels", hostelA, "suppliers", "SUP-KIT-1"), {
+      id: "SUP-KIT-1",
+      name: "Fresh Greens",
+      contactPerson: "Raju",
+      phone: "9876500001",
+      outstandingBalance: 0,
+    });
+    await setDoc(doc(kitchenA.db, "hostels", hostelA, "consumptionLogs", "CNS-KIT-1"), {
+      id: "CNS-KIT-1",
+      itemId: "INV-1",
+      itemName: "Rice",
+      quantity: 5,
+      consumedBy: "Kitchen Staff",
+    });
+    await setDoc(doc(kitchenA.db, "hostels", hostelA, "wasteLogs", "WST-KIT-1"), {
+      id: "WST-KIT-1",
+      itemId: "INV-1",
+      itemName: "Milk",
+      quantity: 1,
+      reason: "Spoiled",
+    });
+    console.log("✔ Staff & Kitchen Staff sync scoping, opsTask progress, kitchen logs & isolation verified");
   }
 
   // ── Phase 7: Repo Rules Audit Parity (platformPlans public read, _systemDiagnostics, platformBackupLogs) ──
